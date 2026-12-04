@@ -93,9 +93,7 @@ final class PendingTOFURequest: Identifiable {
 @MainActor
 @Observable
 final class AppState {
-    static let appVersion: String = {
-        (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "0.1.1"
-    }()
+    static let appVersion: String = TeleporterVersion.current()
 
     static let officialFDroidRepo = FDroidRepoConfig(
         id: "fdroid-official",

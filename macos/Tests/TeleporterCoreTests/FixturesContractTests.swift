@@ -44,4 +44,13 @@ struct FixturesContractTests {
         )
         #expect(homebrew == "/opt/homebrew/bin/adb")
     }
+
+    @Test("TeleporterVersion resolves bundle version, rejects placeholders, and formats User-Agent")
+    func versionResolutionAndUserAgent() {
+        #expect(TeleporterVersion.current(infoDictionary: ["CFBundleShortVersionString": "1.2.3"]) == "1.2.3")
+        #expect(TeleporterVersion.userAgent(infoDictionary: ["CFBundleShortVersionString": "1.2.3"]) == "TeleporterStudio/1.2.3")
+        #expect(TeleporterVersion.current(infoDictionary: ["CFBundleShortVersionString": "__VERSION__"]) == TeleporterVersion.fallbackVersion)
+        #expect(TeleporterVersion.current(infoDictionary: ["CFBundleShortVersionString": "   "]) == TeleporterVersion.fallbackVersion)
+        #expect(TeleporterVersion.current(infoDictionary: nil) == TeleporterVersion.fallbackVersion)
+    }
 }
