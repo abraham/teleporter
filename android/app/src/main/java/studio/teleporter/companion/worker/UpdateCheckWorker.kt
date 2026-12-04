@@ -28,6 +28,8 @@ class UpdateCheckWorker(
         val ignored = dao.getIgnoredPackages().toSet()
         val pinned = dao.getPinnedSources().associate { it.packageName to it.sourceId }
 
+        val existingUpdates = dao.getAvailableUpdates()
+
         val now = System.currentTimeMillis()
         val outcome = container.updateCheckEngine.runCheck(
             installedApps = installedApps,
@@ -37,6 +39,7 @@ class UpdateCheckWorker(
             gitApps = gitApps,
             ignoredPackages = ignored,
             pinnedSources = pinned,
+            existingUpdates = existingUpdates,
             nowEpochMillis = now,
         )
 
@@ -54,8 +57,13 @@ class UpdateCheckWorker(
                 releaseId = gitUpdate.releaseId,
                 releaseTag = gitUpdate.releaseTag,
                 releaseNotes = gitUpdate.releaseNotes,
+                clearCachedRelease = gitUpdate.clearCachedRelease,
                 checkedAt = now,
             )
+        }
+
+        outcome.latestGitHubRateLimit?.let { rl ->
+            container.preferences.recordGitHubRateLimit(rl.remaining, rl.limit)
         }
 
         dao.replaceAvailableUpdates(outcome.availableUpdates)

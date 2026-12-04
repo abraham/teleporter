@@ -7,12 +7,21 @@ import androidx.work.ExistingWorkPolicy
 import androidx.work.NetworkType
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.PeriodicWorkRequestBuilder
+import androidx.work.WorkInfo
 import androidx.work.WorkManager
 import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
 import studio.teleporter.companion.data.db.CompanionSettings
 
 class UpdateWorkScheduler(context: Context) {
     private val workManager = WorkManager.getInstance(context.applicationContext)
+
+    fun observeManualCheckRunning(): Flow<Boolean> =
+        workManager.getWorkInfosForUniqueWorkFlow(IMMEDIATE_WORK_NAME)
+            .map { infos ->
+                infos.any { it.state == WorkInfo.State.RUNNING || it.state == WorkInfo.State.ENQUEUED }
+            }
 
     fun schedulePeriodicCheck(
         settings: CompanionSettings,

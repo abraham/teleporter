@@ -104,6 +104,28 @@ class GitReleaseCheckerTest {
         } catch (e: GitReleaseException.RateLimited) {
             assertEquals(1800001234L, e.resetEpochSeconds)
         }
+
+        // 5. 404 on /releases/latest falls back to /releases?per_page=10
+        val fallbackHttp = RecordingGitHttpClient { url, _ ->
+            if (url.endsWith("/releases/latest")) GitHttpResponse(404)
+            else GitHttpResponse(200, mapOf("ETag" to "\"fb\""), listJson)
+        }
+        val fb = GitReleaseChecker(httpClient = fallbackHttp).fetchReleases(cfg) as GitReleaseCheckResult.Releases
+        assertEquals("v1.1.0", fb.releases.first().tagName)
+
+        // 6. 401 Unauthorized and 429 Retry-After
+        try {
+            GitReleaseChecker(RecordingGitHttpClient { _, _ -> GitHttpResponse(401) }).fetchReleases(cfg)
+            fail("Expected Unauthorized")
+        } catch (_: GitReleaseException.Unauthorized) {
+            // expected
+        }
+        try {
+            GitReleaseChecker(RecordingGitHttpClient { _, _ -> GitHttpResponse(429, mapOf("Retry-After" to "90")) }).fetchReleases(cfg)
+            fail("Expected RateLimited on 429")
+        } catch (e: GitReleaseException.RateLimited) {
+            assertTrue((e.resetEpochSeconds ?: 0L) > 0L)
+        }
     }
 
     @Test

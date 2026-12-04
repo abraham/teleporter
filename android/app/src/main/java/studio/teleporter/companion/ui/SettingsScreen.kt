@@ -43,6 +43,7 @@ fun SettingsScreen(
     advancedProtectionStatus: AdvancedProtectionStatus,
     hasGitHubToken: Boolean,
     notificationsGranted: Boolean,
+    companionVersionLabel: String,
     onIntervalChange: (Long) -> Unit,
     onWifiOnlyChange: (Boolean) -> Unit,
     onWeeklyReminderChange: (Boolean) -> Unit,
@@ -148,6 +149,14 @@ fun SettingsScreen(
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+                if (settings.githubRateLimitRemaining != null && settings.githubRateLimitTotal != null) {
+                    Text(
+                        text = "GitHub API quota remaining: ${settings.githubRateLimitRemaining} / ${settings.githubRateLimitTotal}",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontFamily = FontFamily.Monospace,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                }
                 OutlinedTextField(
                     value = tokenInput,
                     onValueChange = { tokenInput = it },
@@ -180,7 +189,7 @@ fun SettingsScreen(
         // Device & App Info
         Card(modifier = Modifier.fillMaxWidth()) {
             Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text("Teleporter Companion", style = MaterialTheme.typography.titleSmall)
+                Text("Teleporter Companion $companionVersionLabel", style = MaterialTheme.typography.titleSmall)
                 Text(
                     text = "Package: studio.teleporter.companion",
                     style = MaterialTheme.typography.bodySmall,

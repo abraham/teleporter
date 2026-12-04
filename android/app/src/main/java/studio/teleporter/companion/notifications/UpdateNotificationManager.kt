@@ -186,6 +186,26 @@ class UpdateNotificationManager(
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
 
+        val dismissIntent = Intent(appContext, NotificationActionReceiver::class.java).apply {
+            action = NotificationActionReceiver.ACTION_DISMISS
+        }
+        val dismissPendingIntent = PendingIntent.getBroadcast(
+            appContext,
+            1,
+            dismissIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+
+        val checkAgainIntent = Intent(appContext, NotificationActionReceiver::class.java).apply {
+            action = NotificationActionReceiver.ACTION_CHECK_AGAIN
+        }
+        val checkAgainPendingIntent = PendingIntent.getBroadcast(
+            appContext,
+            2,
+            checkAgainIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+
         val style = NotificationCompat.InboxStyle()
         content.inboxLines.forEach { style.addLine(it) }
         content.summaryText?.let { style.setSummaryText(it) }
@@ -196,6 +216,8 @@ class UpdateNotificationManager(
             .setContentText(content.text)
             .setStyle(style)
             .setContentIntent(tapPendingIntent)
+            .addAction(0, "Check Again", checkAgainPendingIntent)
+            .addAction(0, "Dismiss", dismissPendingIntent)
             .setAutoCancel(true)
             .setOnlyAlertOnce(silentUpdate)
             .build()

@@ -42,9 +42,9 @@ interface CompanionDao {
         """
         UPDATE git_release_apps
         SET etag = :etag,
-            latestReleaseId = COALESCE(:releaseId, latestReleaseId),
-            latestReleaseTag = COALESCE(:releaseTag, latestReleaseTag),
-            latestReleaseNotes = COALESCE(:releaseNotes, latestReleaseNotes),
+            latestReleaseId = CASE WHEN :clearCachedRelease = 1 THEN NULL ELSE COALESCE(:releaseId, latestReleaseId) END,
+            latestReleaseTag = CASE WHEN :clearCachedRelease = 1 THEN NULL ELSE COALESCE(:releaseTag, latestReleaseTag) END,
+            latestReleaseNotes = CASE WHEN :clearCachedRelease = 1 THEN NULL ELSE COALESCE(:releaseNotes, latestReleaseNotes) END,
             lastCheckedAt = :checkedAt
         WHERE id = :id
         """
@@ -55,6 +55,7 @@ interface CompanionDao {
         releaseId: String?,
         releaseTag: String?,
         releaseNotes: String?,
+        clearCachedRelease: Boolean,
         checkedAt: Long,
     )
 

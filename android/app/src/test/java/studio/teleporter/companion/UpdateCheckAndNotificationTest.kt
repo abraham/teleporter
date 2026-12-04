@@ -2,12 +2,14 @@ package studio.teleporter.companion
 
 import java.io.ByteArrayInputStream
 import java.io.File
+import java.nio.file.Files
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -24,6 +26,7 @@ import studio.teleporter.companion.data.gitreleases.GitReleaseChecker
 import studio.teleporter.companion.data.scanner.InstalledAppInfo
 import studio.teleporter.companion.notifications.NotificationDecision
 import studio.teleporter.companion.notifications.NotificationDeduplicator
+import studio.teleporter.companion.worker.FDroidSnapshotCache
 import studio.teleporter.companion.worker.UpdateCheckEngine
 
 class UpdateCheckAndNotificationTest {
@@ -148,9 +151,131 @@ class UpdateCheckAndNotificationTest {
 
         assertEquals(3, result.sourcesAttempted)
         assertEquals(1, result.sourcesFailed) // Broken Repo failed without blocking the other 2!
+        assertEquals(setOf("broken"), result.failedSourceIds)
         assertEquals(2, result.availableUpdates.size)
         assertEquals(listOf(pkgName, "org.git.app"), result.availableUpdates.map { it.packageName })
         assertEquals(2L, result.availableUpdates[0].availableVersionCode)
         assertEquals("v1.1.0", result.availableUpdates[1].availableVersionLabel)
+    }
+
+    @Test
+    fun incompatibleGitReleaseClearsCacheAndFailedSourcesPreserveExistingUpdatesAndSnapshots() = runBlocking {
+        val signerA = "A".repeat(64)
+        val tempDir = Files.createTempDirectory("teleporter-fdroid-snap").toFile()
+        try {
+            val snapshotCache = FDroidSnapshotCache(tempDir)
+            val manifest = json.parseToJsonElement(File(fixturesDir, "fixtures-manifest.json").readText()).jsonObject
+            val repoFp = manifest["repoCertSha256"]!!.jsonPrimitive.content
+            val pkgName = manifest["packageName"]!!.jsonPrimitive.content
+            val fdroidBase = "https://fixtures.teleporter.studio/fdroid/repo"
+
+            var fdroidCalls = 0
+            val fdroidClient = object : FDroidHttpClient {
+                override suspend fun get(url: String): FDroidHttpResponse {
+                    fdroidCalls += 1
+                    return when (url) {
+                        "$fdroidBase/entry.jar" -> FDroidHttpResponse(200, ByteArrayInputStream(File(fixturesDir, "fdroid/entry.jar").readBytes()))
+                        "$fdroidBase/index-v2.json" -> FDroidHttpResponse(200, ByteArrayInputStream(File(fixturesDir, "fdroid/index-v2.json").readBytes()))
+                        else -> FDroidHttpResponse(404, ByteArrayInputStream(ByteArray(0)))
+                    }
+                }
+            }
+
+            // GitHub repo #1 serves only a 32-bit armeabi-v7a APK (incompatible with 64-bit-only Pixel);
+            // GitHub repo #2 transiently fails with 429 rate-limit.
+            val only32BitJson = """
+                {
+                  "id": 888,
+                  "tag_name": "v2.0.0",
+                  "name": "v2.0.0",
+                  "draft": false,
+                  "prerelease": false,
+                  "assets": [
+                    {"name": "legacy-armeabi-v7a.apk", "size": 100, "browser_download_url": "https://example.com/32.apk"}
+                  ]
+                }
+            """.trimIndent()
+            val gitClient = object : GitHttpClient {
+                override suspend fun get(url: String, headers: Map<String, String>): GitHttpResponse = when {
+                    url.contains("only32") -> GitHttpResponse(200, mapOf("ETag" to "\"e32\"", "X-RateLimit-Remaining" to "42", "X-RateLimit-Limit" to "60"), only32BitJson)
+                    else -> GitHttpResponse(429, mapOf("Retry-After" to "60"))
+                }
+            }
+
+            val engine = UpdateCheckEngine(
+                fdroidChecker = FDroidRepoChecker(fdroidClient),
+                gitChecker = GitReleaseChecker(gitClient),
+                snapshotCache = snapshotCache,
+            )
+
+            val installed = listOf(
+                InstalledAppInfo(pkgName, "Fixture App", 1, "1.0.0", signerSha256s = listOf(manifest["signerASha256"]!!.jsonPrimitive.content)),
+                InstalledAppInfo("org.only32", "Legacy 32", 1, "1.0.0", signerSha256s = listOf(signerA)),
+                InstalledAppInfo("org.throttled", "Throttled App", 1, "1.0.0", signerSha256s = listOf(signerA)),
+                InstalledAppInfo("org.ignored", "Ignored App", 1, "1.0.0", signerSha256s = listOf(signerA)),
+            )
+            val fdroidRepos = listOf(
+                FDroidRepoEntity(id = "fx", name = "F-Droid", url = fdroidBase, fingerprintSha256 = repoFp),
+            )
+            val gitApps = listOf(
+                GitReleaseAppEntity(
+                    id = "gh-only32", provider = "github", displayName = "Legacy 32",
+                    repoUrl = "https://github.com/o/only32", owner = "o", repo = "only32",
+                    pinnedPackageName = "org.only32", pinnedSignerSha256 = signerA,
+                    latestReleaseId = "777", latestReleaseTag = "v1.5.0",
+                ),
+                GitReleaseAppEntity(
+                    id = "gh-throttled", provider = "github", displayName = "Throttled App",
+                    repoUrl = "https://github.com/o/throttled", owner = "o", repo = "throttled",
+                    pinnedPackageName = "org.throttled", pinnedSignerSha256 = signerA,
+                ),
+            )
+            val previouslyCachedUpdate = AvailableUpdateEntity(
+                packageName = "org.throttled", appName = "Throttled App",
+                sourceId = "gh-throttled", sourceLabel = "GitHub (o/throttled)",
+                installedVersionName = "1.0.0", installedVersionCode = 1,
+                availableVersionLabel = "v1.2.0", availableVersionCode = null, detectedAt = 500L,
+            )
+
+            val run1 = engine.runCheck(
+                installedApps = installed,
+                deviceSdk = 37,
+                supportedAbis = listOf("arm64-v8a"),
+                fdroidRepos = fdroidRepos,
+                gitApps = gitApps,
+                ignoredPackages = setOf("org.ignored"),
+                pinnedSources = emptyMap(),
+                existingUpdates = listOf(previouslyCachedUpdate),
+                nowEpochMillis = 1000L,
+            )
+
+            // 1. Incompatible 32-bit GitHub app must NOT emit an update AND must clear cached release!
+            val only32CacheUpdate = run1.gitCacheUpdates.first { it.appId == "gh-only32" }
+            assertTrue(only32CacheUpdate.clearCachedRelease)
+            assertNull(only32CacheUpdate.releaseTag)
+            assertFalse(run1.availableUpdates.any { it.packageName == "org.only32" })
+
+            // 2. Transiently rate-limited gh-throttled preserves its previously cached update!
+            assertTrue(run1.availableUpdates.any { it.packageName == "org.throttled" && it.availableVersionLabel == "v1.2.0" })
+            assertEquals(42, run1.latestGitHubRateLimit?.remaining)
+            assertEquals(60, run1.latestGitHubRateLimit?.limit)
+
+            // 3. Second F-Droid run hits NotModified and still finds pkgName update from disk FDroidSnapshotCache!
+            val callsBeforeRun2 = fdroidCalls
+            val run2 = engine.runCheck(
+                installedApps = installed,
+                deviceSdk = 37,
+                supportedAbis = listOf("arm64-v8a"),
+                fdroidRepos = fdroidRepos,
+                gitApps = emptyList(),
+                ignoredPackages = setOf("org.ignored"),
+                pinnedSources = emptyMap(),
+                nowEpochMillis = 2000L,
+            )
+            assertEquals(callsBeforeRun2 + 1, fdroidCalls) // Only entry.jar fetched, NOT index-v2.json!
+            assertTrue(run2.availableUpdates.any { it.packageName == pkgName && it.availableVersionCode == 2L })
+        } finally {
+            tempDir.deleteRecursively()
+        }
     }
 }

@@ -10,6 +10,8 @@ data class CompanionSettings(
     val wifiOnly: Boolean = true,
     val weeklyReminderEnabled: Boolean = true,
     val lastCheckEpochMillis: Long? = null,
+    val githubRateLimitRemaining: Int? = null,
+    val githubRateLimitTotal: Int? = null,
 ) {
     companion object {
         const val DEFAULT_CHECK_INTERVAL_HOURS = 24L
@@ -53,6 +55,15 @@ class CompanionPreferences(context: Context) {
         _settings.value = readCurrent()
     }
 
+    fun recordGitHubRateLimit(remaining: Int?, limit: Int?) {
+        if (remaining == null && limit == null) return
+        val editor = prefs.edit()
+        if (remaining != null) editor.putInt(KEY_GH_RATE_REMAINING, remaining)
+        if (limit != null) editor.putInt(KEY_GH_RATE_LIMIT, limit)
+        editor.apply()
+        _settings.value = readCurrent()
+    }
+
     fun readNotificationHistory(): NotificationHistory {
         val digest = prefs.getString(KEY_NOTIFIED_DIGEST, null)
         val ts = prefs.getLong(KEY_NOTIFIED_AT, -1L).takeIf { it > 0L }
@@ -75,6 +86,8 @@ class CompanionPreferences(context: Context) {
 
     private fun readCurrent(): CompanionSettings {
         val lastCheck = prefs.getLong(KEY_LAST_CHECK, -1L).takeIf { it > 0L }
+        val ghRemaining = prefs.getInt(KEY_GH_RATE_REMAINING, -1).takeIf { it >= 0 }
+        val ghLimit = prefs.getInt(KEY_GH_RATE_LIMIT, -1).takeIf { it > 0 }
         return CompanionSettings(
             checkIntervalHours = prefs.getLong(
                 KEY_INTERVAL_HOURS,
@@ -83,6 +96,8 @@ class CompanionPreferences(context: Context) {
             wifiOnly = prefs.getBoolean(KEY_WIFI_ONLY, true),
             weeklyReminderEnabled = prefs.getBoolean(KEY_WEEKLY_REMINDER, true),
             lastCheckEpochMillis = lastCheck,
+            githubRateLimitRemaining = ghRemaining,
+            githubRateLimitTotal = ghLimit,
         )
     }
 
@@ -94,5 +109,7 @@ class CompanionPreferences(context: Context) {
         private const val KEY_LAST_CHECK = "last_check_epoch_millis"
         private const val KEY_NOTIFIED_DIGEST = "last_notified_digest"
         private const val KEY_NOTIFIED_AT = "last_notified_epoch_millis"
+        private const val KEY_GH_RATE_REMAINING = "gh_rate_remaining"
+        private const val KEY_GH_RATE_LIMIT = "gh_rate_limit"
     }
 }

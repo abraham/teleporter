@@ -25,6 +25,7 @@ import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -38,6 +39,7 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import studio.teleporter.companion.AppContainer
 import studio.teleporter.companion.data.db.GitReleaseAppEntity
 import studio.teleporter.companion.data.gitreleases.GitRepoUrlParser
@@ -74,11 +76,22 @@ fun CompanionApp(container: AppContainer) {
         }
     }
 
-    var hasGitHubToken by remember {
-        mutableStateOf(!container.tokenStore.readToken(KeystoreTokenStore.ACCOUNT_GITHUB).isNullOrEmpty())
+    var hasGitHubToken by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        hasGitHubToken = withContext(Dispatchers.IO) {
+            !container.tokenStore.readToken(KeystoreTokenStore.ACCOUNT_GITHUB).isNullOrEmpty()
+        }
+    }
+
+    val companionVersionLabel = remember(context) {
+        runCatching {
+            val info = context.packageManager.getPackageInfo(context.packageName, 0)
+            "v${info.versionName ?: "0.1.0"} (${info.longVersionCode})"
+        }.getOrDefault("v0.1.0")
     }
 
     val updates by container.repository.availableUpdates.collectAsStateWithLifecycle(initialValue = emptyList())
+    val isCheckingNow by container.workScheduler.observeManualCheckRunning().collectAsStateWithLifecycle(initialValue = false)
     val installedApps by container.installedApps.collectAsStateWithLifecycle()
     val fdroidRepos by container.repository.fdroidRepos.collectAsStateWithLifecycle(initialValue = emptyList())
     val gitApps by container.repository.gitReleaseApps.collectAsStateWithLifecycle(initialValue = emptyList())
@@ -129,6 +142,7 @@ fun CompanionApp(container: AppContainer) {
                 CompanionTab.UPDATES -> UpdatesScreen(
                     updates = updates,
                     lastCheckEpochMillis = settings.lastCheckEpochMillis,
+                    isCheckingNow = isCheckingNow,
                     notificationsGranted = notificationsGranted,
                     onRequestNotifications = requestNotifications,
                     onCheckNow = { container.workScheduler.enqueueImmediateCheck(wifiOnly = false) },
@@ -215,6 +229,7 @@ fun CompanionApp(container: AppContainer) {
                     advancedProtectionStatus = aapmStatus,
                     hasGitHubToken = hasGitHubToken,
                     notificationsGranted = notificationsGranted,
+                    companionVersionLabel = companionVersionLabel,
                     onIntervalChange = { hours ->
                         container.preferences.setCheckIntervalHours(hours)
                         container.workScheduler.schedulePeriodicCheck(
@@ -233,12 +248,16 @@ fun CompanionApp(container: AppContainer) {
                         container.preferences.setWeeklyReminderEnabled(enabled)
                     },
                     onSaveGitHubToken = { token ->
-                        container.tokenStore.saveToken(KeystoreTokenStore.ACCOUNT_GITHUB, token)
-                        hasGitHubToken = true
+                        scope.launch(Dispatchers.IO) {
+                            container.tokenStore.saveToken(KeystoreTokenStore.ACCOUNT_GITHUB, token)
+                            withContext(Dispatchers.Main) { hasGitHubToken = true }
+                        }
                     },
                     onClearGitHubToken = {
-                        container.tokenStore.deleteToken(KeystoreTokenStore.ACCOUNT_GITHUB)
-                        hasGitHubToken = false
+                        scope.launch(Dispatchers.IO) {
+                            container.tokenStore.deleteToken(KeystoreTokenStore.ACCOUNT_GITHUB)
+                            withContext(Dispatchers.Main) { hasGitHubToken = false }
+                        }
                     },
                     onRequestNotifications = requestNotifications,
                 )

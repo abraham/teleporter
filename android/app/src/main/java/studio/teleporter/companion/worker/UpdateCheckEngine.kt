@@ -13,10 +13,12 @@ import studio.teleporter.companion.data.fdroid.FDroidFilteredIndex
 import studio.teleporter.companion.data.fdroid.FDroidPackageVersion
 import studio.teleporter.companion.data.fdroid.FDroidRepoChecker
 import studio.teleporter.companion.data.fdroid.FDroidSyncOutcome
+import studio.teleporter.companion.data.gitreleases.GitRateLimitInfo
 import studio.teleporter.companion.data.gitreleases.GitReleaseCheckResult
 import studio.teleporter.companion.data.gitreleases.GitReleaseChecker
 import studio.teleporter.companion.data.gitreleases.GitUpdateEvaluation
 import studio.teleporter.companion.data.scanner.InstalledAppInfo
+import studio.teleporter.companion.sync.GitProviderKind
 
 @Serializable
 private data class CachedFDroidSnapshot(
@@ -63,6 +65,7 @@ data class GitCacheUpdate(
     val releaseId: String?,
     val releaseTag: String?,
     val releaseNotes: String?,
+    val clearCachedRelease: Boolean = false,
 )
 
 data class FDroidSyncUpdate(
@@ -74,6 +77,8 @@ data class UpdateCheckRunResult(
     val availableUpdates: List<AvailableUpdateEntity>,
     val fdroidSyncUpdates: List<FDroidSyncUpdate>,
     val gitCacheUpdates: List<GitCacheUpdate>,
+    val failedSourceIds: Set<String> = emptySet(),
+    val latestGitHubRateLimit: GitRateLimitInfo? = null,
     val sourcesAttempted: Int,
     val sourcesFailed: Int,
 )
@@ -95,13 +100,14 @@ class UpdateCheckEngine(
         gitApps: List<GitReleaseAppEntity>,
         ignoredPackages: Set<String>,
         pinnedSources: Map<String, String>,
+        existingUpdates: List<AvailableUpdateEntity> = emptyList(),
         nowEpochMillis: Long = System.currentTimeMillis(),
     ): UpdateCheckRunResult {
         val installedByPkg = installedApps
             .filter { it.packageName !in ignoredPackages }
             .associateBy { it.packageName }
         if (installedByPkg.isEmpty()) {
-            return UpdateCheckRunResult(emptyList(), emptyList(), emptyList(), 0, 0)
+            return UpdateCheckRunResult(emptyList(), emptyList(), emptyList(), emptySet(), null, 0, 0)
         }
 
         val installedPkgNames = installedByPkg.keys
@@ -110,6 +116,8 @@ class UpdateCheckEngine(
 
         var attempted = 0
         var failed = 0
+        val failedSourceIds = linkedSetOf<String>()
+        var latestGitHubRateLimit: GitRateLimitInfo? = null
 
         // 1. Check enabled F-Droid repositories (streaming & filtered to installedPkgNames).
         val fdroidIndexes = LinkedHashMap<String, Pair<FDroidRepoEntity, FDroidFilteredIndex>>()
@@ -143,6 +151,7 @@ class UpdateCheckEngine(
                 }
             } catch (_: Exception) {
                 failed += 1
+                failedSourceIds.add(repo.id)
             }
         }
 
@@ -161,8 +170,11 @@ class UpdateCheckEngine(
                 val config = gitEntity.toConfig()
                 when (val result = gitChecker.fetchReleases(config, etag = gitEntity.etag)) {
                     is GitReleaseCheckResult.NotModified -> {
+                        if (config.provider == GitProviderKind.GITHUB && result.rateLimit != null) {
+                            latestGitHubRateLimit = result.rateLimit
+                        }
                         gitCacheUpdates.add(GitCacheUpdate(gitEntity.id, result.etag, null, null, null))
-                        // Re-evaluate cached latest tag in case user hasn't updated on Mac yet.
+                        // Only cached releases that previously matched a compatible APK are persisted here.
                         val cachedTag = gitEntity.latestReleaseTag
                         val cachedId = gitEntity.latestReleaseId
                         if (cachedTag != null && cachedId != null) {
@@ -198,35 +210,67 @@ class UpdateCheckEngine(
                         }
                     }
                     is GitReleaseCheckResult.Releases -> {
-                        val newest = result.releases.firstOrNull()
-                        gitCacheUpdates.add(
-                            GitCacheUpdate(
-                                appId = gitEntity.id,
-                                etag = result.etag,
-                                releaseId = newest?.id,
-                                releaseTag = newest?.tagName,
-                                releaseNotes = newest?.body,
-                            )
-                        )
+                        if (config.provider == GitProviderKind.GITHUB && result.rateLimit != null) {
+                            latestGitHubRateLimit = result.rateLimit
+                        }
                         val eval = GitReleaseChecker.evaluateUpdate(config, installed, result.releases, supportedAbis)
-                        if (eval is GitUpdateEvaluation.UpdateAvailable) {
-                            gitUpdatesByPkg[pkgName] = AvailableUpdateEntity(
-                                packageName = pkgName,
-                                appName = config.displayName,
-                                sourceId = config.id,
-                                sourceLabel = "${config.provider.name.lowercase().replaceFirstChar { it.uppercase() }} (${config.owner}/${config.repo})",
-                                installedVersionName = installed.versionName,
-                                installedVersionCode = installed.versionCode,
-                                availableVersionLabel = eval.release.tagName,
-                                availableVersionCode = null,
-                                releaseNotes = eval.release.body.ifBlank { null },
-                                detectedAt = nowEpochMillis,
-                            )
+                        when (eval) {
+                            is GitUpdateEvaluation.UpdateAvailable -> {
+                                gitCacheUpdates.add(
+                                    GitCacheUpdate(
+                                        appId = gitEntity.id,
+                                        etag = result.etag,
+                                        releaseId = eval.release.id,
+                                        releaseTag = eval.release.tagName,
+                                        releaseNotes = eval.release.body,
+                                    )
+                                )
+                                gitUpdatesByPkg[pkgName] = AvailableUpdateEntity(
+                                    packageName = pkgName,
+                                    appName = config.displayName,
+                                    sourceId = config.id,
+                                    sourceLabel = "${config.provider.name.lowercase().replaceFirstChar { it.uppercase() }} (${config.owner}/${config.repo})",
+                                    installedVersionName = installed.versionName,
+                                    installedVersionCode = installed.versionCode,
+                                    availableVersionLabel = eval.release.tagName,
+                                    availableVersionCode = null,
+                                    releaseNotes = eval.release.body.ifBlank { null },
+                                    detectedAt = nowEpochMillis,
+                                )
+                            }
+                            GitUpdateEvaluation.NoCompatibleAsset, GitUpdateEvaluation.SignatureMismatch -> {
+                                // Clear cached release so subsequent 304 NotModified never emits a false update.
+                                gitCacheUpdates.add(
+                                    GitCacheUpdate(
+                                        appId = gitEntity.id,
+                                        etag = result.etag,
+                                        releaseId = null,
+                                        releaseTag = null,
+                                        releaseNotes = null,
+                                        clearCachedRelease = true,
+                                    )
+                                )
+                            }
+                            GitUpdateEvaluation.UpToDate -> {
+                                val matched = result.releases.firstOrNull {
+                                    !it.isDraft && (config.includePrereleases || !it.isPrerelease)
+                                }
+                                gitCacheUpdates.add(
+                                    GitCacheUpdate(
+                                        appId = gitEntity.id,
+                                        etag = result.etag,
+                                        releaseId = matched?.id,
+                                        releaseTag = matched?.tagName,
+                                        releaseNotes = matched?.body,
+                                    )
+                                )
+                            }
                         }
                     }
                 }
             } catch (_: Exception) {
                 failed += 1
+                failedSourceIds.add(gitEntity.id)
             }
         }
 
@@ -277,10 +321,22 @@ class UpdateCheckEngine(
             }
         }
 
+        // 4. Preserve still-valid cached updates from sources that transiently failed during this run.
+        for (existing in existingUpdates) {
+            if (existing.sourceId in failedSourceIds &&
+                existing.packageName in installedByPkg &&
+                existing.packageName !in results
+            ) {
+                results[existing.packageName] = existing
+            }
+        }
+
         return UpdateCheckRunResult(
             availableUpdates = results.values.sortedBy { it.appName.lowercase() },
             fdroidSyncUpdates = fdroidSyncUpdates,
             gitCacheUpdates = gitCacheUpdates,
+            failedSourceIds = failedSourceIds,
+            latestGitHubRateLimit = latestGitHubRateLimit,
             sourcesAttempted = attempted,
             sourcesFailed = failed,
         )

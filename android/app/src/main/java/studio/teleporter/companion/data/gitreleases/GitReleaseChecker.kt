@@ -3,6 +3,8 @@ package studio.teleporter.companion.data.gitreleases
 import java.net.URI
 import java.net.URLEncoder
 import java.nio.charset.StandardCharsets
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -34,7 +36,7 @@ interface GitHttpClient {
 class OkHttpGitHttpClient(
     private val client: OkHttpClient = OkHttpClient(),
 ) : GitHttpClient {
-    override suspend fun get(url: String, headers: Map<String, String>): GitHttpResponse {
+    override suspend fun get(url: String, headers: Map<String, String>): GitHttpResponse = withContext(Dispatchers.IO) {
         val builder = Request.Builder().url(url).get()
         for ((k, v) in headers) {
             builder.header(k, v)
@@ -44,7 +46,7 @@ class OkHttpGitHttpClient(
             for (i in 0 until resp.headers.size) {
                 headerMap[resp.headers.name(i)] = resp.headers.value(i)
             }
-            return GitHttpResponse(
+            GitHttpResponse(
                 statusCode = resp.code,
                 headers = headerMap,
                 body = resp.body?.string().orEmpty(),

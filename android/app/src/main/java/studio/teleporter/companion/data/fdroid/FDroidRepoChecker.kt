@@ -8,6 +8,8 @@ import java.net.URI
 import java.nio.charset.StandardCharsets
 import java.security.DigestInputStream
 import java.security.MessageDigest
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import okhttp3.OkHttpClient
@@ -30,11 +32,11 @@ interface FDroidHttpClient {
 class OkHttpFDroidClient(
     private val client: OkHttpClient = OkHttpClient(),
 ) : FDroidHttpClient {
-    override suspend fun get(url: String): FDroidHttpResponse {
+    override suspend fun get(url: String): FDroidHttpResponse = withContext(Dispatchers.IO) {
         val request = Request.Builder().url(url).get().build()
         val response = client.newCall(request).execute()
         val stream = response.body?.byteStream() ?: ByteArrayInputStream(ByteArray(0))
-        return FDroidHttpResponse(statusCode = response.code, bodyStream = stream)
+        FDroidHttpResponse(statusCode = response.code, bodyStream = stream)
     }
 }
 
