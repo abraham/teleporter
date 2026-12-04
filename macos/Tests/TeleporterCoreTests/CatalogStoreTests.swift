@@ -1,0 +1,242 @@
+import Foundation
+import Testing
+@testable import TeleporterCore
+
+private final class CountingIconTransport: HTTPTransport, @unchecked Sendable {
+    private let responses: [URL: HTTPResponse]
+    private(set) var requestCount = 0
+
+    init(responses: [URL: HTTPResponse]) {
+        self.responses = responses
+    }
+
+    func get(url: URL, headers: [String: String]) async throws -> HTTPResponse {
+        requestCount += 1
+        return responses[url] ?? HTTPResponse(statusCode: 404)
+    }
+}
+
+@Suite("SQLite GRDB Catalog Store, FTS5 Search & Icon Cache")
+struct CatalogStoreTests {
+    private static var fixturesDir: URL {
+        URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .appendingPathComponent("shared/fixtures")
+    }
+
+    @Test("CatalogStore persists F-Droid index, supports FTS5 prefix/ranked search, filters, and cascading delete")
+    func fdroidCatalogAndFTS5Search() throws {
+        let db = try AppDatabase.inMemory()
+        let store = CatalogStore(database: db)
+
+        let repo = FDroidRepoConfig(
+            id: "fdroid-official",
+            name: "F-Droid",
+            url: "https://f-droid.org/repo",
+            fingerprintSha256: String(repeating: "A", count: 64)
+        )
+        try store.upsertFDroidRepo(repo)
+
+        let calcApp = FDroidApp(
+            packageName: "com.darkempire78.opencalculator",
+            name: "OpenCalc",
+            summary: "Simple and beautiful calculator",
+            description: "An open source calculator app for Android.",
+            license: "GPL-3.0",
+            categories: ["Utilities", "Science"],
+            iconPath: "/icons-640/opencalc.png",
+            lastUpdated: 200,
+            versions: [
+                FDroidPackageVersion(
+                    packageName: "com.darkempire78.opencalculator",
+                    versionCode: 53,
+                    versionName: "3.2.0",
+                    apkPath: "/opencalc_53.apk",
+                    sha256: String(repeating: "1", count: 64),
+                    size: 2_200_000,
+                    minSdkVersion: 21,
+                    targetSdkVersion: 34,
+                    maxSdkVersion: nil,
+                    signerSha256s: [String(repeating: "B", count: 64)],
+                    nativeCode: [],
+                    added: 200,
+                    whatsNew: "Fixes"
+                ),
+            ]
+        )
+
+        let notesApp = FDroidApp(
+            packageName: "org.example.notes",
+            name: "Quick Notes",
+            summary: "Markdown notes with basic math",
+            description: "Not a full calculator, just quick notes.",
+            license: "MIT",
+            categories: ["Writing"],
+            lastUpdated: 300,
+            versions: []
+        )
+
+        let index = FDroidRepositoryIndex(
+            format: .v2,
+            name: "F-Droid",
+            description: "Official repo",
+            address: "https://f-droid.org/repo",
+            timestamp: 1_700_086_400_000,
+            apps: [
+                calcApp.packageName: calcApp,
+                notesApp.packageName: notesApp,
+            ]
+        )
+        let rawBlob = Data(#"{"repo":{"timestamp":1700086400000}}"#.utf8)
+        try store.saveFDroidIndex(index, for: repo.id, rawIndexV2Data: rawBlob)
+
+        // Verify sync state persisted
+        let syncState = try #require(try store.fdroidSyncState(for: repo.id))
+        #expect(syncState.timestamp == 1_700_086_400_000)
+        #expect(syncState.rawIndexV2Data == rawBlob)
+
+        // FTS5 prefix search ranks "OpenCalc" (summary/name match) ahead of "Quick Notes" (description-only match).
+        let calcMatches = try store.searchFDroidApps(query: "calculat")
+        #expect(calcMatches.count == 2)
+        #expect(calcMatches[0].packageName == "com.darkempire78.opencalculator")
+        #expect(calcMatches[0].iconPath == "/icons-640/opencalc.png")
+
+        // Punctuation/special characters in user query do not break FTS5 syntax.
+        let punctuated = try store.searchFDroidApps(query: #"open-source: "calculator" (android)!"#)
+        #expect(punctuated.first?.packageName == "com.darkempire78.opencalculator")
+        let punctuationOnly = try store.searchFDroidApps(query: #"--- ::: """ ()"#)
+        #expect(punctuationOnly.count == 2)
+
+        // Category filter + category listing.
+        #expect(try store.listCategories() == ["Science", "Utilities", "Writing"])
+        let writingOnly = try store.searchFDroidApps(query: "", category: "Writing")
+        #expect(writingOnly.map(\.packageName) == ["org.example.notes"])
+
+        // Version lookup.
+        let versions = try store.versions(forPackage: "com.darkempire78.opencalculator")
+        #expect(versions.count == 1)
+        #expect(versions[0].versionCode == 53)
+
+        // Disabling repo hides it from search without deleting cached data.
+        var disabled = repo
+        disabled.enabled = false
+        try store.upsertFDroidRepo(disabled)
+        #expect(try store.searchFDroidApps(query: "OpenCalc").isEmpty)
+
+        // Re-enable then delete repo -> cascades to apps, versions, and FTS5 index.
+        try store.upsertFDroidRepo(repo)
+        #expect(try store.searchFDroidApps(query: "OpenCalc").count == 1)
+        try store.deleteFDroidRepo(id: repo.id)
+        #expect(try store.searchFDroidApps(query: "OpenCalc").isEmpty)
+        #expect(try store.versions(forPackage: "com.darkempire78.opencalculator").isEmpty)
+    }
+
+    @Test("CatalogStore persists Git release cache, TOFU pins, and SyncConfig round-trip without losing caches")
+    func gitReleaseStoreAndSyncConfigRoundTrip() throws {
+        let db = try AppDatabase.inMemory()
+        let store = CatalogStore(database: db)
+
+        let sampleURL = Self.fixturesDir.appendingPathComponent("sync-config.sample.json")
+        let sampleConfig = try JSONDecoder().decode(SyncConfig.self, from: Data(contentsOf: sampleURL))
+
+        try store.importSyncConfig(sampleConfig)
+
+        // Attach local caches (ETag + latest release on Git app, timestamp on F-Droid repo).
+        let asset = GitReleaseAsset(
+            id: "5001",
+            name: "fixture-app-v1.1.0-arm64-v8a.apk",
+            size: 8500,
+            downloadURL: URL(string: "https://example.com/fixture.apk")!,
+            sha256Digest: String(repeating: "c", count: 64)
+        )
+        let release = GitRelease(
+            id: "9001002",
+            tagName: "v1.1.0",
+            name: "Fixture App v1.1.0",
+            body: "Release notes",
+            isDraft: false,
+            isPrerelease: false,
+            publishedAt: "2026-12-01T18:00:00Z",
+            htmlURL: URL(string: "https://github.com/teleporter-studio/fixture-app/releases/tag/v1.1.0"),
+            assets: [asset]
+        )
+        try store.updateGitReleaseCache(id: "gh-fixture-app", etag: "\"etag-1\"", release: release)
+        try store.updateGitInstallPin(
+            id: "gh-fixture-app",
+            packageName: "studio.teleporter.fixtureapp",
+            signerSha256: String(repeating: "d", count: 64),
+            tag: "v1.1.0",
+            releaseId: "9001002",
+            versionCode: 2
+        )
+
+        let storedGit = try #require(try store.gitReleaseApp(id: "gh-fixture-app"))
+        #expect(storedGit.etag == "\"etag-1\"")
+        #expect(storedGit.latestRelease?.tagName == "v1.1.0")
+        #expect(storedGit.latestRelease?.assets.count == 1)
+        #expect(storedGit.config.lastInstalledVersionCode == 2)
+        #expect(storedGit.config.pinnedSignerSha256 == String(repeating: "D", count: 64))
+
+        // Export SyncConfig and re-import -> local ETag cache must be preserved for existing source ID.
+        let exported = try store.exportSyncConfig()
+        #expect(exported.fdroidRepos.count == 1)
+        #expect(exported.gitReleaseApps.count == 1)
+        #expect(exported.gitReleaseApps[0].lastInstalledTag == "v1.1.0")
+        #expect(exported.ignoredPackages == ["com.example.ignored"])
+        #expect(exported.pinnedPackageSources["studio.teleporter.fixtureapp"] == "gh-fixture-app")
+
+        try store.importSyncConfig(exported)
+        let afterReimport = try #require(try store.gitReleaseApp(id: "gh-fixture-app"))
+        #expect(afterReimport.etag == "\"etag-1\"")
+        #expect(afterReimport.latestRelease?.tagName == "v1.1.0")
+    }
+
+    @Test("IconCache serves memory and disk cache hits, enforces max size, and prunes oldest files")
+    func iconCacheBehavior() async throws {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("teleporter-icon-cache-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let icon1URL = URL(string: "https://f-droid.org/repo/icons/app1.png")!
+        let icon2URL = URL(string: "https://f-droid.org/repo/icons/app2.png")!
+        let oversizeURL = URL(string: "https://f-droid.org/repo/icons/huge.png")!
+
+        let png1 = Data(repeating: 0xAA, count: 600)
+        let png2 = Data(repeating: 0xBB, count: 600)
+        let huge = Data(repeating: 0xCC, count: 2048)
+
+        let transport = CountingIconTransport(responses: [
+            icon1URL: HTTPResponse(statusCode: 200, body: png1),
+            icon2URL: HTTPResponse(statusCode: 200, body: png2),
+            oversizeURL: HTTPResponse(statusCode: 200, body: huge),
+        ])
+
+        let cache = IconCache(cacheDirectory: tempDir, transport: transport, maxIconBytes: 1024)
+
+        // First fetch hits network; second hits memory cache.
+        #expect(try await cache.iconData(for: icon1URL) == png1)
+        #expect(try await cache.iconData(for: icon1URL) == png1)
+        #expect(transport.requestCount == 1)
+
+        // Fresh IconCache pointing to same disk directory hits disk without network.
+        let coldCache = IconCache(cacheDirectory: tempDir, transport: transport, maxIconBytes: 1024)
+        #expect(try await coldCache.iconData(for: icon1URL) == png1)
+        #expect(transport.requestCount == 1)
+
+        // Oversized icon is rejected.
+        await #expect(throws: IconCacheError.payloadTooLarge(actual: 2048, max: 1024)) {
+            _ = try await cache.iconData(for: oversizeURL)
+        }
+
+        // Download second icon with a newer mtime, then prune to 700 bytes -> evicts older icon1.
+        try await Task.sleep(for: .milliseconds(20))
+        #expect(try await cache.iconData(for: icon2URL) == png2)
+        try await cache.prune(maxBytes: 700)
+
+        let remaining = try FileManager.default.contentsOfDirectory(atPath: tempDir.path)
+        #expect(remaining == [IconCache.cacheKey(for: icon2URL)])
+    }
+}

@@ -8,7 +8,6 @@
 # Swift / Xcode
 macos/.build/
 macos/.swiftpm/
-macos/Package.resolved
 *.xcodeproj/xcuserdata/
 *.xcworkspace/xcuserdata/
 DerivedData/

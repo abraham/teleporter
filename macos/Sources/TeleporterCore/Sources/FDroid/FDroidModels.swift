@@ -67,10 +67,37 @@ public struct FDroidApp: Equatable, Sendable {
     public let license: String?
     public let categories: [String]
     public let sourceCode: String?
+    public let iconPath: String?
     public let added: Int64?
     public let lastUpdated: Int64?
     /// Sorted descending by `versionCode`.
     public let versions: [FDroidPackageVersion]
+
+    public init(
+        packageName: String,
+        name: String,
+        summary: String,
+        description: String,
+        license: String? = nil,
+        categories: [String] = [],
+        sourceCode: String? = nil,
+        iconPath: String? = nil,
+        added: Int64? = nil,
+        lastUpdated: Int64? = nil,
+        versions: [FDroidPackageVersion] = []
+    ) {
+        self.packageName = packageName
+        self.name = name
+        self.summary = summary
+        self.description = description
+        self.license = license
+        self.categories = categories
+        self.sourceCode = sourceCode
+        self.iconPath = iconPath
+        self.added = added
+        self.lastUpdated = lastUpdated
+        self.versions = versions
+    }
 }
 
 public struct FDroidPackageVersion: Equatable, Sendable {

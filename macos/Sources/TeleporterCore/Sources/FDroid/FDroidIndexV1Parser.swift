@@ -52,6 +52,10 @@ public enum FDroidIndexV1Parser {
                     return lhs.sha256 < rhs.sha256
                 }
 
+            let iconPath = meta?.icon.map { icon in
+                icon.hasPrefix("/") ? icon : "/icons-640/\(icon)"
+            }
+
             apps[packageName] = FDroidApp(
                 packageName: packageName,
                 name: meta?.name ?? packageName,
@@ -60,6 +64,7 @@ public enum FDroidIndexV1Parser {
                 license: meta?.license,
                 categories: meta?.categories ?? [],
                 sourceCode: meta?.sourceCode,
+                iconPath: iconPath,
                 added: meta?.added,
                 lastUpdated: meta?.lastUpdated,
                 versions: versions
@@ -97,6 +102,7 @@ public enum FDroidIndexV1Parser {
         let license: String?
         let categories: [String]?
         let sourceCode: String?
+        let icon: String?
         let added: Int64?
         let lastUpdated: Int64?
     }

@@ -17,9 +17,15 @@ let package = Package(
             targets: ["TeleporterStudio"]
         ),
     ],
+    dependencies: [
+        .package(url: "https://github.com/groue/GRDB.swift.git", from: "7.12.1"),
+    ],
     targets: [
         .target(
             name: "TeleporterCore",
+            dependencies: [
+                .product(name: "GRDB", package: "GRDB.swift"),
+            ],
             path: "Sources/TeleporterCore"
         ),
         .executableTarget(

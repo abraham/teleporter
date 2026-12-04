@@ -41,6 +41,12 @@ public enum FDroidIndexV2Parser {
                     return lhs.sha256 < rhs.sha256
                 }
 
+            let iconPath = meta.icon.flatMap { iconMap -> String? in
+                let pathMap = iconMap.mapValues(\.name)
+                let resolved = FDroidLocalization.resolve(pathMap)
+                return resolved.isEmpty ? nil : resolved
+            }
+
             apps[packageName] = FDroidApp(
                 packageName: packageName,
                 name: FDroidLocalization.resolve(meta.name, fallback: packageName),
@@ -49,6 +55,7 @@ public enum FDroidIndexV2Parser {
                 license: meta.license,
                 categories: meta.categories ?? [],
                 sourceCode: meta.sourceCode,
+                iconPath: iconPath,
                 added: meta.added,
                 lastUpdated: meta.lastUpdated,
                 versions: versions
@@ -91,6 +98,11 @@ public enum FDroidIndexV2Parser {
         let license: String?
         let categories: [String]?
         let sourceCode: String?
+        let icon: [String: RawIconFile]?
+    }
+
+    private struct RawIconFile: Decodable {
+        let name: String
     }
 
     private struct RawVersion: Decodable {
