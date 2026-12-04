@@ -18,7 +18,7 @@ public struct GitHubReleaseProvider: GitReleaseProvider {
         apiBaseURL: URL = URL(string: "https://api.github.com")!,
         transport: any HTTPTransport = URLSessionHTTPTransport(),
         tokenStore: (any TokenStore)? = KeychainTokenStore(),
-        userAgent: String = "TeleporterStudio/0.1.0"
+        userAgent: String = "TeleporterStudio/0.1.1"
     ) {
         self.apiBaseURL = apiBaseURL
         self.transport = transport
