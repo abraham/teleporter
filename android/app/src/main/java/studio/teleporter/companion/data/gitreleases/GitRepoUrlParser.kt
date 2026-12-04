@@ -12,9 +12,15 @@ data class ParsedGitRepo(
 ) {
     val id: String
         get() = "${provider.name.lowercase()}-${owner.lowercase()}-${repo.lowercase()}"
+
+    val isSupportedInV1: Boolean
+        get() = provider == GitProviderKind.GITHUB && host == "github.com"
 }
 
 object GitRepoUrlParser {
+    const val UNSUPPORTED_NON_GITHUB_MESSAGE =
+        "Only github.com repositories are supported in v1. GitLab, Gitea/Codeberg, and GitHub Enterprise are planned for a future release."
+
     private val SLUG_REGEX = Regex("^[A-Za-z0-9._-]+$")
 
     fun parse(input: String): ParsedGitRepo? {

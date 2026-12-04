@@ -68,6 +68,37 @@ struct SourcesSettingsView: View {
                     AddFDroidRepoSheet(state: state)
                 }
 
+                GroupBox("Ignored Packages (\(state.ignoredPackages.count))") {
+                    VStack(alignment: .leading, spacing: 8) {
+                        if state.ignoredPackages.isEmpty {
+                            Text("No apps are currently ignored from update checks.")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        } else {
+                            ForEach(state.ignoredPackages.sorted(), id: \.self) { pkg in
+                                HStack {
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(state.displayName(forPackage: pkg))
+                                            .font(.subheadline.weight(.medium))
+                                        if state.displayName(forPackage: pkg) != pkg {
+                                            Text(pkg)
+                                                .font(.caption2.monospaced())
+                                                .foregroundStyle(.secondary)
+                                        }
+                                    }
+                                    Spacer()
+                                    Button("Resume Updates") {
+                                        state.setIgnored(false, for: pkg)
+                                    }
+                                    .controlSize(.small)
+                                }
+                            }
+                        }
+                    }
+                    .padding(6)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+
                 GroupBox("GitHub Personal Access Token (Optional)") {
                     VStack(alignment: .leading, spacing: 8) {
                         Text("Stored securely in macOS Keychain. Raises GitHub API quota from 60 to 5,000 requests/hour and enables private repositories.")

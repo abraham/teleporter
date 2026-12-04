@@ -322,8 +322,11 @@ private fun LinkGitRepoDialog(
     var errorText by rememberSaveable(app.packageName) { mutableStateOf<String?>(null) }
 
     val submit: () -> Unit = {
-        if (GitRepoUrlParser.parse(input) == null) {
-            errorText = "Enter owner/repo or an https:// Git repository URL."
+        val parsed = GitRepoUrlParser.parse(input)
+        if (parsed == null) {
+            errorText = "Enter owner/repo or an https://github.com/owner/repo URL."
+        } else if (!parsed.isSupportedInV1) {
+            errorText = GitRepoUrlParser.UNSUPPORTED_NON_GITHUB_MESSAGE
         } else {
             errorText = onConfirm(input)
         }
@@ -335,7 +338,7 @@ private fun LinkGitRepoDialog(
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
-                    text = "Enter a GitHub, GitLab, or Codeberg repo (owner/repo or https://…) to track updates for ${app.packageName}.",
+                    text = "Enter a github.com repo (owner/repo or https://github.com/…) to track updates for ${app.packageName}.",
                     style = MaterialTheme.typography.bodySmall,
                 )
                 OutlinedTextField(

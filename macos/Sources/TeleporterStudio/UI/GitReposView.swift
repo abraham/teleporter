@@ -423,7 +423,7 @@ struct AddGitRepoSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text("Add GitHub / Git Repository")
+            Text("Add GitHub Repository")
                 .font(.title3.bold())
 
             // Step 1: Repository input + live Inspect button
@@ -454,6 +454,10 @@ struct AddGitRepoSheet: View {
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
+
+                Text("v1 supports github.com repositories (GitLab, Gitea/Codeberg, and GitHub Enterprise are planned for a future release).")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
             }
 
             if let errorText {
@@ -641,6 +645,9 @@ struct AddGitRepoSheet: View {
                 displayName = result.reference.repo
             }
             selectedAssetId = result.recommendedAsset?.id
+        } catch let err as GitRepoOnboardingError {
+            preview = nil
+            errorText = err.userFriendlyMessage
         } catch {
             preview = nil
             errorText = "\(error)"
@@ -661,12 +668,7 @@ struct AddGitRepoSheet: View {
             )
             dismiss()
         } catch let err as GitRepoOnboardingError {
-            switch err {
-            case .invalidExpectedFingerprint:
-                errorText = "Expected signing certificate fingerprint must be a 64-character SHA-256 hex string."
-            case let .unsupportedProvider(kind):
-                errorText = "Provider \(kind.rawValue) is not yet supported in v1."
-            }
+            errorText = err.userFriendlyMessage
         } catch {
             errorText = "\(error)"
         }

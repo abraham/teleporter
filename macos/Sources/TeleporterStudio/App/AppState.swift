@@ -183,6 +183,86 @@ final class AppState {
     var batchProgress: BatchUpdateProgress? = nil
     private var batchCancellation: BatchUpdateCancellation?
 
+    // Installed apps source resolution & ignores
+    var ignoredPackages: Set<String> = []
+    var installedFDroidMatches: [String: InstalledFDroidMatch] = [:]
+    var selectedInstalledPackageName: String? = nil
+
+    enum InstalledAppSource: Equatable {
+        case gitHub(StoredGitReleaseApp)
+        case fdroid(InstalledFDroidMatch)
+        case adbSideloaded
+        case googlePlay
+        case sideloaded
+
+        var isManaged: Bool {
+            switch self {
+            case .gitHub, .fdroid: return true
+            case .adbSideloaded, .googlePlay, .sideloaded: return false
+            }
+        }
+
+        var badgeLabel: String {
+            switch self {
+            case let .gitHub(app): return "GitHub (\(app.config.owner)/\(app.config.repo))"
+            case let .fdroid(match): return match.repo.name
+            case .adbSideloaded: return "ADB Sideloaded"
+            case .googlePlay: return "Google Play"
+            case .sideloaded: return "Sideloaded"
+            }
+        }
+    }
+
+    var selectedInstalledPackage: InstalledPackageInfo? {
+        guard let pkg = selectedInstalledPackageName else { return nil }
+        return installedPackages[pkg]
+    }
+
+    func resolvedSource(for pkg: InstalledPackageInfo) -> InstalledAppSource {
+        if let git = gitApps.first(where: { $0.config.pinnedPackageName == pkg.packageName }) {
+            return .gitHub(git)
+        }
+        if let match = installedFDroidMatches[pkg.packageName] {
+            let signerCompatible = pkg.signerSha256s.isEmpty
+                || match.signerSha256s.isEmpty
+                || match.signerSha256s.contains(where: { pkg.matchesSigner($0) })
+            if signerCompatible {
+                return .fdroid(match)
+            }
+        }
+        if pkg.isADBSideloaded {
+            return .adbSideloaded
+        }
+        if pkg.installerPackageName == "com.android.vending" {
+            return .googlePlay
+        }
+        return .sideloaded
+    }
+
+    func displayName(forPackage packageName: String) -> String {
+        if let git = gitApps.first(where: { $0.config.pinnedPackageName == packageName }) {
+            return git.config.displayName
+        }
+        if let match = installedFDroidMatches[packageName] {
+            return match.app.name
+        }
+        return packageName
+    }
+
+    func openInFDroidCatalog(_ app: StoredFDroidApp) {
+        selectedSection = .fdroidCatalog
+        selectedFDroidRepoId = nil
+        selectedCategory = nil
+        searchQuery = app.packageName
+        reloadCatalogApps()
+        selectedFDroidAppId = app.id
+    }
+
+    func openInGitRepos(_ app: StoredGitReleaseApp) {
+        selectedSection = .gitRepos
+        selectedGitAppId = app.id
+    }
+
     var selectedUpdate: AvailableUpdate? {
         guard let id = selectedUpdateId else { return nil }
         if let match = updateReport.eligibleUpdates.first(where: { $0.id == id }) {
@@ -441,6 +521,7 @@ final class AppState {
             }
             guard !Task.isCancelled else { return }
             self.installedPackages = Dictionary(uniqueKeysWithValues: resolvedPkgs.map { ($0.packageName, $0) })
+            refreshInstalledFDroidMatches()
 
             if resolvedPing != nil {
                 await syncWithCompanion(silent: true)
@@ -609,11 +690,21 @@ final class AppState {
             fdroidRepos = try store.listFDroidRepos()
             categories = try store.listCategories(repoId: selectedFDroidRepoId)
             gitApps = try store.listGitReleaseApps()
+            ignoredPackages = Set(try store.listIgnoredPackages())
+            refreshInstalledFDroidMatches()
             reloadCatalogApps()
             recomputeUpdateReport()
         } catch {
             errorMessage = "Database error: \(error.localizedDescription)"
         }
+    }
+
+    func refreshInstalledFDroidMatches() {
+        guard !installedPackages.isEmpty else {
+            installedFDroidMatches = [:]
+            return
+        }
+        installedFDroidMatches = (try? store.fdroidMatches(forPackages: Array(installedPackages.keys))) ?? [:]
     }
 
     func reloadCatalogApps() {
@@ -848,8 +939,9 @@ final class AppState {
 
     func refreshGitRepo(id: String) async {
         guard let stored = gitApps.first(where: { $0.id == id }) else { return }
-        guard stored.config.provider == .github else {
-            statusMessage = "Only GitHub Releases is active in v1."
+        let host = URL(string: stored.config.repoUrl)?.host?.lowercased()
+        guard stored.config.provider == .github, host == "github.com" else {
+            statusMessage = "Only github.com repositories are supported in v1."
             return
         }
 
@@ -902,15 +994,25 @@ final class AppState {
         await refreshSelectedDeviceDetails()
     }
 
-    func ignoreUpdates(for packageName: String) {
+    func setIgnored(_ ignored: Bool, for packageName: String) {
         do {
-            try store.setIgnored(true, packageName: packageName)
+            try store.setIgnored(ignored, packageName: packageName)
+            if ignored {
+                ignoredPackages.insert(packageName)
+                statusMessage = "Ignored updates for \(packageName)."
+            } else {
+                ignoredPackages.remove(packageName)
+                statusMessage = "Resumed updates for \(packageName)."
+            }
             recomputeUpdateReport()
-            statusMessage = "Ignored updates for \(packageName)."
             scheduleAutomaticCompanionSync()
         } catch {
-            errorMessage = "Failed to ignore \(packageName): \(error.localizedDescription)"
+            errorMessage = "Failed to update ignore state for \(packageName): \(error.localizedDescription)"
         }
+    }
+
+    func ignoreUpdates(for packageName: String) {
+        setIgnored(true, for: packageName)
     }
 
     func updateAllEligible() async {

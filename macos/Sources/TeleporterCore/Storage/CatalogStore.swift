@@ -34,6 +34,12 @@ public struct StoredGitReleaseApp: Equatable, Identifiable, Sendable {
     public var id: String { config.id }
 }
 
+public struct InstalledFDroidMatch: Equatable, Sendable {
+    public let repo: FDroidRepoConfig
+    public let app: StoredFDroidApp
+    public let signerSha256s: [String]
+}
+
 /// High-level SQLite catalog, tracked-repo, FTS5 search, and `SyncConfig` persistence store.
 public struct CatalogStore: Sendable {
     private let database: AppDatabase
@@ -374,6 +380,76 @@ public struct CatalogStore: Sendable {
                 """,
                 arguments: [repoId, packageName]
             ).map(Self.decodeStoredApp)
+        }
+    }
+
+    /// Resolves enabled F-Droid catalog matches (and known APK signers) for a set of installed packages,
+    /// picking the highest-priority enabled repository per package.
+    public func fdroidMatches(forPackages packageNames: [String]) throws -> [String: InstalledFDroidMatch] {
+        let unique = Array(Set(packageNames))
+        guard !unique.isEmpty else { return [:] }
+
+        return try database.writer.read { db in
+            let placeholders = Array(repeating: "?", count: unique.count).joined(separator: ", ")
+            let appRows = try Row.fetchAll(
+                db,
+                sql: """
+                SELECT a.repo_id, a.package_name, a.name, a.summary, a.description,
+                       a.license, a.categories_json, a.source_code, a.icon_path,
+                       a.added, a.last_updated,
+                       r.name AS repo_name, r.url AS repo_url, r.fingerprint_sha256 AS repo_fp,
+                       r.enabled AS repo_enabled, r.priority AS repo_priority
+                FROM fdroid_apps a
+                JOIN fdroid_repos r ON r.id = a.repo_id
+                WHERE r.enabled = 1 AND a.package_name IN (\(placeholders))
+                ORDER BY r.priority ASC, r.name ASC
+                """,
+                arguments: StatementArguments(unique)
+            )
+
+            var appByPkg: [String: (repo: FDroidRepoConfig, app: StoredFDroidApp)] = [:]
+            for row in appRows {
+                let pkg: String = row["package_name"]
+                if appByPkg[pkg] != nil { continue }
+                let repo = FDroidRepoConfig(
+                    id: row["repo_id"],
+                    name: row["repo_name"],
+                    url: row["repo_url"],
+                    fingerprintSha256: row["repo_fp"],
+                    enabled: row["repo_enabled"],
+                    priority: row["repo_priority"]
+                )
+                appByPkg[pkg] = (repo, Self.decodeStoredApp(row))
+            }
+
+            guard !appByPkg.isEmpty else { return [:] }
+
+            let matchedPkgs = Array(appByPkg.keys)
+            let vPlaceholders = Array(repeating: "?", count: matchedPkgs.count).joined(separator: ", ")
+            let versionRows = try Row.fetchAll(
+                db,
+                sql: """
+                SELECT repo_id, package_name, signer_sha256s_json
+                FROM fdroid_versions
+                WHERE package_name IN (\(vPlaceholders))
+                """,
+                arguments: StatementArguments(matchedPkgs)
+            )
+
+            var signersByKey: [String: Set<String>] = [:]
+            for row in versionRows {
+                let repoId: String = row["repo_id"]
+                let pkg: String = row["package_name"]
+                let signers = Self.decodeStringArray(row["signer_sha256s_json"])
+                signersByKey["\(repoId)::\(pkg)", default: []].formUnion(signers)
+            }
+
+            var result: [String: InstalledFDroidMatch] = [:]
+            for (pkg, pair) in appByPkg {
+                let signers = Array(signersByKey["\(pair.repo.id)::\(pkg)"] ?? []).sorted()
+                result[pkg] = InstalledFDroidMatch(repo: pair.repo, app: pair.app, signerSha256s: signers)
+            }
+            return result
         }
     }
 
