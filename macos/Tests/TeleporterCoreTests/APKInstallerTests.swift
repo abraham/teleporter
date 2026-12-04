@@ -485,4 +485,197 @@ struct APKInstallerTests {
         }
         #expect(!FileManager.default.fileExists(atPath: badDest.path))
     }
+
+    @Test("APKDownloadManager supports HTTP Range/If-Range 206 resume, 416 recovery, 200 fallback, and ETag 304 cache validation")
+    func httpETagAndRangeResumeFlows() async throws {
+        // 1. Content-Range and If-Range validator unit checks
+        let parsed = HTTPContentRange.parse("bytes 100-199/300")
+        #expect(parsed == HTTPContentRange(start: 100, end: 199, total: 300))
+        #expect(HTTPContentRange.parse("bytes 0-9/*") == HTTPContentRange(start: 0, end: 9, total: nil))
+        #expect(HTTPContentRange.parse("invalid") == nil)
+
+        #expect(APKDownloadMetadata(etag: "\"strong-1\"", lastModified: "Wed, 01 Jan 2026 00:00:00 GMT").ifRangeValidator == "\"strong-1\"")
+        #expect(APKDownloadMetadata(etag: "W/\"weak-1\"", lastModified: "Wed, 01 Jan 2026 00:00:00 GMT").ifRangeValidator == "Wed, 01 Jan 2026 00:00:00 GMT")
+        #expect(APKDownloadMetadata(etag: "W/\"weak-1\"", lastModified: nil).ifRangeValidator == nil)
+
+        // 2. Real URLProtocol-driven resume & ETag 304 scenarios
+        final class ResumableStubURLProtocol: URLProtocol, @unchecked Sendable {
+            enum Mode {
+                case failMidway(cutAt: Int, etag: String)
+                case serveFull(etag: String)
+                case force416ThenFull(etag: String)
+            }
+            nonisolated(unsafe) static var payload: Data = Data()
+            nonisolated(unsafe) static var mode: Mode = .serveFull(etag: "\"v1\"")
+            nonisolated(unsafe) static var recordedRequests: [URLRequest] = []
+            nonisolated(unsafe) static var served416Once = false
+
+            override class func canInit(with request: URLRequest) -> Bool { true }
+            override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+
+            override func startLoading() {
+                Self.recordedRequests.append(request)
+                guard let url = request.url else {
+                    client?.urlProtocol(self, didFailWithError: URLError(.badURL))
+                    return
+                }
+
+                let data = Self.payload
+                let rangeHeader = request.value(forHTTPHeaderField: "Range")
+                let ifRange = request.value(forHTTPHeaderField: "If-Range")
+                let ifNoneMatch = request.value(forHTTPHeaderField: "If-None-Match")
+
+                switch Self.mode {
+                case let .failMidway(cutAt, etag):
+                    let headers = [
+                        "Content-Length": "\(data.count)",
+                        "ETag": etag,
+                        "Accept-Ranges": "bytes",
+                    ]
+                    let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: headers)!
+                    client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+                    client?.urlProtocol(self, didLoad: data[0..<cutAt])
+                    DispatchQueue.global().asyncAfter(deadline: .now() + .milliseconds(25)) { [weak self] in
+                        guard let self else { return }
+                        self.client?.urlProtocol(self, didFailWithError: URLError(.networkConnectionLost))
+                    }
+
+                case let .force416ThenFull(etag):
+                    if rangeHeader != nil && !Self.served416Once {
+                        Self.served416Once = true
+                        let response = HTTPURLResponse(
+                            url: url,
+                            statusCode: 416,
+                            httpVersion: "HTTP/1.1",
+                            headerFields: ["Content-Range": "bytes */\(data.count)"]
+                        )!
+                        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+                        client?.urlProtocolDidFinishLoading(self)
+                    } else {
+                        let response = HTTPURLResponse(
+                            url: url,
+                            statusCode: 200,
+                            httpVersion: "HTTP/1.1",
+                            headerFields: ["Content-Length": "\(data.count)", "ETag": etag]
+                        )!
+                        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+                        client?.urlProtocol(self, didLoad: data)
+                        client?.urlProtocolDidFinishLoading(self)
+                    }
+
+                case let .serveFull(etag):
+                    if let ifNoneMatch, ifNoneMatch == etag {
+                        let response = HTTPURLResponse(
+                            url: url,
+                            statusCode: 304,
+                            httpVersion: "HTTP/1.1",
+                            headerFields: ["ETag": etag]
+                        )!
+                        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+                        client?.urlProtocolDidFinishLoading(self)
+                        return
+                    }
+
+                    if let rangeHeader,
+                       rangeHeader.hasPrefix("bytes="),
+                       (ifRange == nil || ifRange == etag),
+                       let start = Int(rangeHeader.dropFirst("bytes=".count).replacingOccurrences(of: "-", with: "")),
+                       start > 0, start < data.count {
+                        let slice = data[start..<data.count]
+                        let headers = [
+                            "Content-Length": "\(slice.count)",
+                            "Content-Range": "bytes \(start)-\(data.count - 1)/\(data.count)",
+                            "ETag": etag,
+                        ]
+                        let response = HTTPURLResponse(url: url, statusCode: 206, httpVersion: "HTTP/1.1", headerFields: headers)!
+                        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+                        client?.urlProtocol(self, didLoad: slice)
+                        client?.urlProtocolDidFinishLoading(self)
+                        return
+                    }
+
+                    let response = HTTPURLResponse(
+                        url: url,
+                        statusCode: 200,
+                        httpVersion: "HTTP/1.1",
+                        headerFields: ["Content-Length": "\(data.count)", "ETag": etag]
+                    )!
+                    client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+                    client?.urlProtocol(self, didLoad: data)
+                    client?.urlProtocolDidFinishLoading(self)
+                }
+            }
+
+            override func stopLoading() {}
+        }
+
+        let payload = Data((0..<(160 * 1024)).map { UInt8(($0 * 7) & 0xFF) })
+        let expectedSha = SHA256.hash(data: payload).map { String(format: "%02x", $0) }.joined()
+        let apkURL = URL(string: "https://downloads.teleporter.studio/resumable.apk")!
+
+        ResumableStubURLProtocol.payload = payload
+        ResumableStubURLProtocol.recordedRequests = []
+        ResumableStubURLProtocol.served416Once = false
+        defer {
+            ResumableStubURLProtocol.payload = Data()
+            ResumableStubURLProtocol.recordedRequests = []
+            ResumableStubURLProtocol.served416Once = false
+        }
+
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [ResumableStubURLProtocol.self]
+        let downloader = URLSessionAPKDownloader(session: URLSession(configuration: config))
+
+        let cacheDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("teleporter-resume-test-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: cacheDir) }
+        let manager = APKDownloadManager(cacheDirectory: cacheDir, downloader: downloader)
+
+        // A) First attempt drops halfway -> partial file & resume metadata are preserved on disk.
+        let cutAt = 64 * 1024
+        ResumableStubURLProtocol.mode = .failMidway(cutAt: cutAt, etag: "\"etag-v1\"")
+        await #expect(throws: Error.self) {
+            _ = try await manager.downloadAPK(from: apkURL, expectedSha256: nil)
+        }
+        let entriesAfterDrop = try FileManager.default.contentsOfDirectory(atPath: cacheDir.path)
+        #expect(entriesAfterDrop.contains(where: { $0.hasSuffix(".apk.part") }))
+        #expect(entriesAfterDrop.contains(where: { $0.hasSuffix(".resume.json") }))
+
+        // B) Second attempt sends Range + If-Range and resumes via 206 Partial Content!
+        ResumableStubURLProtocol.mode = .serveFull(etag: "\"etag-v1\"")
+        let resumedURL = try await manager.downloadAPK(from: apkURL, expectedSha256: nil)
+        #expect(try Data(contentsOf: resumedURL) == payload)
+        #expect(try APKDownloadManager.sha256File(at: resumedURL) == expectedSha)
+        let resumeRequest = try #require(ResumableStubURLProtocol.recordedRequests.last)
+        #expect(resumeRequest.value(forHTTPHeaderField: "Range") == "bytes=\(cutAt)-")
+        #expect(resumeRequest.value(forHTTPHeaderField: "If-Range") == "\"etag-v1\"")
+
+        // C) Subsequent download without expectedSha256 sends If-None-Match -> 304 reuses cached APK!
+        let countBefore304 = ResumableStubURLProtocol.recordedRequests.count
+        let cachedURL = try await manager.downloadAPK(from: apkURL, expectedSha256: nil)
+        #expect(cachedURL == resumedURL)
+        #expect(ResumableStubURLProtocol.recordedRequests.count == countBefore304 + 1)
+        #expect(ResumableStubURLProtocol.recordedRequests.last?.value(forHTTPHeaderField: "If-None-Match") == "\"etag-v1\"")
+
+        // D) Changed ETag on server forces clean 200 full replacement on resume (no corrupted stitch).
+        let apkURL2 = URL(string: "https://downloads.teleporter.studio/changed-etag.apk")!
+        ResumableStubURLProtocol.mode = .failMidway(cutAt: 32 * 1024, etag: "\"old-etag\"")
+        await #expect(throws: Error.self) {
+            _ = try await manager.downloadAPK(from: apkURL2, expectedSha256: nil)
+        }
+        ResumableStubURLProtocol.mode = .serveFull(etag: "\"new-etag\"")
+        let replacedURL = try await manager.downloadAPK(from: apkURL2, expectedSha256: nil)
+        #expect(try Data(contentsOf: replacedURL) == payload)
+
+        // E) 416 Range Not Satisfiable clears stale partial and retries from byte 0 cleanly.
+        let apkURL3 = URL(string: "https://downloads.teleporter.studio/recover-416.apk")!
+        ResumableStubURLProtocol.mode = .failMidway(cutAt: 16 * 1024, etag: "\"etag-416\"")
+        await #expect(throws: Error.self) {
+            _ = try await manager.downloadAPK(from: apkURL3, expectedSha256: nil)
+        }
+        ResumableStubURLProtocol.mode = .force416ThenFull(etag: "\"etag-416\"")
+        let recoveredURL = try await manager.downloadAPK(from: apkURL3, expectedSha256: nil)
+        #expect(try Data(contentsOf: recoveredURL) == payload)
+        #expect(ResumableStubURLProtocol.served416Once)
+    }
 }
