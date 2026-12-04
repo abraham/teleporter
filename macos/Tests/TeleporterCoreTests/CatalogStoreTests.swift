@@ -154,13 +154,13 @@ struct CatalogStoreTests {
         )
         let release = GitRelease(
             id: "9001002",
-            tagName: "v1.1.0",
-            name: "Fixture App v1.1.0",
+            tagName: "v1.1.0-beta.1",
+            name: "Fixture App v1.1.0-beta.1",
             body: "Release notes",
             isDraft: false,
-            isPrerelease: false,
+            isPrerelease: true,
             publishedAt: "2026-12-01T18:00:00Z",
-            htmlURL: URL(string: "https://github.com/teleporter-studio/fixture-app/releases/tag/v1.1.0"),
+            htmlURL: URL(string: "https://github.com/teleporter-studio/fixture-app/releases/tag/v1.1.0-beta.1"),
             assets: [asset]
         )
         try store.updateGitReleaseCache(id: "gh-fixture-app", etag: "\"etag-1\"", release: release)
@@ -168,30 +168,79 @@ struct CatalogStoreTests {
             id: "gh-fixture-app",
             packageName: "studio.teleporter.fixtureapp",
             signerSha256: String(repeating: "d", count: 64),
-            tag: "v1.1.0",
+            tag: "v1.1.0-beta.1",
             releaseId: "9001002",
             versionCode: 2
         )
 
         let storedGit = try #require(try store.gitReleaseApp(id: "gh-fixture-app"))
         #expect(storedGit.etag == "\"etag-1\"")
-        #expect(storedGit.latestRelease?.tagName == "v1.1.0")
+        #expect(storedGit.latestRelease?.tagName == "v1.1.0-beta.1")
+        #expect(storedGit.latestRelease?.isPrerelease == true)
         #expect(storedGit.latestRelease?.assets.count == 1)
         #expect(storedGit.config.lastInstalledVersionCode == 2)
         #expect(storedGit.config.pinnedSignerSha256 == String(repeating: "D", count: 64))
+
+        // 304 touch preserves cached release while updating checked timestamp & ETag.
+        try store.updateGitReleaseCache(id: "gh-fixture-app", etag: "\"etag-2\"", release: nil)
+        let after304 = try #require(try store.gitReleaseApp(id: "gh-fixture-app"))
+        #expect(after304.etag == "\"etag-2\"")
+        #expect(after304.latestRelease?.tagName == "v1.1.0-beta.1")
+
+        // Test setIgnored, pinSource, and importSyncConfig deletions.
+        try store.setIgnored(true, packageName: "org.example.mute")
+        try store.setIgnored(false, packageName: "com.example.ignored")
+        #expect(try store.listIgnoredPackages() == ["org.example.mute"])
+
+        try store.pinSource("fdroid-official", forPackage: "org.example.pinned")
+        #expect(try store.listPinnedPackageSources()["org.example.pinned"] == "fdroid-official")
+        try store.pinSource(nil, forPackage: "org.example.pinned")
+        #expect(try store.listPinnedPackageSources()["org.example.pinned"] == nil)
 
         // Export SyncConfig and re-import -> local ETag cache must be preserved for existing source ID.
         let exported = try store.exportSyncConfig()
         #expect(exported.fdroidRepos.count == 1)
         #expect(exported.gitReleaseApps.count == 1)
-        #expect(exported.gitReleaseApps[0].lastInstalledTag == "v1.1.0")
-        #expect(exported.ignoredPackages == ["com.example.ignored"])
-        #expect(exported.pinnedPackageSources["studio.teleporter.fixtureapp"] == "gh-fixture-app")
+        #expect(exported.gitReleaseApps[0].lastInstalledTag == "v1.1.0-beta.1")
 
         try store.importSyncConfig(exported)
         let afterReimport = try #require(try store.gitReleaseApp(id: "gh-fixture-app"))
-        #expect(afterReimport.etag == "\"etag-1\"")
-        #expect(afterReimport.latestRelease?.tagName == "v1.1.0")
+        #expect(afterReimport.etag == "\"etag-2\"")
+        #expect(afterReimport.latestRelease?.isPrerelease == true)
+
+        // Importing an empty config removes old repos and tracked Git apps cleanly.
+        try store.importSyncConfig(SyncConfig(updatedAt: "2026-12-04T12:30:00Z"))
+        #expect(try store.listFDroidRepos().isEmpty)
+        #expect(try store.listGitReleaseApps().isEmpty)
+    }
+
+    @Test("AppDatabase.open(at:) creates WAL DatabasePool on disk and persists across reopen")
+    func diskWALDatabasePersistence() throws {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("teleporter-db-test-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let dbURL = dir.appendingPathComponent("nested/catalog.sqlite")
+
+        do {
+            let db = try AppDatabase.open(at: dbURL)
+            let store = CatalogStore(database: db)
+            try store.upsertGitReleaseApp(
+                GitReleaseAppConfig(
+                    id: "gh-1",
+                    provider: .github,
+                    displayName: "Demo",
+                    repoUrl: "https://github.com/a/b",
+                    owner: "a",
+                    repo: "b"
+                )
+            )
+        }
+
+        let reopened = try AppDatabase.open(at: dbURL)
+        let store = CatalogStore(database: reopened)
+        #expect(try store.listGitReleaseApps().map(\.id) == ["gh-1"])
+        try store.deleteGitReleaseApp(id: "gh-1")
+        #expect(try store.listGitReleaseApps().isEmpty)
     }
 
     @Test("IconCache serves memory and disk cache hits, enforces max size, and prunes oldest files")

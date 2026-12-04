@@ -182,7 +182,8 @@ struct ADBLayerTests {
                     stdout: "package:studio.teleporter.fixtureapp  installer=null\n"
                 )
             }
-            if args.suffix(3) == ["dumpsys", "package", "packages"] {
+            if args.suffix(3) == ["dumpsys", "package", "packages"]
+                || args.suffix(3) == ["dumpsys", "package", "studio.teleporter.fixtureapp"] {
                 return ADBProcessResult(
                     exitCode: 0,
                     stdout: """
@@ -233,5 +234,109 @@ struct ADBLayerTests {
                 return
             }
         }
+
+        let single = try await client.inspectPackage(serial: "67120DLDV004EF", packageName: "studio.teleporter.fixtureapp")
+        #expect(single?.versionCode == 1)
+
+        try await client.uninstallPackage(serial: "67120DLDV004EF", packageName: "studio.teleporter.fixtureapp")
+
+        await #expect(throws: ADBError.invalidSerial("bad serial; rm")) {
+            _ = try await client.readDeviceProperties(serial: "bad serial; rm")
+        }
+        await #expect(throws: ADBError.invalidPackageName("not_valid")) {
+            try await client.uninstallPackage(serial: "67120DLDV004EF", packageName: "not_valid")
+        }
+    }
+
+    @Test("ADBTrackDevicesFrameDecoder handles empty, split, multi-frame chunks, and malformed headers")
+    func trackDevicesFrameDecoder() throws {
+        var decoder = ADBTrackDevicesFrameDecoder()
+
+        let frame1Body = "67120DLDV004EF\tdevice model:Pixel_11_Pro_XL\n"
+        let frame1 = String(format: "%04x", frame1Body.utf8.count) + frame1Body
+        let combined = Data(("0000" + frame1 + "0000").utf8)
+
+        // Feed byte-by-byte to stress partial header & payload boundaries.
+        var snapshots: [[ADBDevice]] = []
+        for byte in combined {
+            snapshots.append(contentsOf: try decoder.feed(Data([byte])))
+        }
+
+        #expect(snapshots.count == 3)
+        #expect(snapshots[0].isEmpty)
+        #expect(snapshots[1].count == 1)
+        #expect(snapshots[1][0].serial == "67120DLDV004EF")
+        #expect(snapshots[1][0].displayName == "Pixel 11 Pro XL")
+        #expect(snapshots[2].isEmpty)
+
+        // Malformed non-hex frame header throws.
+        var badDecoder = ADBTrackDevicesFrameDecoder()
+        #expect(throws: ADBError.self) {
+            _ = try badDecoder.feed(Data("ZZZZ".utf8))
+        }
+    }
+
+    @Test("ADBProcessRunner drains >256KB stdout without deadlock and ADBDeviceTracker streams live frames")
+    func processRunnerAndLiveTrackerWithMockBinary() async throws {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("teleporter-mock-adb-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let mockADB = tempDir.appendingPathComponent("adb")
+        let script = """
+        #!/bin/sh
+        if [ "$1" = "big-output" ]; then
+          python3 -c 'import sys; sys.stdout.write("A" * 300000); sys.stderr.write("warn\\n")'
+          exit 0
+        fi
+        if [ "$1" = "fail-cmd" ]; then
+          echo "boom" >&2
+          exit 42
+        fi
+        if [ "$1" = "track-devices" ]; then
+          printf '0000'
+          LINE="SER123 device model:Pixel_11_Pro_XL\\n"
+          printf '%04x%s' "${#LINE}" "$LINE"
+          exit 0
+        fi
+        printf 'args:%s\\n' "$*"
+        """
+        try script.write(to: mockADB, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: mockADB.path)
+
+        let runner = ADBProcessRunner(overrideADBPath: mockADB.path)
+
+        let big = try await runner.run(arguments: ["big-output"])
+        #expect(big.exitCode == 0)
+        #expect(big.stdout.count == 300_000)
+        #expect(big.stderr.trimmingCharacters(in: .whitespacesAndNewlines) == "warn")
+
+        let fail = try await runner.run(arguments: ["fail-cmd"])
+        #expect(fail.exitCode == 42)
+        #expect(fail.stderr.contains("boom"))
+
+        let client = ADBClient(executor: runner, overrideADBPath: mockADB.path)
+        var trackedSnapshots: [[ADBDevice]] = []
+        for try await devices in client.trackDevices() {
+            trackedSnapshots.append(devices)
+        }
+        #expect(trackedSnapshots.count == 2)
+        #expect(trackedSnapshots[0].isEmpty)
+        #expect(trackedSnapshots[1].first?.serial == "SER123")
+    }
+
+    @Test("ADBLocator falls back through Android SDK, PATH, and returns nil when missing")
+    func adbLocatorFallbacks() {
+        let sdkPath = "\(NSHomeDirectory())/Library/Android/sdk/platform-tools/adb"
+        #expect(ADBLocator.locate(overridePath: nil, environment: [:], isExecutable: { $0 == sdkPath }) == sdkPath)
+
+        #expect(ADBLocator.locate(
+            overridePath: nil,
+            environment: ["PATH": "/custom/a:/custom/b"],
+            isExecutable: { $0 == "/custom/b/adb" }
+        ) == "/custom/b/adb")
+
+        #expect(ADBLocator.locate(overridePath: nil, environment: ["PATH": "/nonexistent"], isExecutable: { _ in false }) == nil)
     }
 }

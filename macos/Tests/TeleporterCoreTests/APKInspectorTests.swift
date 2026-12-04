@@ -92,14 +92,231 @@ struct APKInspectorTests {
             }
         }
 
-        // 2. Corrupt the signing block magic ("APK Sig Block 42") -> missingSigningBlock.
+        // 2. Corrupt the signing block magic ("APK Sig Block 42") -> APKSigningBlockVerifier sees missingSigningBlock,
+        // and APKInspector cleanly falls back to v1 JAR signature verification (since fixture APKs are v1+v2+v3 signed).
         var strippedMagic = apkData
         strippedMagic[archive.centralDirectoryOffset - 1] ^= 0xFF
-        do {
-            _ = try APKInspector.inspect(data: strippedMagic)
-            Issue.record("Expected missingSigningBlock when magic is corrupted")
-        } catch let error as APKInspectionError {
-            #expect(error == .signatureError(.missingSigningBlock))
+        let v1FallbackResult = try APKInspector.inspect(data: strippedMagic)
+        #expect(v1FallbackResult.signingSchemeVersion == 1)
+        #expect(v1FallbackResult.primarySignerSha256 == manifest.signerASha256)
+
+        // 3. Corrupt a byte inside the v3 block's signature bytes -> signatureVerificationFailed.
+        // Locate the v3 block ID (0xf05368c0 LE = c0 68 53 f0) inside the signing block and flip the last byte before
+        // the next pair/footer (inside the signature or publicKey section).
+        let v3IDBytes = Data([0xC0, 0x68, 0x53, 0xF0])
+        let v3Range = try #require(apkData.range(of: v3IDBytes))
+        // Walk to signatures sequence inside v3 signer and flip a signature byte.
+        var tamperedV3Sig = apkData
+        let v3PairLenOffset = v3Range.lowerBound - 8
+        let v3ValueStart = v3Range.upperBound
+        let v3PairLen = Int(
+            UInt64(apkData[v3PairLenOffset])
+                | (UInt64(apkData[v3PairLenOffset + 1]) << 8)
+                | (UInt64(apkData[v3PairLenOffset + 2]) << 16)
+                | (UInt64(apkData[v3PairLenOffset + 3]) << 24)
+        )
+        // Flip a byte near the middle of the v3 signature (after signedData + min/maxSDK, before SPKI).
+        // Parse lengths cleanly so we hit the actual RSA signature bytes.
+        func u32(_ d: Data, _ o: Int) -> Int {
+            Int(UInt32(d[o]) | (UInt32(d[o + 1]) << 8) | (UInt32(d[o + 2]) << 16) | (UInt32(d[o + 3]) << 24))
         }
+        let signerStart = v3ValueStart + 8 // skip signers len + signer[0] len
+        let signedDataLen = u32(apkData, signerStart)
+        let sigsOffset = signerStart + 4 + signedDataLen + 8 // skip minSDK + maxSDK
+        let sigEntryStart = sigsOffset + 4 + 4 + 4 + 4 // sigs len + entry len + algID + sigBytes len
+        #expect(sigEntryStart < v3ValueStart + v3PairLen - 4)
+        tamperedV3Sig[sigEntryStart] ^= 0xFF
+
+        do {
+            _ = try APKInspector.inspect(data: tamperedV3Sig)
+            Issue.record("Expected signatureVerificationFailed on corrupted v3 signature")
+        } catch let error as APKInspectionError {
+            guard case .signatureError(.signatureVerificationFailed) = error else {
+                Issue.record("Expected .signatureError(.signatureVerificationFailed), got \(error)")
+                return
+            }
+        }
+
+        // 4. Mask out v3 block ID so APKSigningBlockVerifier exercises APK Signature Scheme v2 (0x7109871a).
+        var v2OnlyAPK = apkData
+        v2OnlyAPK[v3Range.lowerBound] = 0xAA
+        let v2Result = try APKInspector.inspect(data: v2OnlyAPK)
+        #expect(v2Result.signingSchemeVersion == 2)
+        #expect(v2Result.primarySignerSha256 == manifest.signerASha256)
+
+        // 5. Truly unsigned ZIP (no signing block and no META-INF/*.SF) -> v1SignatureError(.missingSignatureFiles).
+        let manifestBytes = try archive.extractData(named: "AndroidManifest.xml")
+        let unsignedZIP = makeMinimalStoredZIP(entries: [
+            ("AndroidManifest.xml", manifestBytes),
+            ("lib/arm64-v8a/libfoo.so", Data([0x7F, 0x45, 0x4C, 0x46])),
+        ])
+        do {
+            _ = try APKInspector.inspect(data: unsignedZIP)
+            Issue.record("Expected v1SignatureError(.missingManifest) for unsigned ZIP")
+        } catch let error as APKInspectionError {
+            #expect(error == .v1SignatureError(.missingManifest))
+        }
+    }
+
+    @Test("BinaryXMLParser handles UTF-16LE string pool, 64-bit versionCodeMajor, maxSdkVersion, and resource-ID-only attrs")
+    func parseSyntheticUTF16AXMLWithVersionCodeMajor() throws {
+        let axml = buildSyntheticUTF16Manifest(
+            packageName: "studio.teleporter.utf16test",
+            versionCode: 42,
+            versionCodeMajor: 3,
+            versionName: "9.8.7",
+            minSdk: 29,
+            targetSdk: 37,
+            maxSdk: 38
+        )
+        let info = try BinaryXMLParser.parseManifest(from: axml)
+        #expect(info.packageName == "studio.teleporter.utf16test")
+        #expect(info.versionCode == ((Int64(3) << 32) | 42))
+        #expect(info.versionName == "9.8.7")
+        #expect(info.minSdkVersion == 29)
+        #expect(info.targetSdkVersion == 37)
+        #expect(info.maxSdkVersion == 38)
+    }
+
+    private func makeMinimalStoredZIP(entries: [(String, Data)]) -> Data {
+        var out = Data()
+        var cd = Data()
+        for (name, content) in entries {
+            let nameData = Data(name.utf8)
+            let offset = UInt32(out.count)
+            let crc = crc32Value(content)
+            appendU32(&out, 0x0403_4b50)
+            appendU16(&out, 20); appendU16(&out, 0); appendU16(&out, 0); appendU16(&out, 0); appendU16(&out, 0)
+            appendU32(&out, crc); appendU32(&out, UInt32(content.count)); appendU32(&out, UInt32(content.count))
+            appendU16(&out, UInt16(nameData.count)); appendU16(&out, 0)
+            out.append(nameData); out.append(content)
+
+            appendU32(&cd, 0x0201_4b50)
+            appendU16(&cd, 20); appendU16(&cd, 20); appendU16(&cd, 0); appendU16(&cd, 0); appendU16(&cd, 0); appendU16(&cd, 0)
+            appendU32(&cd, crc); appendU32(&cd, UInt32(content.count)); appendU32(&cd, UInt32(content.count))
+            appendU16(&cd, UInt16(nameData.count)); appendU16(&cd, 0); appendU16(&cd, 0); appendU16(&cd, 0); appendU16(&cd, 0)
+            appendU32(&cd, 0); appendU32(&cd, offset)
+            cd.append(nameData)
+        }
+        let cdOffset = UInt32(out.count)
+        out.append(cd)
+        appendU32(&out, 0x0605_4b50)
+        appendU16(&out, 0); appendU16(&out, 0)
+        appendU16(&out, UInt16(entries.count)); appendU16(&out, UInt16(entries.count))
+        appendU32(&out, UInt32(cd.count)); appendU32(&out, cdOffset); appendU16(&out, 0)
+        return out
+    }
+
+    private func buildSyntheticUTF16Manifest(
+        packageName: String,
+        versionCode: Int32,
+        versionCodeMajor: Int32,
+        versionName: String,
+        minSdk: Int32,
+        targetSdk: Int32,
+        maxSdk: Int32
+    ) -> Data {
+        // Indices 0..5 have empty attribute names to verify resource-ID-only resolution.
+        let strings = [
+            "", "", "", "", "", "",       // 0..5 -> resource IDs for versionCode, versionCodeMajor, versionName, minSdk, targetSdk, maxSdk
+            "manifest",                   // 6
+            "uses-sdk",                   // 7
+            "package",                    // 8
+            packageName,                  // 9
+            versionName,                  // 10
+        ]
+        let resIDs: [UInt32] = [
+            0x0101_021B, // versionCode
+            0x0101_0576, // versionCodeMajor
+            0x0101_021C, // versionName
+            0x0101_020C, // minSdkVersion
+            0x0101_0270, // targetSdkVersion
+            0x0101_0271, // maxSdkVersion
+        ]
+
+        // 1. UTF-16LE StringPool chunk
+        var stringOffsets = Data()
+        var stringBytes = Data()
+        for s in strings {
+            appendU32(&stringOffsets, UInt32(stringBytes.count))
+            let utf16 = Array(s.utf16)
+            appendU16(&stringBytes, UInt16(utf16.count))
+            for unit in utf16 { appendU16(&stringBytes, unit) }
+            appendU16(&stringBytes, 0) // null terminator
+        }
+        while stringBytes.count % 4 != 0 { stringBytes.append(0) }
+        let spHeaderSize: UInt16 = 28
+        let spStringsStart = UInt32(Int(spHeaderSize) + stringOffsets.count)
+        let spChunkSize = spStringsStart + UInt32(stringBytes.count)
+        var spChunk = Data()
+        appendU16(&spChunk, 0x0001); appendU16(&spChunk, spHeaderSize); appendU32(&spChunk, spChunkSize)
+        appendU32(&spChunk, UInt32(strings.count))
+        appendU32(&spChunk, 0) // styleCount
+        appendU32(&spChunk, 0) // flags = 0 (UTF-16LE)
+        appendU32(&spChunk, spStringsStart)
+        appendU32(&spChunk, 0) // stylesStart
+        spChunk.append(stringOffsets)
+        spChunk.append(stringBytes)
+
+        // 2. ResourceMap chunk
+        var resChunk = Data()
+        appendU16(&resChunk, 0x0180); appendU16(&resChunk, 8); appendU32(&resChunk, UInt32(8 + resIDs.count * 4))
+        for id in resIDs { appendU32(&resChunk, id) }
+
+        func makeStartElement(nameIdx: Int32, attrs: [(nameIdx: Int32, rawValIdx: Int32, type: UInt8, data: Int32)]) -> Data {
+            var c = Data()
+            let chunkSize = UInt32(16 + 20 + attrs.count * 20)
+            appendU16(&c, 0x0102); appendU16(&c, 16); appendU32(&c, chunkSize)
+            appendU32(&c, 1); appendU32(&c, 0xFFFF_FFFF) // lineNumber, comment
+            appendU32(&c, 0xFFFF_FFFF); appendU32(&c, UInt32(bitPattern: nameIdx))
+            appendU16(&c, 20); appendU16(&c, 20); appendU16(&c, UInt16(attrs.count))
+            appendU16(&c, 0); appendU16(&c, 0); appendU16(&c, 0)
+            for a in attrs {
+                appendU32(&c, 0xFFFF_FFFF)
+                appendU32(&c, UInt32(bitPattern: a.nameIdx))
+                appendU32(&c, UInt32(bitPattern: a.rawValIdx))
+                appendU16(&c, 8); c.append(0); c.append(a.type)
+                appendU32(&c, UInt32(bitPattern: a.data))
+            }
+            return c
+        }
+
+        let manifestElem = makeStartElement(nameIdx: 6, attrs: [
+            (8, 9, 0x03, 9),
+            (0, -1, 0x10, versionCode),
+            (1, -1, 0x10, versionCodeMajor),
+            (2, 10, 0x03, 10),
+        ])
+        let usesSdkElem = makeStartElement(nameIdx: 7, attrs: [
+            (3, -1, 0x10, minSdk),
+            (4, -1, 0x10, targetSdk),
+            (5, -1, 0x10, maxSdk),
+        ])
+
+        let totalSize = UInt32(8 + spChunk.count + resChunk.count + manifestElem.count + usesSdkElem.count)
+        var out = Data()
+        appendU16(&out, 0x0003); appendU16(&out, 8); appendU32(&out, totalSize)
+        out.append(spChunk); out.append(resChunk); out.append(manifestElem); out.append(usesSdkElem)
+        return out
+    }
+
+    private func crc32Value(_ data: Data) -> UInt32 {
+        var crc: UInt32 = 0xFFFF_FFFF
+        for b in data {
+            crc ^= UInt32(b)
+            for _ in 0..<8 {
+                crc = (crc & 1) != 0 ? (crc >> 1) ^ 0xEDB8_8320 : (crc >> 1)
+            }
+        }
+        return crc ^ 0xFFFF_FFFF
+    }
+
+    private func appendU16(_ data: inout Data, _ v: UInt16) {
+        data.append(UInt8(v & 0xFF)); data.append(UInt8((v >> 8) & 0xFF))
+    }
+
+    private func appendU32(_ data: inout Data, _ v: UInt32) {
+        data.append(UInt8(v & 0xFF)); data.append(UInt8((v >> 8) & 0xFF))
+        data.append(UInt8((v >> 16) & 0xFF)); data.append(UInt8((v >> 24) & 0xFF))
     }
 }

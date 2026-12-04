@@ -196,10 +196,18 @@ public struct FDroidRepoClient: Sendable {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let url = URL(string: trimmed),
               let scheme = url.scheme?.lowercased(),
-              scheme == "https" || scheme == "http" else {
+              let host = url.host?.lowercased(),
+              !host.isEmpty else {
             return nil
         }
-        return url
+        if scheme == "https" {
+            return url
+        }
+        // Only permit plaintext HTTP for local loopback mock/dev servers.
+        if scheme == "http", host == "localhost" || host == "127.0.0.1" || host == "::1" {
+            return url
+        }
+        return nil
     }
 
     private func resolve(relativePath: String, against baseURL: URL) -> URL {

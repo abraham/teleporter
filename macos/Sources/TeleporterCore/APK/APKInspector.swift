@@ -69,9 +69,30 @@ public enum APKInspector {
             throw APKInspectionError.manifestError(err)
         }
 
-        let verifiedSig: VerifiedAPKSignature
+        let signingSchemeVersion: Int
+        let signerSha256s: [String]
+        let pastSignerSha256s: [String]
+
         do {
-            verifiedSig = try APKSigningBlockVerifier.verify(apkData: data, archive: archive)
+            let verifiedSig = try APKSigningBlockVerifier.verify(apkData: data, archive: archive)
+            signingSchemeVersion = verifiedSig.schemeVersion
+            signerSha256s = verifiedSig.signerSha256s
+            pastSignerSha256s = verifiedSig.pastSignerSha256s
+        } catch APKSignatureError.missingSigningBlock {
+            // Fall back to JAR v1 signature verification for legacy v1-only APKs.
+            do {
+                let verifiedV1 = try JARVerifier.verifyAndExtractUnpinned(
+                    jarData: data,
+                    entryName: "AndroidManifest.xml"
+                )
+                signingSchemeVersion = 1
+                signerSha256s = [verifiedV1.signerFingerprintSha256]
+                pastSignerSha256s = []
+            } catch let jarErr as JARVerificationError {
+                throw APKInspectionError.v1SignatureError(jarErr)
+            } catch let zipErr as ZIPArchiveError {
+                throw APKInspectionError.archiveError(zipErr)
+            }
         } catch let err as APKSignatureError {
             throw APKInspectionError.signatureError(err)
         }
@@ -84,9 +105,9 @@ public enum APKInspector {
             fileSha256: fileSha256,
             fileSize: Int64(data.count),
             nativeABIs: nativeABIs,
-            signingSchemeVersion: verifiedSig.schemeVersion,
-            signerSha256s: verifiedSig.signerSha256s,
-            pastSignerSha256s: verifiedSig.pastSignerSha256s
+            signingSchemeVersion: signingSchemeVersion,
+            signerSha256s: signerSha256s,
+            pastSignerSha256s: pastSignerSha256s
         )
     }
 

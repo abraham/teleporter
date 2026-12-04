@@ -313,4 +313,59 @@ struct GitReleasesTests {
             _ = try APKAssetResolver.selectBest(from: assets, supportedABIs: ["arm64-v8a"], assetFilterRegex: "[unclosed")
         }
     }
+
+    @Test("GitHubReleaseProvider handles 404 latest fallback, 429 Retry-After, draft filtering, and noCompatibleRelease")
+    func githubEdgeCases() async throws {
+        // 1. /releases/latest returns 404 -> falls back to /releases, skips drafts, and returns noCompatibleRelease when only 32-bit APK exists.
+        let listPayload = Data("""
+        [
+          {
+            "id": 100,
+            "tag_name": "v2.0.0-draft",
+            "draft": true,
+            "prerelease": false,
+            "assets": [{"id": 1, "name": "app-arm64-v8a.apk", "size": 10, "browser_download_url": "https://example.com/a.apk"}]
+          },
+          {
+            "id": 101,
+            "tag_name": "v1.0.0",
+            "draft": false,
+            "prerelease": false,
+            "assets": [{"id": 2, "name": "app-armeabi-v7a.apk", "size": 10, "browser_download_url": "https://example.com/b.apk"}]
+          }
+        ]
+        """.utf8)
+        let fallbackTransport = RecordingHTTPTransport { url, _ in
+            if url.path.hasSuffix("/releases/latest") { return HTTPResponse(statusCode: 404) }
+            return HTTPResponse(statusCode: 200, headers: ["ETag": "\"e1\""], body: listPayload)
+        }
+        let provider = GitHubReleaseProvider(transport: fallbackTransport, tokenStore: InMemoryTokenStore())
+        let res = try await provider.latestCompatibleRelease(
+            owner: "o",
+            repo: "r",
+            includePrereleases: false,
+            etag: nil,
+            supportedABIs: ["arm64-v8a"]
+        )
+        guard case .noCompatibleRelease = res else {
+            Issue.record("Expected .noCompatibleRelease, got \(res)")
+            return
+        }
+
+        // 2. 429 Too Many Requests with Retry-After maps to .rateLimited with future resetAt.
+        let throttleTransport = RecordingHTTPTransport { _, _ in
+            HTTPResponse(statusCode: 429, headers: ["Retry-After": "120"])
+        }
+        let throttled = GitHubReleaseProvider(transport: throttleTransport, tokenStore: InMemoryTokenStore())
+        do {
+            _ = try await throttled.fetchReleases(owner: "o", repo: "r", includePrereleases: false)
+            Issue.record("Expected .rateLimited on 429")
+        } catch let error as GitReleaseError {
+            guard case let .rateLimited(resetAt, _) = error else {
+                Issue.record("Expected .rateLimited, got \(error)")
+                return
+            }
+            #expect(resetAt != nil)
+        }
+    }
 }

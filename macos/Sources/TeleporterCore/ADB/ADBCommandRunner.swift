@@ -89,6 +89,46 @@ public struct ADBProcessRunner: ADBExecuting {
     }
 }
 
+/// Incremental decoder for `adb track-devices -l` 4-hex-digit length-prefixed UTF-8 frames.
+public struct ADBTrackDevicesFrameDecoder: Sendable {
+    private var buffer = Data()
+
+    public init() {}
+
+    /// Feeds arbitrary bytes read from `adb track-devices -l` stdout and returns every complete
+    /// device-list snapshot decoded so far.
+    public mutating func feed(_ chunk: Data) throws -> [[ADBDevice]] {
+        buffer.append(chunk)
+        var snapshots: [[ADBDevice]] = []
+
+        while buffer.count >= 4 {
+            let headerData = buffer.prefix(4)
+            guard let lengthHex = String(data: headerData, encoding: .ascii),
+                  let payloadLength = Int(lengthHex, radix: 16),
+                  payloadLength >= 0 else {
+                throw ADBError.processLaunchFailed("Malformed adb track-devices frame header")
+            }
+
+            let frameTotal = 4 + payloadLength
+            guard buffer.count >= frameTotal else {
+                break
+            }
+
+            if payloadLength == 0 {
+                snapshots.append([])
+            } else {
+                let start = buffer.index(buffer.startIndex, offsetBy: 4)
+                let end = buffer.index(start, offsetBy: payloadLength)
+                let payload = String(data: buffer[start..<end], encoding: .utf8) ?? ""
+                snapshots.append(ADBParsers.parseDevicesList(payload))
+            }
+            buffer.removeFirst(frameTotal)
+        }
+
+        return snapshots
+    }
+}
+
 /// Long-lived live USB device monitor using `adb track-devices -l` (4-hex-digit length-prefixed frames).
 public struct ADBDeviceTracker: Sendable {
     private let overrideADBPath: String?
@@ -129,27 +169,12 @@ public struct ADBDeviceTracker: Sendable {
                 }
 
                 let handle = stdoutPipe.fileHandleForReading
+                var decoder = ADBTrackDevicesFrameDecoder()
                 do {
-                    while true {
-                        guard let lengthBytes = try Self.readExact(count: 4, from: handle) else {
-                            break
+                    while let chunk = try handle.read(upToCount: 4096), !chunk.isEmpty {
+                        for snapshot in try decoder.feed(chunk) {
+                            continuation.yield(snapshot)
                         }
-                        guard let lengthHex = String(data: lengthBytes, encoding: .ascii),
-                              let payloadLength = Int(lengthHex, radix: 16) else {
-                            continuation.finish(throwing: ADBError.processLaunchFailed("Malformed adb track-devices frame header"))
-                            return
-                        }
-
-                        if payloadLength == 0 {
-                            continuation.yield([])
-                            continue
-                        }
-
-                        guard let payloadData = try Self.readExact(count: payloadLength, from: handle) else {
-                            break
-                        }
-                        let payload = String(data: payloadData, encoding: .utf8) ?? ""
-                        continuation.yield(ADBParsers.parseDevicesList(payload))
                     }
                     continuation.finish()
                 } catch {
@@ -157,17 +182,5 @@ public struct ADBDeviceTracker: Sendable {
                 }
             }
         }
-    }
-
-    private static func readExact(count: Int, from handle: FileHandle) throws -> Data? {
-        var buffer = Data()
-        buffer.reserveCapacity(count)
-        while buffer.count < count {
-            guard let chunk = try handle.read(upToCount: count - buffer.count), !chunk.isEmpty else {
-                return nil
-            }
-            buffer.append(chunk)
-        }
-        return buffer
     }
 }

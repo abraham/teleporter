@@ -182,7 +182,7 @@ public enum APKSigningBlockVerifier {
             let outerMinSDK: UInt32? = (schemeVersion == 3) ? try sr.readUInt32() : nil
             let outerMaxSDK: UInt32? = (schemeVersion == 3) ? try sr.readUInt32() : nil
             let signaturesBytes = try sr.readLengthPrefixedData()
-            let _ = try sr.readLengthPrefixedData() // publicKey SPKI bytes
+            let outerPublicKeySPKI = try sr.readLengthPrefixedData()
 
             // Parse signatures
             var sigReader = ByteReader(signaturesBytes)
@@ -226,7 +226,10 @@ public enum APKSigningBlockVerifier {
                 throw APKSignatureError.invalidCertificate
             }
             let leafCertDER = try certReader.readLengthPrefixedData()
-            guard let secCert = SecCertificateCreateWithData(nil, leafCertDER as CFData),
+            // Verify outer SPKI matches the SubjectPublicKeyInfo embedded in the leaf X.509 certificate.
+            guard !outerPublicKeySPKI.isEmpty,
+                  leafCertDER.range(of: outerPublicKeySPKI) != nil,
+                  let secCert = SecCertificateCreateWithData(nil, leafCertDER as CFData),
                   let publicKey = SecCertificateCopyKey(secCert) else {
                 throw APKSignatureError.invalidCertificate
             }

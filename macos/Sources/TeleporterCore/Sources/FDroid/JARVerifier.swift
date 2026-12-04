@@ -28,7 +28,31 @@ public enum JARVerifier {
         entryName: String,
         expectedFingerprintSha256: String
     ) throws -> VerifiedJAREntry {
-        let normalizedExpected = normalizeFingerprint(expectedFingerprintSha256)
+        try verifyInternal(
+            jarData: jarData,
+            entryName: entryName,
+            expectedFingerprintSha256: normalizeFingerprint(expectedFingerprintSha256)
+        )
+    }
+
+    /// Verifies a signed JAR's CMS signature, `.SF`, and `MANIFEST.MF` integrity without requiring
+    /// a pre-pinned fingerprint, returning the verified signer certificate's SHA-256 (used for v1-only APK TOFU inspection).
+    public static func verifyAndExtractUnpinned(
+        jarData: Data,
+        entryName: String
+    ) throws -> VerifiedJAREntry {
+        try verifyInternal(
+            jarData: jarData,
+            entryName: entryName,
+            expectedFingerprintSha256: nil
+        )
+    }
+
+    private static func verifyInternal(
+        jarData: Data,
+        entryName: String,
+        expectedFingerprintSha256: String?
+    ) throws -> VerifiedJAREntry {
         let archive = try ZIPArchive(data: jarData)
 
         let manifestData: Data
@@ -71,7 +95,7 @@ public enum JARVerifier {
         let signerFingerprint = try verifyCMSSignature(
             signatureBlock: sigBlockData,
             detachedContent: sfData,
-            expectedFingerprintSha256: normalizedExpected
+            expectedFingerprintSha256: expectedFingerprintSha256
         )
 
         // 2. Verify .SF digests against META-INF/MANIFEST.MF.
@@ -99,7 +123,7 @@ public enum JARVerifier {
     private static func verifyCMSSignature(
         signatureBlock: Data,
         detachedContent: Data,
-        expectedFingerprintSha256: String
+        expectedFingerprintSha256: String?
     ) throws -> String {
         var decoderRef: CMSDecoder?
         var status = CMSDecoderCreate(&decoderRef)
@@ -127,8 +151,8 @@ public enum JARVerifier {
 
         var numSigners = 0
         status = CMSDecoderGetNumSigners(decoder, &numSigners)
-        guard status == errSecSuccess, numSigners >= 1 else {
-            throw JARVerificationError.noSignerCertificate
+        guard status == errSecSuccess, numSigners == 1 else {
+            throw numSigners > 1 ? JARVerificationError.multipleSignatureBlocks : JARVerificationError.noSignerCertificate
         }
 
         var certRef: SecCertificate?
@@ -139,7 +163,7 @@ public enum JARVerifier {
 
         let certDER = SecCertificateCopyData(signerCert) as Data
         let actualFingerprint = sha256Hex(certDER)
-        guard actualFingerprint == expectedFingerprintSha256 else {
+        if let expectedFingerprintSha256, actualFingerprint != expectedFingerprintSha256 {
             throw JARVerificationError.fingerprintMismatch(
                 expected: expectedFingerprintSha256,
                 actual: actualFingerprint

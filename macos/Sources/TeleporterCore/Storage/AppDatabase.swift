@@ -148,6 +148,7 @@ public final class AppDatabase: Sendable {
                 t.column("latest_release_tag", .text)
                 t.column("latest_release_name", .text)
                 t.column("latest_release_body", .text)
+                t.column("latest_release_is_prerelease", .boolean).notNull().defaults(to: false)
                 t.column("latest_release_published_at", .text)
                 t.column("latest_release_html_url", .text)
                 t.column("latest_assets_json", .text)
