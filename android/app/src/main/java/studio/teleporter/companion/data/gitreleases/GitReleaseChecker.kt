@@ -311,7 +311,7 @@ class GitReleaseChecker(
         runCatching { URI(repoUrl).host?.lowercase() }.getOrNull()?.takeIf { it.isNotBlank() } ?: defaultHost
 
     companion object {
-        private const val USER_AGENT = "TeleporterCompanion/0.1"
+        private const val USER_AGENT = "TeleporterCompanion/0.1.0"
 
         /**
          * Evaluates whether [releases] contain an eligible update for [installed] without downloading any APK.

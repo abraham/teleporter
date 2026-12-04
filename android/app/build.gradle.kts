@@ -14,7 +14,7 @@ android {
         applicationId = "studio.teleporter.companion"
         minSdk = 29
         targetSdk = 36
-        versionCode = System.getenv("TELEPORTER_VERSION_CODE")?.toIntOrNull() ?: 1
+        versionCode = System.getenv("TELEPORTER_VERSION_CODE")?.toIntOrNull() ?: 100
         versionName = System.getenv("TELEPORTER_VERSION_NAME")?.takeIf { it.isNotBlank() } ?: "0.1.0"
     }
 

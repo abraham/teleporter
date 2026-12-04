@@ -106,6 +106,18 @@ struct SourcesSettingsView: View {
                     .padding(6)
                 }
 
+                GroupBox("About Teleporter Studio") {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("Teleporter Studio v\(AppState.appVersion)")
+                            .font(.headline)
+                        Text("Bundle ID: studio.teleporter.app • teleporter.studio")
+                            .font(.caption.monospaced())
+                            .foregroundStyle(.secondary)
+                    }
+                    .padding(6)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+
                 GroupBox("ADB Binary (Homebrew)") {
                     VStack(alignment: .leading, spacing: 8) {
                         LabeledContent("Resolved Path") {
