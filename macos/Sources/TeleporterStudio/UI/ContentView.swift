@@ -2,36 +2,100 @@ import SwiftUI
 import TeleporterCore
 
 struct ContentView: View {
-    private let adbPath = ADBLocator.locate()
+    @Bindable var state: AppState
 
     var body: some View {
         NavigationSplitView {
-            List {
-                Label("Updates", systemImage: "arrow.down.circle")
-                Label("F-Droid Catalog", systemImage: "square.grid.2x2")
-                Label("GitHub / Git Repos", systemImage: "shippingbox")
-                Label("Installed", systemImage: "iphone")
-                Label("Sources & Settings", systemImage: "gearshape")
-            }
-            .navigationTitle("Teleporter Studio")
+            SidebarView(state: state)
+                .navigationSplitViewColumnWidth(min: 210, ideal: 235, max: 280)
+        } content: {
+            contentColumn
+                .navigationSplitViewColumnWidth(min: 300, ideal: 360)
         } detail: {
-            VStack(spacing: 12) {
-                Image(systemName: "arrow.up.forward.app")
-                    .font(.system(size: 40))
-                Text("Teleporter Studio")
-                    .font(.title2.bold())
-                if let adbPath {
-                    Text("ADB detected: \(adbPath)")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                } else {
-                    Text("ADB not found. Install via: brew install --cask android-platform-tools")
-                        .font(.caption)
-                        .foregroundStyle(.orange)
-                }
-            }
-            .padding()
+            detailColumn
         }
-        .frame(minWidth: 720, minHeight: 480)
+        .safeAreaInset(edge: .bottom) {
+            if let message = state.errorMessage ?? state.statusMessage {
+                HStack(spacing: 8) {
+                    Image(systemName: state.errorMessage != nil ? "exclamationmark.triangle.fill" : "info.circle")
+                        .foregroundStyle(state.errorMessage != nil ? .orange : .secondary)
+                    Text(message)
+                        .font(.caption)
+                        .lineLimit(1)
+                    Spacer()
+                    Button("Dismiss") {
+                        state.errorMessage = nil
+                        state.statusMessage = nil
+                    }
+                    .buttonStyle(.borderless)
+                    .font(.caption)
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 6)
+                .background(.bar)
+            }
+        }
+        .frame(minWidth: 960, minHeight: 620)
+        .onAppear {
+            state.startMonitoringDevices()
+        }
+    }
+
+    @ViewBuilder
+    private var contentColumn: some View {
+        switch state.selectedSection {
+        case .updates:
+            ContentUnavailableView(
+                "Updates",
+                systemImage: "arrow.down.circle",
+                description: Text("Connect an Android phone and sync F-Droid or GitHub repos. Batch Update All will be wired in Phase 3.")
+            )
+            .navigationTitle("Updates")
+        case .fdroidCatalog:
+            FDroidCatalogListView(state: state)
+                .navigationTitle("F-Droid Catalog")
+        case .gitRepos:
+            GitReposListView(state: state)
+                .navigationTitle("GitHub / Git Repos")
+        case .installed:
+            InstalledAppsView(state: state)
+                .navigationTitle("Installed Apps")
+        case .sourcesSettings:
+            SourcesSettingsView(state: state)
+                .navigationTitle("Sources & Settings")
+        }
+    }
+
+    @ViewBuilder
+    private var detailColumn: some View {
+        switch state.selectedSection {
+        case .fdroidCatalog:
+            if let app = state.selectedFDroidApp {
+                FDroidAppDetailView(state: state, app: app)
+            } else {
+                ContentUnavailableView(
+                    "Select an F-Droid App",
+                    systemImage: "square.grid.2x2",
+                    description: Text("Choose an app from the catalog to inspect versions, signing fingerprints, and release notes.")
+                )
+            }
+        case .gitRepos:
+            if let app = state.selectedGitApp {
+                GitAppDetailView(state: state, app: app)
+            } else {
+                ContentUnavailableView(
+                    "Select a Git Repository",
+                    systemImage: "shippingbox",
+                    description: Text("Choose a tracked GitHub repository to view Markdown release notes and pick a compatible APK asset.")
+                )
+            }
+        case .updates, .installed, .sourcesSettings:
+            ContentUnavailableView(
+                state.selectedSection.rawValue,
+                systemImage: state.selectedSection.systemImage,
+                description: Text("Select an app from F-Droid Catalog or GitHub / Git Repos to inspect details.")
+            )
+        }
     }
 }
+
