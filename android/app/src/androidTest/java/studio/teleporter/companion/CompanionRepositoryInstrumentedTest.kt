@@ -1,0 +1,184 @@
+package studio.teleporter.companion
+
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import kotlinx.coroutines.runBlocking
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import studio.teleporter.companion.data.db.AvailableUpdateEntity
+import studio.teleporter.companion.data.db.CompanionDao
+import studio.teleporter.companion.data.db.CompanionDatabase
+import studio.teleporter.companion.data.db.CompanionRepository
+import studio.teleporter.companion.sync.FDroidRepoConfig
+import studio.teleporter.companion.sync.GitProviderKind
+import studio.teleporter.companion.sync.GitReleaseAppConfig
+import studio.teleporter.companion.sync.SyncConfig
+
+@RunWith(AndroidJUnit4::class)
+class CompanionRepositoryInstrumentedTest {
+    private lateinit var database: CompanionDatabase
+    private lateinit var dao: CompanionDao
+    private lateinit var repository: CompanionRepository
+
+    @Before
+    fun setUp() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        database = CompanionDatabase.inMemory(context)
+        dao = database.dao()
+        repository = CompanionRepository(dao)
+    }
+
+    @After
+    fun tearDown() {
+        database.close()
+    }
+
+    @Test
+    fun seedDefaultsIsIdempotentAndImportExportPreservesSyncCacheState() = runBlocking {
+        repository.seedDefaultsIfEmpty()
+        repository.seedDefaultsIfEmpty()
+
+        val seeded = dao.getFDroidRepos()
+        assertEquals(1, seeded.size)
+        assertEquals(CompanionRepository.OFFICIAL_FDROID_REPO.id, seeded.first().id)
+
+        dao.updateFDroidSyncState(seeded.first().id, timestamp = 1_700_000_000_000L, syncedAt = 1_700_000_100_000L)
+        dao.replaceAvailableUpdates(
+            listOf(
+                AvailableUpdateEntity(
+                    packageName = "org.example.ignored",
+                    appName = "Ignored App",
+                    sourceId = seeded.first().id,
+                    sourceLabel = "F-Droid",
+                    installedVersionName = "1.0",
+                    installedVersionCode = 1,
+                    availableVersionLabel = "2.0",
+                    availableVersionCode = 2,
+                    detectedAt = 1_700_000_100_000L,
+                ),
+                AvailableUpdateEntity(
+                    packageName = "org.example.kept",
+                    appName = "Kept App",
+                    sourceId = seeded.first().id,
+                    sourceLabel = "F-Droid",
+                    installedVersionName = "1.0",
+                    installedVersionCode = 1,
+                    availableVersionLabel = "2.0",
+                    availableVersionCode = 2,
+                    detectedAt = 1_700_000_100_000L,
+                ),
+            ),
+        )
+
+        val incoming = SyncConfig(
+            schemaVersion = 1,
+            updatedAt = "2026-12-04T12:00:00Z",
+            fdroidRepos = listOf(
+                FDroidRepoConfig(
+                    id = seeded.first().id,
+                    name = "F-Droid Updated",
+                    url = "https://f-droid.org/repo",
+                    fingerprintSha256 = CompanionRepository.OFFICIAL_FDROID_REPO.fingerprintSha256.lowercase(),
+                    enabled = true,
+                    priority = 0,
+                ),
+            ),
+            gitReleaseApps = listOf(
+                GitReleaseAppConfig(
+                    id = "github-o-r",
+                    provider = GitProviderKind.GITHUB,
+                    displayName = "Demo",
+                    repoUrl = "https://github.com/o/r",
+                    owner = "o",
+                    repo = "r",
+                    pinnedPackageName = "org.example.kept",
+                ),
+            ),
+            ignoredPackages = listOf("org.example.ignored"),
+            pinnedPackageSources = mapOf("org.example.kept" to "github-o-r"),
+        )
+
+        repository.importSyncConfig(incoming)
+
+        val reposAfter = dao.getFDroidRepos()
+        assertEquals(1, reposAfter.size)
+        assertEquals("F-Droid Updated", reposAfter.first().name)
+        assertEquals(1_700_000_000_000L, reposAfter.first().lastTimestamp)
+        assertEquals(1_700_000_100_000L, reposAfter.first().lastSyncedAt)
+
+        // Importing ignoredPackages clears matching pending updates while retaining others.
+        val updatesAfter = dao.getAvailableUpdates()
+        assertEquals(listOf("org.example.kept"), updatesAfter.map { it.packageName })
+
+        val exported = repository.exportSyncConfig(updatedAt = incoming.updatedAt)
+        assertEquals(incoming.copy(
+            fdroidRepos = incoming.fdroidRepos.map { it.copy(fingerprintSha256 = it.fingerprintSha256.uppercase()) }
+        ), exported)
+    }
+
+    @Test
+    fun updateGitReleaseCachePreservesOnNotModifiedAndClearsWhenRequested() = runBlocking {
+        repository.importSyncConfig(
+            SyncConfig(
+                schemaVersion = 1,
+                updatedAt = "2026-12-04T12:00:00Z",
+                gitReleaseApps = listOf(
+                    GitReleaseAppConfig(
+                        id = "github-o-app",
+                        provider = GitProviderKind.GITHUB,
+                        displayName = "App",
+                        repoUrl = "https://github.com/o/app",
+                        owner = "o",
+                        repo = "app",
+                    ),
+                ),
+            ),
+        )
+
+        dao.updateGitReleaseCache(
+            id = "github-o-app",
+            etag = "\"etag-1\"",
+            releaseId = "101",
+            releaseTag = "v1.2.0",
+            releaseNotes = "Bug fixes",
+            clearCachedRelease = false,
+            checkedAt = 1000L,
+        )
+        // Simulate 304 NotModified (null release fields, clearCachedRelease = false)
+        dao.updateGitReleaseCache(
+            id = "github-o-app",
+            etag = "\"etag-1\"",
+            releaseId = null,
+            releaseTag = null,
+            releaseNotes = null,
+            clearCachedRelease = false,
+            checkedAt = 2000L,
+        )
+        val preserved = dao.getGitReleaseApps().single()
+        assertEquals("101", preserved.latestReleaseId)
+        assertEquals("v1.2.0", preserved.latestReleaseTag)
+        assertEquals(2000L, preserved.lastCheckedAt)
+
+        // Simulate incompatible asset or signature mismatch (clearCachedRelease = true)
+        dao.updateGitReleaseCache(
+            id = "github-o-app",
+            etag = "\"etag-2\"",
+            releaseId = null,
+            releaseTag = null,
+            releaseNotes = null,
+            clearCachedRelease = true,
+            checkedAt = 3000L,
+        )
+        val cleared = dao.getGitReleaseApps().single()
+        assertEquals("\"etag-2\"", cleared.etag)
+        assertNull(cleared.latestReleaseId)
+        assertNull(cleared.latestReleaseTag)
+        assertNull(cleared.latestReleaseNotes)
+        assertTrue(cleared.lastCheckedAt == 3000L)
+    }
+}

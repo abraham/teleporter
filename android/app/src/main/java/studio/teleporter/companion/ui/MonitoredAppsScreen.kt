@@ -3,18 +3,18 @@ package studio.teleporter.companion.ui
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.ExpandLess
-import androidx.compose.material.icons.filled.ExpandMore
-import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
@@ -30,14 +30,31 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
+import studio.teleporter.companion.R
 import studio.teleporter.companion.data.db.GitReleaseAppEntity
 import studio.teleporter.companion.data.gitreleases.GitRepoUrlParser
 import studio.teleporter.companion.data.scanner.InstalledAppInfo
+import studio.teleporter.companion.ui.theme.TeleporterTheme
 
 @Composable
 fun MonitoredAppsScreen(
@@ -48,9 +65,13 @@ fun MonitoredAppsScreen(
     onToggleIgnored: (String, Boolean) -> Unit,
     onLinkGitRepo: (InstalledAppInfo, String) -> String?,
 ) {
-    var filterQuery by remember { mutableStateOf("") }
-    var showOtherApps by remember { mutableStateOf(false) }
-    var linkingApp by remember { mutableStateOf<InstalledAppInfo?>(null) }
+    val focusManager = LocalFocusManager.current
+    var filterQuery by rememberSaveable { mutableStateOf("") }
+    var showOtherApps by rememberSaveable { mutableStateOf(false) }
+    var linkingPackageName by rememberSaveable { mutableStateOf<String?>(null) }
+    val linkingApp = remember(installedApps, linkingPackageName) {
+        linkingPackageName?.let { pkg -> installedApps.firstOrNull { it.packageName == pkg } }
+    }
 
     val gitByPackage = remember(gitApps) {
         gitApps.mapNotNull { g -> g.pinnedPackageName?.let { it to g } }.toMap()
@@ -73,13 +94,11 @@ fun MonitoredAppsScreen(
     }
 
     LazyColumn(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(horizontal = 16.dp),
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         item {
-            Spacer(modifier = Modifier.height(4.dp))
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -88,8 +107,17 @@ fun MonitoredAppsScreen(
                 OutlinedTextField(
                     value = filterQuery,
                     onValueChange = { filterQuery = it },
-                    placeholder = { Text("Filter installed apps…") },
+                    label = { Text("Filter installed apps") },
                     singleLine = true,
+                    keyboardOptions = KeyboardOptions(
+                        capitalization = KeyboardCapitalization.None,
+                        autoCorrectEnabled = false,
+                        keyboardType = KeyboardType.Text,
+                        imeAction = ImeAction.Search,
+                    ),
+                    keyboardActions = KeyboardActions(
+                        onSearch = { focusManager.clearFocus() },
+                    ),
                     modifier = Modifier.weight(1f),
                 )
                 IconButton(onClick = onRefresh) {
@@ -102,6 +130,7 @@ fun MonitoredAppsScreen(
             Text(
                 text = "Sideloaded & Tracked (${sideloadedOrTracked.size})",
                 style = MaterialTheme.typography.titleSmall,
+                modifier = Modifier.semantics { heading() },
             )
         }
 
@@ -120,7 +149,7 @@ fun MonitoredAppsScreen(
                     linkedGit = gitByPackage[app.packageName],
                     isIgnored = app.packageName in ignoredPackages,
                     onToggleIgnored = { onToggleIgnored(app.packageName, it) },
-                    onLinkGitRepo = { linkingApp = app },
+                    onLinkGitRepo = { linkingPackageName = app.packageName },
                 )
             }
         }
@@ -130,7 +159,19 @@ fun MonitoredAppsScreen(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clickable { showOtherApps = !showOtherApps }
+                        .heightIn(min = 48.dp)
+                        .semantics {
+                            heading()
+                            stateDescription = if (showOtherApps) "Expanded" else "Collapsed"
+                        }
+                        .clickable(
+                            role = Role.Button,
+                            onClickLabel = if (showOtherApps) {
+                                "Collapse Google Play apps"
+                            } else {
+                                "Expand Google Play apps"
+                            },
+                        ) { showOtherApps = !showOtherApps }
                         .padding(vertical = 8.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
@@ -140,7 +181,9 @@ fun MonitoredAppsScreen(
                         style = MaterialTheme.typography.titleSmall,
                     )
                     Icon(
-                        imageVector = if (showOtherApps) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
+                        painter = painterResource(
+                            if (showOtherApps) R.drawable.ic_expand_less else R.drawable.ic_expand_more
+                        ),
                         contentDescription = null,
                     )
                 }
@@ -152,23 +195,21 @@ fun MonitoredAppsScreen(
                         linkedGit = gitByPackage[app.packageName],
                         isIgnored = app.packageName in ignoredPackages,
                         onToggleIgnored = { onToggleIgnored(app.packageName, it) },
-                        onLinkGitRepo = { linkingApp = app },
+                        onLinkGitRepo = { linkingPackageName = app.packageName },
                     )
                 }
             }
         }
-
-        item { Spacer(modifier = Modifier.height(16.dp)) }
     }
 
     linkingApp?.let { target ->
         LinkGitRepoDialog(
             app = target,
-            onDismiss = { linkingApp = null },
+            onDismiss = { linkingPackageName = null },
             onConfirm = { repoInput ->
                 val error = onLinkGitRepo(target, repoInput)
                 if (error == null) {
-                    linkingApp = null
+                    linkingPackageName = null
                 }
                 error
             },
@@ -184,12 +225,21 @@ private fun MonitoredAppCard(
     onToggleIgnored: (Boolean) -> Unit,
     onLinkGitRepo: () -> Unit,
 ) {
-    var expanded by remember(app.packageName) { mutableStateOf(false) }
+    var expanded by rememberSaveable(app.packageName) { mutableStateOf(false) }
 
     Card(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable { expanded = !expanded },
+            .semantics {
+                stateDescription = if (expanded) "Expanded" else "Collapsed"
+            }
+            .clickable(
+                onClickLabel = if (expanded) {
+                    "Collapse details for ${app.appName}"
+                } else {
+                    "Expand details for ${app.appName}"
+                },
+            ) { expanded = !expanded },
     ) {
         Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Row(
@@ -230,16 +280,30 @@ private fun MonitoredAppCard(
                     )
                 }
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .toggleable(
+                            value = isIgnored,
+                            role = Role.Switch,
+                            onValueChange = onToggleIgnored,
+                        )
+                        .semantics {
+                            contentDescription = "Ignore updates for ${app.appName}"
+                        },
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text("Ignore updates", style = MaterialTheme.typography.bodyMedium)
-                    Switch(checked = isIgnored, onCheckedChange = onToggleIgnored)
+                    Text(
+                        text = "Ignore updates",
+                        style = MaterialTheme.typography.bodyMedium,
+                        modifier = Modifier.clearAndSetSemantics {},
+                    )
+                    Switch(checked = isIgnored, onCheckedChange = null)
                 }
                 if (linkedGit == null) {
                     OutlinedButton(onClick = onLinkGitRepo) {
-                        Icon(Icons.Filled.Link, contentDescription = null)
+                        Icon(painter = painterResource(R.drawable.ic_link), contentDescription = null)
                         Text("Link to GitHub / Git Repo", modifier = Modifier.padding(start = 6.dp))
                     }
                 }
@@ -254,8 +318,16 @@ private fun LinkGitRepoDialog(
     onDismiss: () -> Unit,
     onConfirm: (String) -> String?,
 ) {
-    var input by remember { mutableStateOf("") }
-    var errorText by remember { mutableStateOf<String?>(null) }
+    var input by rememberSaveable(app.packageName) { mutableStateOf("") }
+    var errorText by rememberSaveable(app.packageName) { mutableStateOf<String?>(null) }
+
+    val submit: () -> Unit = {
+        if (GitRepoUrlParser.parse(input) == null) {
+            errorText = "Enter owner/repo or an https:// Git repository URL."
+        } else {
+            errorText = onConfirm(input)
+        }
+    }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -275,22 +347,28 @@ private fun LinkGitRepoDialog(
                     label = { Text("owner/repo or HTTPS URL") },
                     singleLine = true,
                     isError = errorText != null,
+                    keyboardOptions = KeyboardOptions(
+                        capitalization = KeyboardCapitalization.None,
+                        autoCorrectEnabled = false,
+                        keyboardType = KeyboardType.Uri,
+                        imeAction = ImeAction.Done,
+                    ),
+                    keyboardActions = KeyboardActions(
+                        onDone = { submit() },
+                    ),
                 )
                 errorText?.let {
-                    Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                    Text(
+                        text = it,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                    )
                 }
             }
         },
         confirmButton = {
-            TextButton(
-                onClick = {
-                    if (GitRepoUrlParser.parse(input) == null) {
-                        errorText = "Enter owner/repo or an https:// Git repository URL."
-                    } else {
-                        errorText = onConfirm(input)
-                    }
-                },
-            ) {
+            TextButton(onClick = submit) {
                 Text("Link")
             }
         },
@@ -298,4 +376,27 @@ private fun LinkGitRepoDialog(
             TextButton(onClick = onDismiss) { Text("Cancel") }
         },
     )
+}
+
+@Preview(showBackground = true)
+@Composable
+private fun MonitoredAppsScreenPreview() {
+    TeleporterTheme {
+        MonitoredAppsScreen(
+            installedApps = listOf(
+                InstalledAppInfo(
+                    packageName = "org.example.notes",
+                    appName = "Notes",
+                    versionCode = 140,
+                    versionName = "1.4.0",
+                    initiatingPackageName = InstalledAppInfo.SHELL_PACKAGE,
+                ),
+            ),
+            gitApps = emptyList(),
+            ignoredPackages = emptySet(),
+            onRefresh = {},
+            onToggleIgnored = { _, _ -> },
+            onLinkGitRepo = { _, _ -> null },
+        )
+    }
 }

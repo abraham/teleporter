@@ -5,15 +5,12 @@ import android.content.pm.PackageManager
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.annotation.DrawableRes
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Apps
 import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material.icons.filled.Source
-import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.CenterAlignedTopAppBar
@@ -23,7 +20,12 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -33,23 +35,29 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import studio.teleporter.companion.AppContainer
+import studio.teleporter.companion.BuildConfig
+import studio.teleporter.companion.R
 import studio.teleporter.companion.data.db.GitReleaseAppEntity
+import studio.teleporter.companion.data.gitreleases.ApkAssetMatcher
 import studio.teleporter.companion.data.gitreleases.GitRepoUrlParser
 import studio.teleporter.companion.data.gitreleases.KeystoreTokenStore
 
-private enum class CompanionTab(val label: String, val icon: ImageVector) {
-    UPDATES("Updates", Icons.Filled.SystemUpdate),
-    MONITORED("Monitored", Icons.Filled.Apps),
-    SOURCES("Sources", Icons.Filled.Source),
-    SETTINGS("Settings", Icons.Filled.Settings),
+private enum class CompanionTab(val label: String, @DrawableRes val iconRes: Int) {
+    UPDATES("Updates", R.drawable.ic_system_update),
+    MONITORED("Monitored", R.drawable.ic_apps),
+    SOURCES("Sources", R.drawable.ic_source),
+    SETTINGS("Settings", R.drawable.ic_settings),
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -57,6 +65,7 @@ private enum class CompanionTab(val label: String, val icon: ImageVector) {
 fun CompanionApp(container: AppContainer) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val snackbarHostState = remember { SnackbarHostState() }
     var selectedTab by rememberSaveable { mutableStateOf(CompanionTab.UPDATES) }
 
     var notificationsGranted by remember {
@@ -86,8 +95,8 @@ fun CompanionApp(container: AppContainer) {
     val companionVersionLabel = remember(context) {
         runCatching {
             val info = context.packageManager.getPackageInfo(context.packageName, 0)
-            "v${info.versionName ?: "0.1.1"} (${info.longVersionCode})"
-        }.getOrDefault("v0.1.1")
+            "v${info.versionName ?: BuildConfig.VERSION_NAME} (${info.longVersionCode})"
+        }.getOrDefault("v${BuildConfig.VERSION_NAME}")
     }
 
     val updates by container.repository.availableUpdates.collectAsStateWithLifecycle(initialValue = emptyList())
@@ -99,14 +108,29 @@ fun CompanionApp(container: AppContainer) {
     val settings by container.preferences.settings.collectAsStateWithLifecycle()
     val aapmStatus by container.advancedProtectionMonitor.status.collectAsStateWithLifecycle()
 
+    val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
+
     Scaffold(
+        modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
+        snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
         topBar = {
             CenterAlignedTopAppBar(
                 title = { Text("Teleporter Companion") },
+                scrollBehavior = scrollBehavior,
                 actions = {
                     if (selectedTab == CompanionTab.UPDATES) {
-                        IconButton(onClick = { container.workScheduler.enqueueImmediateCheck(wifiOnly = false) }) {
-                            Icon(Icons.Filled.Refresh, contentDescription = "Check Now")
+                        IconButton(
+                            onClick = { container.workScheduler.enqueueImmediateCheck(wifiOnly = false) },
+                            enabled = !isCheckingNow,
+                        ) {
+                            Icon(
+                                Icons.Filled.Refresh,
+                                contentDescription = if (isCheckingNow) {
+                                    "Checking for updates"
+                                } else {
+                                    "Check for updates now"
+                                },
+                            )
                         }
                     }
                 },
@@ -121,11 +145,26 @@ fun CompanionApp(container: AppContainer) {
                         label = { Text(tab.label) },
                         icon = {
                             if (tab == CompanionTab.UPDATES && updates.isNotEmpty()) {
-                                BadgedBox(badge = { Badge { Text("${updates.size}") } }) {
-                                    Icon(tab.icon, contentDescription = tab.label)
+                                val badgeDescription = if (updates.size == 1) {
+                                    "1 update available"
+                                } else {
+                                    "${updates.size} updates available"
+                                }
+                                BadgedBox(
+                                    badge = {
+                                        Badge(
+                                            modifier = Modifier.clearAndSetSemantics {
+                                                contentDescription = badgeDescription
+                                            },
+                                        ) {
+                                            Text("${updates.size}")
+                                        }
+                                    },
+                                ) {
+                                    Icon(painter = painterResource(tab.iconRes), contentDescription = null)
                                 }
                             } else {
-                                Icon(tab.icon, contentDescription = tab.label)
+                                Icon(painter = painterResource(tab.iconRes), contentDescription = null)
                             }
                         },
                     )
@@ -142,10 +181,12 @@ fun CompanionApp(container: AppContainer) {
                 CompanionTab.UPDATES -> UpdatesScreen(
                     updates = updates,
                     lastCheckEpochMillis = settings.lastCheckEpochMillis,
+                    lastCheckIssues = settings.lastCheckIssues,
                     isCheckingNow = isCheckingNow,
                     notificationsGranted = notificationsGranted,
                     onRequestNotifications = requestNotifications,
                     onCheckNow = { container.workScheduler.enqueueImmediateCheck(wifiOnly = false) },
+                    onDismissIssues = { container.preferences.recordLastCheckIssues(emptyList()) },
                     onIgnorePackage = { pkg ->
                         scope.launch(Dispatchers.IO) {
                             container.repository.setIgnored(pkg, true)
@@ -199,14 +240,27 @@ fun CompanionApp(container: AppContainer) {
                             container.repository.setGitReleaseAppEnabled(id, enabled)
                         }
                     },
-                    onDeleteGitApp = { id ->
-                        scope.launch(Dispatchers.IO) {
-                            container.repository.deleteGitReleaseApp(id)
+                    onDeleteGitApp = { removed ->
+                        scope.launch {
+                            withContext(Dispatchers.IO) {
+                                container.repository.deleteGitReleaseApp(removed.id)
+                            }
+                            val result = snackbarHostState.showSnackbar(
+                                message = "Removed ${removed.displayName}",
+                                actionLabel = "Undo",
+                                duration = SnackbarDuration.Short,
+                            )
+                            if (result == SnackbarResult.ActionPerformed) {
+                                withContext(Dispatchers.IO) {
+                                    container.repository.upsertGitReleaseApp(removed)
+                                }
+                            }
                         }
                     },
                     onAddGitRepo = { input, displayName, regex, includePre ->
                         val parsed = GitRepoUrlParser.parse(input)
                             ?: return@SourcesScreen "Invalid Git repository URL."
+                        ApkAssetMatcher.validateFilterRegex(regex)?.let { return@SourcesScreen it }
                         val entity = GitReleaseAppEntity(
                             id = parsed.id,
                             provider = parsed.provider.name.lowercase(),
@@ -248,15 +302,29 @@ fun CompanionApp(container: AppContainer) {
                         container.preferences.setWeeklyReminderEnabled(enabled)
                     },
                     onSaveGitHubToken = { token ->
-                        scope.launch(Dispatchers.IO) {
-                            container.tokenStore.saveToken(KeystoreTokenStore.ACCOUNT_GITHUB, token)
-                            withContext(Dispatchers.Main) { hasGitHubToken = true }
+                        scope.launch {
+                            val saved = withContext(Dispatchers.IO) {
+                                runCatching {
+                                    container.tokenStore.saveToken(KeystoreTokenStore.ACCOUNT_GITHUB, token)
+                                }
+                            }
+                            if (saved.isSuccess) {
+                                hasGitHubToken = true
+                                snackbarHostState.showSnackbar("GitHub token saved")
+                            } else {
+                                snackbarHostState.showSnackbar(
+                                    "Failed to save token: ${saved.exceptionOrNull()?.message ?: "Keystore error"}"
+                                )
+                            }
                         }
                     },
                     onClearGitHubToken = {
-                        scope.launch(Dispatchers.IO) {
-                            container.tokenStore.deleteToken(KeystoreTokenStore.ACCOUNT_GITHUB)
-                            withContext(Dispatchers.Main) { hasGitHubToken = false }
+                        scope.launch {
+                            withContext(Dispatchers.IO) {
+                                container.tokenStore.deleteToken(KeystoreTokenStore.ACCOUNT_GITHUB)
+                            }
+                            hasGitHubToken = false
+                            snackbarHostState.showSnackbar("GitHub token removed")
                         }
                     },
                     onRequestNotifications = requestNotifications,

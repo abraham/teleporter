@@ -8,12 +8,13 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Security
-import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -31,11 +32,24 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
+import studio.teleporter.companion.R
 import studio.teleporter.companion.data.db.CompanionSettings
 import studio.teleporter.companion.data.scanner.AdvancedProtectionStatus
+import studio.teleporter.companion.ui.theme.TeleporterTheme
 
 @Composable
 fun SettingsScreen(
@@ -51,6 +65,7 @@ fun SettingsScreen(
     onClearGitHubToken: () -> Unit,
     onRequestNotifications: () -> Unit,
 ) {
+    val focusManager = LocalFocusManager.current
     var tokenInput by remember { mutableStateOf("") }
 
     Column(
@@ -77,11 +92,13 @@ fun SettingsScreen(
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 Icon(
-                    imageVector = if (advancedProtectionStatus == AdvancedProtectionStatus.ENABLED) {
-                        Icons.Filled.Shield
-                    } else {
-                        Icons.Filled.Security
-                    },
+                    painter = painterResource(
+                        if (advancedProtectionStatus == AdvancedProtectionStatus.ENABLED) {
+                            R.drawable.ic_shield
+                        } else {
+                            R.drawable.ic_security
+                        }
+                    ),
                     contentDescription = null,
                 )
                 Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -98,7 +115,11 @@ fun SettingsScreen(
                         AdvancedProtectionStatus.UNAVAILABLE ->
                             "Running Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT}). AdvancedProtectionManager requires Android 16+."
                     }
-                    Text(title, style = MaterialTheme.typography.titleSmall)
+                    Text(
+                        text = title,
+                        style = MaterialTheme.typography.titleSmall,
+                        modifier = Modifier.semantics { heading() },
+                    )
                     Text(detail, style = MaterialTheme.typography.bodySmall)
                 }
             }
@@ -107,13 +128,25 @@ fun SettingsScreen(
         // Daily check schedule
         Card(modifier = Modifier.fillMaxWidth()) {
             Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text("Update Check Schedule", style = MaterialTheme.typography.titleSmall)
+                Text(
+                    text = "Update Check Schedule",
+                    style = MaterialTheme.typography.titleSmall,
+                    modifier = Modifier.semantics { heading() },
+                )
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     CompanionSettings.SUPPORTED_INTERVALS_HOURS.forEach { hours ->
                         FilterChip(
                             selected = settings.checkIntervalHours == hours,
                             onClick = { onIntervalChange(hours) },
-                            label = { Text("${hours}h") },
+                            label = {
+                                Text(
+                                    text = "${hours}h",
+                                    modifier = Modifier.clearAndSetSemantics {},
+                                )
+                            },
+                            modifier = Modifier.semantics {
+                                contentDescription = "Check every $hours hours"
+                            },
                         )
                     }
                 }
@@ -143,7 +176,11 @@ fun SettingsScreen(
         // Optional Keystore-encrypted GitHub PAT
         Card(modifier = Modifier.fillMaxWidth()) {
             Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("GitHub Personal Access Token (Optional)", style = MaterialTheme.typography.titleSmall)
+                Text(
+                    text = "GitHub Personal Access Token (Optional)",
+                    style = MaterialTheme.typography.titleSmall,
+                    modifier = Modifier.semantics { heading() },
+                )
                 Text(
                     text = "Encrypted with Android Keystore AES-256-GCM. Increases GitHub API quota from 60 to 5,000 requests/hour.",
                     style = MaterialTheme.typography.bodySmall,
@@ -157,6 +194,13 @@ fun SettingsScreen(
                         color = MaterialTheme.colorScheme.primary,
                     )
                 }
+                val saveToken: () -> Unit = {
+                    if (tokenInput.trim().isNotEmpty()) {
+                        onSaveGitHubToken(tokenInput)
+                        tokenInput = ""
+                        focusManager.clearFocus()
+                    }
+                }
                 OutlinedTextField(
                     value = tokenInput,
                     onValueChange = { tokenInput = it },
@@ -165,14 +209,20 @@ fun SettingsScreen(
                     },
                     singleLine = true,
                     visualTransformation = PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(
+                        capitalization = KeyboardCapitalization.None,
+                        autoCorrectEnabled = false,
+                        keyboardType = KeyboardType.Password,
+                        imeAction = ImeAction.Done,
+                    ),
+                    keyboardActions = KeyboardActions(
+                        onDone = { saveToken() },
+                    ),
                     modifier = Modifier.fillMaxWidth(),
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Button(
-                        onClick = {
-                            onSaveGitHubToken(tokenInput)
-                            tokenInput = ""
-                        },
+                        onClick = saveToken,
                         enabled = tokenInput.trim().isNotEmpty(),
                     ) {
                         Text("Save Token")
@@ -189,7 +239,11 @@ fun SettingsScreen(
         // Device & App Info
         Card(modifier = Modifier.fillMaxWidth()) {
             Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text("Teleporter Companion $companionVersionLabel", style = MaterialTheme.typography.titleSmall)
+                Text(
+                    text = "Teleporter Companion $companionVersionLabel",
+                    style = MaterialTheme.typography.titleSmall,
+                    modifier = Modifier.semantics { heading() },
+                )
                 Text(
                     text = "Package: studio.teleporter.companion",
                     style = MaterialTheme.typography.bodySmall,
@@ -216,7 +270,14 @@ private fun SettingSwitchRow(
     onCheckedChange: (Boolean) -> Unit,
 ) {
     Row(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 48.dp)
+            .toggleable(
+                value = checked,
+                role = Role.Switch,
+                onValueChange = onCheckedChange,
+            ),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween,
     ) {
@@ -228,6 +289,29 @@ private fun SettingSwitchRow(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
-        Switch(checked = checked, onCheckedChange = onCheckedChange)
+        Switch(checked = checked, onCheckedChange = null)
+    }
+}
+
+@Preview(showBackground = true)
+@Composable
+private fun SettingsScreenPreview() {
+    TeleporterTheme {
+        SettingsScreen(
+            settings = CompanionSettings(
+                githubRateLimitRemaining = 4980,
+                githubRateLimitTotal = 5000,
+            ),
+            advancedProtectionStatus = AdvancedProtectionStatus.ENABLED,
+            hasGitHubToken = true,
+            notificationsGranted = true,
+            companionVersionLabel = "v0.1.1 (101)",
+            onIntervalChange = {},
+            onWifiOnlyChange = {},
+            onWeeklyReminderChange = {},
+            onSaveGitHubToken = {},
+            onClearGitHubToken = {},
+            onRequestNotifications = {},
+        )
     }
 }

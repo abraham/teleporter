@@ -242,4 +242,14 @@ class GitReleaseCheckerTest {
             GitReleaseChecker.evaluateUpdate(cfg, installedPlay, listOf(release), listOf("arm64-v8a")),
         )
     }
+
+    @Test
+    fun assetFilterRegexValidationAcceptsBlankOrValidAndRejectsInvalidSyntax() {
+        assertNull(ApkAssetMatcher.validateFilterRegex(null))
+        assertNull(ApkAssetMatcher.validateFilterRegex("   "))
+        assertNull(ApkAssetMatcher.validateFilterRegex(".*arm64.*\\.apk$"))
+
+        val error = ApkAssetMatcher.validateFilterRegex("[unclosed")
+        assertTrue(error != null && error.contains("Invalid asset filter regex"))
+    }
 }

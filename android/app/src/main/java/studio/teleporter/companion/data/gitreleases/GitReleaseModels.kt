@@ -65,6 +65,20 @@ enum class DetectedAbi(val abiName: String) {
 }
 
 object ApkAssetMatcher {
+    /**
+     * Validates an optional user-supplied asset filter regex.
+     * Returns `null` if blank or valid, or an error message if the regex syntax is invalid.
+     */
+    fun validateFilterRegex(pattern: String?): String? {
+        if (pattern.isNullOrBlank()) return null
+        return try {
+            Regex(pattern)
+            null
+        } catch (e: Exception) {
+            "Invalid asset filter regex: ${e.message?.lineSequence()?.firstOrNull() ?: "syntax error"}"
+        }
+    }
+
     fun selectBest(
         assets: List<GitReleaseAssetInfo>,
         supportedAbis: List<String>,

@@ -16,6 +16,7 @@ import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.longOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import studio.teleporter.companion.BuildConfig
 import studio.teleporter.companion.data.scanner.InstalledAppInfo
 import studio.teleporter.companion.sync.GitProviderKind
 import studio.teleporter.companion.sync.GitReleaseAppConfig
@@ -74,6 +75,7 @@ class GitReleaseChecker(
     private val httpClient: GitHttpClient = OkHttpGitHttpClient(),
     private val tokenStore: TokenStore? = null,
     private val githubApiBaseUrl: String = "https://api.github.com",
+    private val userAgent: String = "TeleporterCompanion/${BuildConfig.VERSION_NAME}",
 ) {
     private val json = Json { ignoreUnknownKeys = true }
 
@@ -147,7 +149,7 @@ class GitReleaseChecker(
         val url = "https://$host/api/v4/projects/$encodedPath/releases?per_page=10"
 
         val headers = LinkedHashMap<String, String>()
-        headers["User-Agent"] = USER_AGENT
+        headers["User-Agent"] = userAgent
         if (!etag.isNullOrBlank()) headers["If-None-Match"] = etag
         tokenStore?.readToken(KeystoreTokenStore.ACCOUNT_GITLAB)?.takeIf { it.isNotBlank() }?.let {
             headers["PRIVATE-TOKEN"] = it
@@ -177,7 +179,7 @@ class GitReleaseChecker(
         val url = "https://$host/api/v1/repos/${config.owner}/${config.repo}/releases?limit=10"
 
         val headers = LinkedHashMap<String, String>()
-        headers["User-Agent"] = USER_AGENT
+        headers["User-Agent"] = userAgent
         if (!etag.isNullOrBlank()) headers["If-None-Match"] = etag
         tokenStore?.readToken(KeystoreTokenStore.ACCOUNT_GITEA)?.takeIf { it.isNotBlank() }?.let {
             headers["Authorization"] = "token $it"
@@ -204,7 +206,7 @@ class GitReleaseChecker(
         val headers = LinkedHashMap<String, String>()
         headers["Accept"] = "application/vnd.github+json"
         headers["X-GitHub-Api-Version"] = "2022-11-28"
-        headers["User-Agent"] = USER_AGENT
+        headers["User-Agent"] = userAgent
         if (!etag.isNullOrBlank()) {
             headers["If-None-Match"] = etag
         }
@@ -311,8 +313,6 @@ class GitReleaseChecker(
         runCatching { URI(repoUrl).host?.lowercase() }.getOrNull()?.takeIf { it.isNotBlank() } ?: defaultHost
 
     companion object {
-        private const val USER_AGENT = "TeleporterCompanion/0.1.1"
-
         /**
          * Evaluates whether [releases] contain an eligible update for [installed] without downloading any APK.
          */

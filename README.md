@@ -48,8 +48,8 @@ swift test --package-path macos
 # Package macOS DMG locally
 ./scripts/package-macos-dmg.sh 0.1.1 dist/macos
 
-# Android build & tests (JDK 17 + Gradle 8.13)
-gradle -p android testDebugUnitTest assembleDebug
+# Android build & tests (JDK 17)
+./android/gradlew -p android testDebugUnitTest assembleDebug
 
 # Validate shared protocol schema & signed fixtures
 python3 scripts/validate-fixtures.py
