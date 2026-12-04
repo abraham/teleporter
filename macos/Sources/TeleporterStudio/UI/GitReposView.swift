@@ -57,9 +57,6 @@ struct GitReposListView: View {
                 }
             }
         }
-        .sheet(isPresented: $state.showingAddGitRepoSheet) {
-            AddGitRepoSheet(state: state)
-        }
     }
 }
 

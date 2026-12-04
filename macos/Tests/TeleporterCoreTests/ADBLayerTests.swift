@@ -326,6 +326,43 @@ struct ADBLayerTests {
         #expect(trackedSnapshots[1].first?.serial == "SER123")
     }
 
+    @Test("ADBProcessRunner honors Swift Task cancellation and per-command timeouts")
+    func processRunnerCancellationAndTimeout() async throws {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("teleporter-adb-cancel-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let mockADB = tempDir.appendingPathComponent("adb")
+        let script = """
+        #!/bin/sh
+        exec sleep 30
+        """
+        try script.write(to: mockADB, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: mockADB.path)
+
+        // 1. Swift Task cancellation terminates the child process and throws CancellationError.
+        let runner = ADBProcessRunner(overrideADBPath: mockADB.path, timeoutSeconds: 30)
+        let running = Task {
+            try await runner.run(arguments: ["hang"])
+        }
+        try await Task.sleep(for: .milliseconds(80))
+        running.cancel()
+
+        do {
+            _ = try await running.value
+            Issue.record("Expected CancellationError when cancelling ADBProcessRunner task")
+        } catch is CancellationError {
+            // Expected
+        }
+
+        // 2. Timeout terminates a hung process and throws ADBError.timedOut.
+        let shortTimeoutRunner = ADBProcessRunner(overrideADBPath: mockADB.path, timeoutSeconds: 1)
+        await #expect(throws: ADBError.timedOut(arguments: ["hang"], seconds: 1)) {
+            _ = try await shortTimeoutRunner.run(arguments: ["hang"])
+        }
+    }
+
     @Test("ADBLocator falls back through Android SDK, PATH, and returns nil when missing")
     func adbLocatorFallbacks() {
         let sdkPath = "\(NSHomeDirectory())/Library/Android/sdk/platform-tools/adb"

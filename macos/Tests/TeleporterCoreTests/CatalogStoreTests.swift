@@ -1,4 +1,5 @@
 import Foundation
+import os
 import Testing
 @testable import TeleporterCore
 
@@ -287,5 +288,82 @@ struct CatalogStoreTests {
 
         let remaining = try FileManager.default.contentsOfDirectory(atPath: tempDir.path)
         #expect(remaining == [IconCache.cacheKey(for: icon2URL)])
+    }
+
+    @Test("IconCache coalesces concurrent downloads for the same URL and CatalogStore async APIs work")
+    func iconCacheCoalescingAndAsyncCatalogQueries() async throws {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("teleporter-icon-coalesce-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        final class SlowCountingTransport: HTTPTransport, Sendable {
+            private let counter = OSAllocatedUnfairLock(initialState: 0)
+            let body: Data
+            var count: Int {
+                counter.withLock { $0 }
+            }
+            init(body: Data) { self.body = body }
+            func get(url: URL, headers: [String: String]) async throws -> HTTPResponse {
+                counter.withLock { $0 += 1 }
+                try await Task.sleep(for: .milliseconds(40))
+                return HTTPResponse(statusCode: 200, body: body)
+            }
+        }
+
+        let payload = Data(repeating: 0x55, count: 256)
+        let transport = SlowCountingTransport(body: payload)
+        let cache = IconCache(cacheDirectory: tempDir, transport: transport)
+        let iconURL = URL(string: "https://f-droid.org/repo/icons/shared.png")!
+
+        let results = try await withThrowingTaskGroup(of: Data.self) { group in
+            for _ in 0..<6 {
+                group.addTask { try await cache.iconData(for: iconURL) }
+            }
+            var items: [Data] = []
+            for try await data in group { items.append(data) }
+            return items
+        }
+
+        #expect(results.count == 6)
+        #expect(results.allSatisfy { $0 == payload })
+        #expect(transport.count == 1)
+
+        // Verify async GRDB write + FTS5 search + categories APIs.
+        let db = try AppDatabase.inMemory()
+        let store = CatalogStore(database: db)
+        let repo = FDroidRepoConfig(
+            id: "fdroid-async",
+            name: "Async Repo",
+            url: "https://f-droid.org/repo",
+            fingerprintSha256: String(repeating: "A", count: 64)
+        )
+        try store.upsertFDroidRepo(repo)
+        let index = FDroidRepositoryIndex(
+            format: .v2,
+            name: "Async Repo",
+            description: "Async test repo",
+            address: repo.url,
+            timestamp: 1_700_000_000_000,
+            apps: [
+                "org.example.async": FDroidApp(
+                    packageName: "org.example.async",
+                    name: "Async Browser",
+                    summary: "Fast off-main-actor search",
+                    description: "Description",
+                    license: "MIT",
+                    categories: ["Internet"],
+                    sourceCode: nil,
+                    iconPath: nil,
+                    added: nil,
+                    lastUpdated: 1_700_000_000_000,
+                    versions: []
+                )
+            ]
+        )
+        try await store.saveFDroidIndexAsync(index, for: repo.id, rawIndexV2Data: nil)
+        let found = try await store.searchFDroidAppsAsync(query: "Async")
+        #expect(found.map(\.packageName) == ["org.example.async"])
+        let cats = try await store.listCategoriesAsync(repoId: repo.id)
+        #expect(cats == ["Internet"])
     }
 }

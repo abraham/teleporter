@@ -63,6 +63,8 @@ public enum APKInstallError: Error, Equatable, Sendable {
                 return code.userFriendlyMessage
             case .adbNotFound:
                 return "ADB not found. Install via: brew install --cask android-platform-tools"
+            case let .timedOut(_, seconds):
+                return "ADB command timed out after \(seconds)s. Check that your phone is unlocked and responsive over USB."
             default:
                 return "ADB error: \(adbErr)"
             }

@@ -452,16 +452,17 @@ public enum APKSigningBlockVerifier {
         eocdOffset: Int,
         useSHA512: Bool
     ) -> Data {
-        var patchedEOCD = apkData.subdata(in: eocdOffset..<apkData.count)
+        var patchedEOCD = Data(apkData[eocdOffset..<apkData.count])
         let patchedOffset = UInt32(signingBlockOffset)
         patchedEOCD[16] = UInt8(patchedOffset & 0xFF)
         patchedEOCD[17] = UInt8((patchedOffset >> 8) & 0xFF)
         patchedEOCD[18] = UInt8((patchedOffset >> 16) & 0xFF)
         patchedEOCD[19] = UInt8((patchedOffset >> 24) & 0xFF)
 
+        // Use zero-copy Data slices over the (potentially memory-mapped) APK buffer.
         let sections: [Data] = [
-            apkData.subdata(in: 0..<signingBlockOffset),
-            apkData.subdata(in: cdOffset..<eocdOffset),
+            apkData[0..<signingBlockOffset],
+            apkData[cdOffset..<eocdOffset],
             patchedEOCD,
         ]
 
@@ -470,10 +471,10 @@ public enum APKSigningBlockVerifier {
 
         for section in sections {
             if section.isEmpty { continue }
-            var offset = 0
-            while offset < section.count {
-                let end = min(offset + chunkSize, section.count)
-                let slice = section.subdata(in: offset..<end)
+            var cursor = section.startIndex
+            while cursor < section.endIndex {
+                let end = min(cursor + chunkSize, section.endIndex)
+                let slice = section[cursor..<end]
                 let len = UInt32(slice.count)
 
                 var prefix = Data(capacity: 5)
@@ -496,7 +497,7 @@ public enum APKSigningBlockVerifier {
                 }
 
                 totalChunks += 1
-                offset = end
+                cursor = end
             }
         }
 

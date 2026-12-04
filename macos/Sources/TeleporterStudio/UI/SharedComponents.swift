@@ -34,11 +34,10 @@ struct RemoteIconView: View {
         .frame(width: size, height: size)
         .clipShape(RoundedRectangle(cornerRadius: size * 0.22, style: .continuous))
         .task(id: url) {
-            guard let url else {
-                image = nil
-                return
-            }
+            image = nil
+            guard let url else { return }
             if let data = try? await cache.iconData(for: url),
+               !Task.isCancelled,
                let loaded = NSImage(data: data) {
                 image = loaded
             }

@@ -40,6 +40,7 @@ public enum ADBError: Error, Equatable, Sendable {
     case invalidPackageName(String)
     case invalidSerial(String)
     case processLaunchFailed(String)
+    case timedOut(arguments: [String], seconds: Int)
     case commandFailed(arguments: [String], exitCode: Int32, stderr: String)
     case installFailed(code: ADBInstallErrorCode, rawOutput: String)
 }

@@ -8,27 +8,34 @@ public enum IconCacheError: Error, Equatable, Sendable {
 }
 
 /// Two-tier (in-memory + disk) icon cache keyed by SHA-256 of the icon URL.
+/// Coalesces concurrent requests for the same URL and automatically prunes disk growth.
 public actor IconCache {
     private let cacheDirectory: URL
     private let transport: any HTTPTransport
     private let maxIconBytes: Int
     private let maxMemoryEntries: Int
+    private let maxDiskBytes: Int
     private var memoryCache: [String: Data] = [:]
     private var accessOrder: [String] = []
+    private var inFlight: [String: Task<Data, Error>] = [:]
+    private var writesSincePrune = 0
 
     public init(
         cacheDirectory: URL,
         transport: any HTTPTransport = URLSessionHTTPTransport(),
         maxIconBytes: Int = 2 * 1024 * 1024,
-        maxMemoryEntries: Int = 256
+        maxMemoryEntries: Int = 256,
+        maxDiskBytes: Int = 64 * 1024 * 1024
     ) {
         self.cacheDirectory = cacheDirectory
         self.transport = transport
         self.maxIconBytes = maxIconBytes
         self.maxMemoryEntries = maxMemoryEntries
+        self.maxDiskBytes = maxDiskBytes
     }
 
-    /// Returns cached icon bytes (memory -> disk) or downloads and caches them over HTTPS.
+    /// Returns cached icon bytes (memory -> disk) or downloads and caches them over HTTPS,
+    /// coalescing concurrent downloads for the same URL.
     public func iconData(for url: URL) async throws -> Data {
         let key = Self.cacheKey(for: url)
 
@@ -44,21 +51,46 @@ public actor IconCache {
             return onDisk
         }
 
-        let response = try await transport.get(url: url)
-        guard response.statusCode == 200 else {
-            throw IconCacheError.httpError(url: url.absoluteString, statusCode: response.statusCode)
+        if let existingTask = inFlight[key] {
+            return try await existingTask.value
         }
-        guard !response.body.isEmpty else {
-            throw IconCacheError.emptyPayload
+
+        let transport = self.transport
+        let maxBytes = self.maxIconBytes
+        let fetchTask = Task<Data, Error> {
+            let response = try await transport.get(url: url)
+            guard response.statusCode == 200 else {
+                throw IconCacheError.httpError(url: url.absoluteString, statusCode: response.statusCode)
+            }
+            guard !response.body.isEmpty else {
+                throw IconCacheError.emptyPayload
+            }
+            guard response.body.count <= maxBytes else {
+                throw IconCacheError.payloadTooLarge(actual: response.body.count, max: maxBytes)
+            }
+            return response.body
         }
-        guard response.body.count <= maxIconBytes else {
-            throw IconCacheError.payloadTooLarge(actual: response.body.count, max: maxIconBytes)
+        inFlight[key] = fetchTask
+
+        let data: Data
+        do {
+            data = try await fetchTask.value
+            inFlight.removeValue(forKey: key)
+        } catch {
+            inFlight.removeValue(forKey: key)
+            throw error
         }
 
         try FileManager.default.createDirectory(at: cacheDirectory, withIntermediateDirectories: true)
-        try response.body.write(to: fileURL, options: [.atomic])
-        storeInMemory(response.body, for: key)
-        return response.body
+        try data.write(to: fileURL, options: [.atomic])
+        storeInMemory(data, for: key)
+
+        writesSincePrune += 1
+        if writesSincePrune >= 32 {
+            writesSincePrune = 0
+            try? prune(maxBytes: maxDiskBytes)
+        }
+        return data
     }
 
     /// Evicts oldest-accessed cached icon files until total disk usage is at or below `maxBytes`.

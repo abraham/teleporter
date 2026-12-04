@@ -51,6 +51,9 @@ struct ContentView: View {
             )
             .interactiveDismissDisabled(true)
         }
+        .sheet(isPresented: $state.showingAddGitRepoSheet) {
+            AddGitRepoSheet(state: state)
+        }
         .sheet(isPresented: $state.showingUSBOnboarding) {
             USBOnboardingSheet(state: state)
         }

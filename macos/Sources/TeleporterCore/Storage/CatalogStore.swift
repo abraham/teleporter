@@ -120,69 +120,103 @@ public struct CatalogStore: Sendable {
         rawIndexV2Data: Data?,
         syncedAt: Date = Date()
     ) throws {
+        try database.writer.write { db in
+            try Self.writeFDroidIndex(
+                index,
+                for: repoId,
+                rawIndexV2Data: rawIndexV2Data,
+                syncedAt: syncedAt,
+                in: db
+            )
+        }
+    }
+
+    /// Asynchronously replaces the cached catalog for `repoId` off the caller's actor.
+    public func saveFDroidIndexAsync(
+        _ index: FDroidRepositoryIndex,
+        for repoId: String,
+        rawIndexV2Data: Data?,
+        syncedAt: Date = Date()
+    ) async throws {
+        try await database.writer.write { db in
+            try Self.writeFDroidIndex(
+                index,
+                for: repoId,
+                rawIndexV2Data: rawIndexV2Data,
+                syncedAt: syncedAt,
+                in: db
+            )
+        }
+    }
+
+    private static func writeFDroidIndex(
+        _ index: FDroidRepositoryIndex,
+        for repoId: String,
+        rawIndexV2Data: Data?,
+        syncedAt: Date,
+        in db: Database
+    ) throws {
         let isoNow = Self.iso8601String(from: syncedAt)
         let encoder = JSONEncoder()
 
-        try database.writer.write { db in
-            try db.execute(
-                sql: "UPDATE fdroid_repos SET last_timestamp = ?, raw_index_v2 = ?, last_synced_at = ? WHERE id = ?",
-                arguments: [index.timestamp, rawIndexV2Data, isoNow, repoId]
-            )
+        try db.execute(
+            sql: "UPDATE fdroid_repos SET last_timestamp = ?, raw_index_v2 = ?, last_synced_at = ? WHERE id = ?",
+            arguments: [index.timestamp, rawIndexV2Data, isoNow, repoId]
+        )
 
-            // Deleting repo's apps cascades to fdroid_versions and deletes FTS5 entries cleanly.
-            try db.execute(sql: "DELETE FROM fdroid_apps WHERE repo_id = ?", arguments: [repoId])
+        // Deleting repo's apps cascades to fdroid_versions and deletes FTS5 entries cleanly.
+        try db.execute(sql: "DELETE FROM fdroid_apps WHERE repo_id = ?", arguments: [repoId])
 
-            let insertApp = try db.makeStatement(sql: """
-                INSERT INTO fdroid_apps (
-                    repo_id, package_name, name, summary, description,
-                    license, categories_json, source_code, icon_path, added, last_updated
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                """)
+        let insertApp = try db.makeStatement(sql: """
+            INSERT INTO fdroid_apps (
+                repo_id, package_name, name, summary, description,
+                license, categories_json, source_code, icon_path, added, last_updated
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """)
 
-            let insertVersion = try db.makeStatement(sql: """
-                INSERT INTO fdroid_versions (
-                    repo_id, package_name, sha256, version_code, version_name,
-                    apk_path, size, min_sdk_version, target_sdk_version, max_sdk_version,
-                    signer_sha256s_json, native_code_json, added, whats_new
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                """)
+        let insertVersion = try db.makeStatement(sql: """
+            INSERT INTO fdroid_versions (
+                repo_id, package_name, sha256, version_code, version_name,
+                apk_path, size, min_sdk_version, target_sdk_version, max_sdk_version,
+                signer_sha256s_json, native_code_json, added, whats_new
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """)
 
-            for app in index.apps.values {
-                let categoriesJSON = String(data: try encoder.encode(app.categories), encoding: .utf8) ?? "[]"
-                try insertApp.execute(arguments: [
+        for app in index.apps.values {
+            let categoriesJSON = String(data: try encoder.encode(app.categories), encoding: .utf8) ?? "[]"
+            try insertApp.execute(arguments: [
+                repoId,
+                app.packageName,
+                app.name,
+                app.summary,
+                app.description,
+                app.license,
+                categoriesJSON,
+                app.sourceCode,
+                app.iconPath,
+                app.added,
+                app.lastUpdated,
+            ])
+
+            for v in app.versions {
+                let signersJSON = String(data: try encoder.encode(v.signerSha256s), encoding: .utf8) ?? "[]"
+                let nativeJSON = String(data: try encoder.encode(v.nativeCode), encoding: .utf8) ?? "[]"
+                try insertVersion.execute(arguments: [
                     repoId,
-                    app.packageName,
-                    app.name,
-                    app.summary,
-                    app.description,
-                    app.license,
-                    categoriesJSON,
-                    app.sourceCode,
-                    app.iconPath,
-                    app.added,
-                    app.lastUpdated,
+                    v.packageName,
+                    v.sha256,
+                    v.versionCode,
+                    v.versionName,
+                    v.apkPath,
+                    v.size,
+                    v.minSdkVersion,
+                    v.targetSdkVersion,
+                    v.maxSdkVersion,
+                    signersJSON,
+                    nativeJSON,
+                    v.added,
+                    v.whatsNew,
                 ])
-
-                for v in app.versions {
-                    let signersJSON = String(data: try encoder.encode(v.signerSha256s), encoding: .utf8) ?? "[]"
-                    let nativeJSON = String(data: try encoder.encode(v.nativeCode), encoding: .utf8) ?? "[]"
-                    try insertVersion.execute(arguments: [
-                        repoId,
-                        v.packageName,
-                        v.sha256,
-                        v.versionCode,
-                        v.versionName,
-                        v.apkPath,
-                        v.size,
-                        v.minSdkVersion,
-                        v.targetSdkVersion,
-                        v.maxSdkVersion,
-                        signersJSON,
-                        nativeJSON,
-                        v.added,
-                        v.whatsNew,
-                    ])
-                }
             }
         }
     }
@@ -195,67 +229,61 @@ public struct CatalogStore: Sendable {
         category: String? = nil,
         limit: Int = 100
     ) throws -> [StoredFDroidApp] {
-        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
-
-        return try database.writer.read { db in
-            let rows: [Row]
-
-            if let matchExpr = Self.buildFTS5MatchQuery(from: trimmed) {
-                var sql = """
-                    SELECT a.repo_id, a.package_name, a.name, a.summary, a.description,
-                           a.license, a.categories_json, a.source_code, a.icon_path,
-                           a.added, a.last_updated
-                    FROM fdroid_apps_fts f
-                    JOIN fdroid_apps a ON a.rowid = f.rowid
-                    JOIN fdroid_repos r ON r.id = a.repo_id
-                    WHERE fdroid_apps_fts MATCH ? AND r.enabled = 1
-                    """
-                var args: [any DatabaseValueConvertible] = [matchExpr]
-                if let repoId {
-                    sql += " AND a.repo_id = ?"
-                    args.append(repoId)
-                }
-                if let category {
-                    sql += " AND EXISTS (SELECT 1 FROM json_each(a.categories_json) WHERE value = ?)"
-                    args.append(category)
-                }
-                sql += " ORDER BY bm25(fdroid_apps_fts, 10.0, 4.0, 1.0, 6.0), a.name ASC LIMIT ?"
-                args.append(limit)
-                rows = try Row.fetchAll(db, sql: sql, arguments: StatementArguments(args))
-            } else {
-                var sql = """
-                    SELECT a.repo_id, a.package_name, a.name, a.summary, a.description,
-                           a.license, a.categories_json, a.source_code, a.icon_path,
-                           a.added, a.last_updated
-                    FROM fdroid_apps a
-                    JOIN fdroid_repos r ON r.id = a.repo_id
-                    WHERE r.enabled = 1
-                    """
-                var args: [any DatabaseValueConvertible] = []
-                if let repoId {
-                    sql += " AND a.repo_id = ?"
-                    args.append(repoId)
-                }
-                if let category {
-                    sql += " AND EXISTS (SELECT 1 FROM json_each(a.categories_json) WHERE value = ?)"
-                    args.append(category)
-                }
-                sql += " ORDER BY COALESCE(a.last_updated, 0) DESC, a.name ASC LIMIT ?"
-                args.append(limit)
-                rows = try Row.fetchAll(db, sql: sql, arguments: StatementArguments(args))
-            }
-
-            return rows.map(Self.decodeStoredApp)
+        try database.writer.read { db in
+            try Self.fetchFDroidApps(query: query, repoId: repoId, category: category, limit: limit, in: db)
         }
     }
 
-    public func listCategories(repoId: String? = nil) throws -> [String] {
-        try database.writer.read { db in
+    public func searchFDroidAppsAsync(
+        query: String,
+        repoId: String? = nil,
+        category: String? = nil,
+        limit: Int = 100
+    ) async throws -> [StoredFDroidApp] {
+        try await database.writer.read { db in
+            try Self.fetchFDroidApps(query: query, repoId: repoId, category: category, limit: limit, in: db)
+        }
+    }
+
+    private static func fetchFDroidApps(
+        query: String,
+        repoId: String?,
+        category: String?,
+        limit: Int,
+        in db: Database
+    ) throws -> [StoredFDroidApp] {
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        let rows: [Row]
+
+        if let matchExpr = Self.buildFTS5MatchQuery(from: trimmed) {
             var sql = """
-                SELECT DISTINCT j.value AS category
+                SELECT a.repo_id, a.package_name, a.name, a.summary, a.description,
+                       a.license, a.categories_json, a.source_code, a.icon_path,
+                       a.added, a.last_updated
+                FROM fdroid_apps_fts f
+                JOIN fdroid_apps a ON a.rowid = f.rowid
+                JOIN fdroid_repos r ON r.id = a.repo_id
+                WHERE fdroid_apps_fts MATCH ? AND r.enabled = 1
+                """
+            var args: [any DatabaseValueConvertible] = [matchExpr]
+            if let repoId {
+                sql += " AND a.repo_id = ?"
+                args.append(repoId)
+            }
+            if let category {
+                sql += " AND EXISTS (SELECT 1 FROM json_each(a.categories_json) WHERE value = ?)"
+                args.append(category)
+            }
+            sql += " ORDER BY bm25(fdroid_apps_fts, 10.0, 4.0, 1.0, 6.0), a.name ASC LIMIT ?"
+            args.append(limit)
+            rows = try Row.fetchAll(db, sql: sql, arguments: StatementArguments(args))
+        } else {
+            var sql = """
+                SELECT a.repo_id, a.package_name, a.name, a.summary, a.description,
+                       a.license, a.categories_json, a.source_code, a.icon_path,
+                       a.added, a.last_updated
                 FROM fdroid_apps a
                 JOIN fdroid_repos r ON r.id = a.repo_id
-                JOIN json_each(a.categories_json) j
                 WHERE r.enabled = 1
                 """
             var args: [any DatabaseValueConvertible] = []
@@ -263,9 +291,45 @@ public struct CatalogStore: Sendable {
                 sql += " AND a.repo_id = ?"
                 args.append(repoId)
             }
-            sql += " ORDER BY category ASC"
-            return try String.fetchAll(db, sql: sql, arguments: StatementArguments(args))
+            if let category {
+                sql += " AND EXISTS (SELECT 1 FROM json_each(a.categories_json) WHERE value = ?)"
+                args.append(category)
+            }
+            sql += " ORDER BY COALESCE(a.last_updated, 0) DESC, a.name ASC LIMIT ?"
+            args.append(limit)
+            rows = try Row.fetchAll(db, sql: sql, arguments: StatementArguments(args))
         }
+
+        return rows.map(Self.decodeStoredApp)
+    }
+
+    public func listCategories(repoId: String? = nil) throws -> [String] {
+        try database.writer.read { db in
+            try Self.fetchCategories(repoId: repoId, in: db)
+        }
+    }
+
+    public func listCategoriesAsync(repoId: String? = nil) async throws -> [String] {
+        try await database.writer.read { db in
+            try Self.fetchCategories(repoId: repoId, in: db)
+        }
+    }
+
+    private static func fetchCategories(repoId: String?, in db: Database) throws -> [String] {
+        var sql = """
+            SELECT DISTINCT j.value AS category
+            FROM fdroid_apps a
+            JOIN fdroid_repos r ON r.id = a.repo_id
+            JOIN json_each(a.categories_json) j
+            WHERE r.enabled = 1
+            """
+        var args: [any DatabaseValueConvertible] = []
+        if let repoId {
+            sql += " AND a.repo_id = ?"
+            args.append(repoId)
+        }
+        sql += " ORDER BY category ASC"
+        return try String.fetchAll(db, sql: sql, arguments: StatementArguments(args))
     }
 
     public func fdroidApp(packageName: String, repoId: String) throws -> StoredFDroidApp? {

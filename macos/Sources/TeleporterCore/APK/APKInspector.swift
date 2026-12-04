@@ -40,7 +40,7 @@ public enum APKInspector {
     public static func inspect(url: URL) throws -> APKInspectionResult {
         let data: Data
         do {
-            data = try Data(contentsOf: url)
+            data = try Data(contentsOf: url, options: .mappedIfSafe)
         } catch {
             throw APKInspectionError.unreadableFile(error.localizedDescription)
         }

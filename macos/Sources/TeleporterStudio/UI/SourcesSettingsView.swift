@@ -137,6 +137,65 @@ struct SourcesSettingsView: View {
     }
 }
 
+/// Native macOS Settings window (`⌘,`) for credentials, Companion release source, and ADB overrides.
+struct PreferencesSettingsView: View {
+    @Bindable var state: AppState
+    @LocalState private var githubTokenInput = ""
+
+    var body: some View {
+        Form {
+            Section("GitHub Personal Access Token") {
+                Text("Stored securely in macOS Keychain. Raises GitHub API quota from 60 to 5,000 requests/hour and enables private repositories.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                HStack {
+                    SecureField(
+                        state.hasGitHubToken ? "Token saved in Keychain (enter new to replace)" : "ghp_…",
+                        text: $githubTokenInput
+                    )
+                    Button("Save") {
+                        state.saveGitHubToken(githubTokenInput)
+                        githubTokenInput = ""
+                    }
+                    .disabled(githubTokenInput.trimmingCharacters(in: .whitespaces).isEmpty)
+                    if state.hasGitHubToken {
+                        Button("Remove", role: .destructive) {
+                            state.saveGitHubToken("")
+                        }
+                    }
+                }
+            }
+
+            Section("Teleporter Companion") {
+                TextField("GitHub Repo (owner/repo)", text: $state.companionRepoSlug)
+                    .font(.body.monospaced())
+                Text("Teleporter Studio fetches and updates Teleporter Companion APKs directly from GitHub Releases.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+
+            Section("ADB Binary") {
+                LabeledContent("Resolved Path") {
+                    Text(state.resolvedADBPath ?? "Not found")
+                        .font(.caption.monospaced())
+                        .foregroundStyle(state.resolvedADBPath == nil ? .orange : .secondary)
+                }
+                TextField("Custom adb path override", text: $state.adbOverridePath)
+                    .font(.body.monospaced())
+            }
+
+            Section("About") {
+                LabeledContent("Version", value: "v\(AppState.appVersion)")
+                LabeledContent("Bundle ID") {
+                    Text("studio.teleporter.app").font(.caption.monospaced())
+                }
+            }
+        }
+        .formStyle(.grouped)
+        .frame(minWidth: 480, idealWidth: 540, minHeight: 380)
+    }
+}
+
 private struct AddFDroidRepoSheet: View {
     @Bindable var state: AppState
     @Environment(\.dismiss) private var dismiss
