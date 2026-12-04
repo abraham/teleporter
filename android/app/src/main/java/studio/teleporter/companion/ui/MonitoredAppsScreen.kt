@@ -1,0 +1,301 @@
+package studio.teleporter.companion.ui
+
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.filled.Link
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Card
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.unit.dp
+import studio.teleporter.companion.data.db.GitReleaseAppEntity
+import studio.teleporter.companion.data.gitreleases.GitRepoUrlParser
+import studio.teleporter.companion.data.scanner.InstalledAppInfo
+
+@Composable
+fun MonitoredAppsScreen(
+    installedApps: List<InstalledAppInfo>,
+    gitApps: List<GitReleaseAppEntity>,
+    ignoredPackages: Set<String>,
+    onRefresh: () -> Unit,
+    onToggleIgnored: (String, Boolean) -> Unit,
+    onLinkGitRepo: (InstalledAppInfo, String) -> String?,
+) {
+    var filterQuery by remember { mutableStateOf("") }
+    var showOtherApps by remember { mutableStateOf(false) }
+    var linkingApp by remember { mutableStateOf<InstalledAppInfo?>(null) }
+
+    val gitByPackage = remember(gitApps) {
+        gitApps.mapNotNull { g -> g.pinnedPackageName?.let { it to g } }.toMap()
+    }
+
+    val filtered = remember(installedApps, filterQuery) {
+        val q = filterQuery.trim().lowercase()
+        if (q.isEmpty()) installedApps
+        else installedApps.filter {
+            it.appName.lowercase().contains(q) || it.packageName.lowercase().contains(q)
+        }
+    }
+
+    val sideloadedOrTracked = remember(filtered, gitByPackage) {
+        filtered.filter { it.isADBSideloaded || it.packageName in gitByPackage || it.installerPackageName != "com.android.vending" }
+    }
+    val playStoreApps = remember(filtered, sideloadedOrTracked) {
+        val trackedSet = sideloadedOrTracked.map { it.packageName }.toSet()
+        filtered.filter { it.packageName !in trackedSet }
+    }
+
+    LazyColumn(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(horizontal = 16.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        item {
+            Spacer(modifier = Modifier.height(4.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                OutlinedTextField(
+                    value = filterQuery,
+                    onValueChange = { filterQuery = it },
+                    placeholder = { Text("Filter installed apps…") },
+                    singleLine = true,
+                    modifier = Modifier.weight(1f),
+                )
+                IconButton(onClick = onRefresh) {
+                    Icon(Icons.Filled.Refresh, contentDescription = "Rescan installed apps")
+                }
+            }
+        }
+
+        item {
+            Text(
+                text = "Sideloaded & Tracked (${sideloadedOrTracked.size})",
+                style = MaterialTheme.typography.titleSmall,
+            )
+        }
+
+        if (sideloadedOrTracked.isEmpty()) {
+            item {
+                Text(
+                    text = "No sideloaded or GitHub-linked apps detected yet.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        } else {
+            items(sideloadedOrTracked, key = { it.packageName }) { app ->
+                MonitoredAppCard(
+                    app = app,
+                    linkedGit = gitByPackage[app.packageName],
+                    isIgnored = app.packageName in ignoredPackages,
+                    onToggleIgnored = { onToggleIgnored(app.packageName, it) },
+                    onLinkGitRepo = { linkingApp = app },
+                )
+            }
+        }
+
+        if (playStoreApps.isNotEmpty()) {
+            item {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { showOtherApps = !showOtherApps }
+                        .padding(vertical = 8.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = "Google Play Apps (${playStoreApps.size})",
+                        style = MaterialTheme.typography.titleSmall,
+                    )
+                    Icon(
+                        imageVector = if (showOtherApps) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
+                        contentDescription = null,
+                    )
+                }
+            }
+            if (showOtherApps) {
+                items(playStoreApps, key = { it.packageName }) { app ->
+                    MonitoredAppCard(
+                        app = app,
+                        linkedGit = gitByPackage[app.packageName],
+                        isIgnored = app.packageName in ignoredPackages,
+                        onToggleIgnored = { onToggleIgnored(app.packageName, it) },
+                        onLinkGitRepo = { linkingApp = app },
+                    )
+                }
+            }
+        }
+
+        item { Spacer(modifier = Modifier.height(16.dp)) }
+    }
+
+    linkingApp?.let { target ->
+        LinkGitRepoDialog(
+            app = target,
+            onDismiss = { linkingApp = null },
+            onConfirm = { repoInput ->
+                val error = onLinkGitRepo(target, repoInput)
+                if (error == null) {
+                    linkingApp = null
+                }
+                error
+            },
+        )
+    }
+}
+
+@Composable
+private fun MonitoredAppCard(
+    app: InstalledAppInfo,
+    linkedGit: GitReleaseAppEntity?,
+    isIgnored: Boolean,
+    onToggleIgnored: (Boolean) -> Unit,
+    onLinkGitRepo: () -> Unit,
+) {
+    var expanded by remember(app.packageName) { mutableStateOf(false) }
+
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable { expanded = !expanded },
+    ) {
+        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(app.appName, style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
+                val badge = when {
+                    linkedGit != null -> "${linkedGit.owner}/${linkedGit.repo}"
+                    app.isADBSideloaded -> "ADB Sideloaded"
+                    app.installerPackageName == "com.android.vending" -> "Google Play"
+                    else -> "Sideloaded"
+                }
+                Text(
+                    text = badge,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = if (linkedGit != null || app.isADBSideloaded) {
+                        MaterialTheme.colorScheme.primary
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    },
+                )
+            }
+            Text(
+                text = "${app.packageName} • v${app.versionName} (${app.versionCode})",
+                style = MaterialTheme.typography.bodySmall,
+                fontFamily = FontFamily.Monospace,
+            )
+
+            if (expanded) {
+                app.signerSha256s.firstOrNull()?.let { sha ->
+                    Text(
+                        text = "Signer SHA-256: ${sha.chunked(2).joinToString(":")}",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontFamily = FontFamily.Monospace,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text("Ignore updates", style = MaterialTheme.typography.bodyMedium)
+                    Switch(checked = isIgnored, onCheckedChange = onToggleIgnored)
+                }
+                if (linkedGit == null) {
+                    OutlinedButton(onClick = onLinkGitRepo) {
+                        Icon(Icons.Filled.Link, contentDescription = null)
+                        Text("Link to GitHub / Git Repo", modifier = Modifier.padding(start = 6.dp))
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun LinkGitRepoDialog(
+    app: InstalledAppInfo,
+    onDismiss: () -> Unit,
+    onConfirm: (String) -> String?,
+) {
+    var input by remember { mutableStateOf("") }
+    var errorText by remember { mutableStateOf<String?>(null) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Link ${app.appName}") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = "Enter a GitHub, GitLab, or Codeberg repo (owner/repo or https://…) to track updates for ${app.packageName}.",
+                    style = MaterialTheme.typography.bodySmall,
+                )
+                OutlinedTextField(
+                    value = input,
+                    onValueChange = {
+                        input = it
+                        errorText = null
+                    },
+                    label = { Text("owner/repo or HTTPS URL") },
+                    singleLine = true,
+                    isError = errorText != null,
+                )
+                errorText?.let {
+                    Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = {
+                    if (GitRepoUrlParser.parse(input) == null) {
+                        errorText = "Enter owner/repo or an https:// Git repository URL."
+                    } else {
+                        errorText = onConfirm(input)
+                    }
+                },
+            ) {
+                Text("Link")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancel") }
+        },
+    )
+}

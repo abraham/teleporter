@@ -1,0 +1,224 @@
+package studio.teleporter.companion.ui
+
+import android.os.Build
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Security
+import androidx.compose.material.icons.filled.Shield
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.unit.dp
+import studio.teleporter.companion.data.db.CompanionSettings
+import studio.teleporter.companion.data.scanner.AdvancedProtectionStatus
+
+@Composable
+fun SettingsScreen(
+    settings: CompanionSettings,
+    advancedProtectionStatus: AdvancedProtectionStatus,
+    hasGitHubToken: Boolean,
+    notificationsGranted: Boolean,
+    onIntervalChange: (Long) -> Unit,
+    onWifiOnlyChange: (Boolean) -> Unit,
+    onWeeklyReminderChange: (Boolean) -> Unit,
+    onSaveGitHubToken: (String) -> Unit,
+    onClearGitHubToken: () -> Unit,
+    onRequestNotifications: () -> Unit,
+) {
+    var tokenInput by remember { mutableStateOf("") }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp),
+    ) {
+        // Android 16+ Advanced Protection Mode Status Card
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            colors = CardDefaults.cardColors(
+                containerColor = if (advancedProtectionStatus == AdvancedProtectionStatus.ENABLED) {
+                    MaterialTheme.colorScheme.primaryContainer
+                } else {
+                    MaterialTheme.colorScheme.surfaceVariant
+                },
+            ),
+        ) {
+            Row(
+                modifier = Modifier.padding(16.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Icon(
+                    imageVector = if (advancedProtectionStatus == AdvancedProtectionStatus.ENABLED) {
+                        Icons.Filled.Shield
+                    } else {
+                        Icons.Filled.Security
+                    },
+                    contentDescription = null,
+                )
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    val title = when (advancedProtectionStatus) {
+                        AdvancedProtectionStatus.ENABLED -> "Advanced Protection Active"
+                        AdvancedProtectionStatus.DISABLED -> "Advanced Protection Off"
+                        AdvancedProtectionStatus.UNAVAILABLE -> "Advanced Protection API Unavailable"
+                    }
+                    val detail = when (advancedProtectionStatus) {
+                        AdvancedProtectionStatus.ENABLED ->
+                            "Android 16+ device-level Advanced Protection Mode is enabled. Connect via USB to Teleporter Studio on your Mac to install updates."
+                        AdvancedProtectionStatus.DISABLED ->
+                            "Device-level Advanced Protection Mode is currently disabled."
+                        AdvancedProtectionStatus.UNAVAILABLE ->
+                            "Running Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT}). AdvancedProtectionManager requires Android 16+."
+                    }
+                    Text(title, style = MaterialTheme.typography.titleSmall)
+                    Text(detail, style = MaterialTheme.typography.bodySmall)
+                }
+            }
+        }
+
+        // Daily check schedule
+        Card(modifier = Modifier.fillMaxWidth()) {
+            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text("Update Check Schedule", style = MaterialTheme.typography.titleSmall)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    CompanionSettings.SUPPORTED_INTERVALS_HOURS.forEach { hours ->
+                        FilterChip(
+                            selected = settings.checkIntervalHours == hours,
+                            onClick = { onIntervalChange(hours) },
+                            label = { Text("${hours}h") },
+                        )
+                    }
+                }
+
+                SettingSwitchRow(
+                    title = "Wi-Fi / Unmetered Only",
+                    subtitle = "Avoid mobile data during daily background repository checks.",
+                    checked = settings.wifiOnly,
+                    onCheckedChange = onWifiOnlyChange,
+                )
+
+                SettingSwitchRow(
+                    title = "Weekly Update Reminder",
+                    subtitle = "Re-notify after 7 days if updates remain pending.",
+                    checked = settings.weeklyReminderEnabled,
+                    onCheckedChange = onWeeklyReminderChange,
+                )
+
+                if (!notificationsGranted) {
+                    OutlinedButton(onClick = onRequestNotifications) {
+                        Text("Grant Notification Permission")
+                    }
+                }
+            }
+        }
+
+        // Optional Keystore-encrypted GitHub PAT
+        Card(modifier = Modifier.fillMaxWidth()) {
+            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("GitHub Personal Access Token (Optional)", style = MaterialTheme.typography.titleSmall)
+                Text(
+                    text = "Encrypted with Android Keystore AES-256-GCM. Increases GitHub API quota from 60 to 5,000 requests/hour.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                OutlinedTextField(
+                    value = tokenInput,
+                    onValueChange = { tokenInput = it },
+                    label = {
+                        Text(if (hasGitHubToken) "Token saved (enter new to replace)" else "ghp_…")
+                    },
+                    singleLine = true,
+                    visualTransformation = PasswordVisualTransformation(),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(
+                        onClick = {
+                            onSaveGitHubToken(tokenInput)
+                            tokenInput = ""
+                        },
+                        enabled = tokenInput.trim().isNotEmpty(),
+                    ) {
+                        Text("Save Token")
+                    }
+                    if (hasGitHubToken) {
+                        OutlinedButton(onClick = onClearGitHubToken) {
+                            Text("Remove")
+                        }
+                    }
+                }
+            }
+        }
+
+        // Device & App Info
+        Card(modifier = Modifier.fillMaxWidth()) {
+            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text("Teleporter Companion", style = MaterialTheme.typography.titleSmall)
+                Text(
+                    text = "Package: studio.teleporter.companion",
+                    style = MaterialTheme.typography.bodySmall,
+                    fontFamily = FontFamily.Monospace,
+                )
+                Text(
+                    text = "Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT}) • ABIs: ${Build.SUPPORTED_ABIS.joinToString(", ")}",
+                    style = MaterialTheme.typography.bodySmall,
+                    fontFamily = FontFamily.Monospace,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+
+        Spacer(modifier = Modifier.height(16.dp))
+    }
+}
+
+@Composable
+private fun SettingSwitchRow(
+    title: String,
+    subtitle: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+        Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+            Text(title, style = MaterialTheme.typography.bodyLarge)
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        Switch(checked = checked, onCheckedChange = onCheckedChange)
+    }
+}

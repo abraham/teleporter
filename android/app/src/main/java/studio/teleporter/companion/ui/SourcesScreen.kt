@@ -1,0 +1,257 @@
+package studio.teleporter.companion.ui
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.VerifiedUser
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.unit.dp
+import java.text.DateFormat
+import java.util.Date
+import studio.teleporter.companion.data.db.FDroidRepoEntity
+import studio.teleporter.companion.data.db.GitReleaseAppEntity
+import studio.teleporter.companion.data.gitreleases.GitRepoUrlParser
+
+@Composable
+fun SourcesScreen(
+    fdroidRepos: List<FDroidRepoEntity>,
+    gitApps: List<GitReleaseAppEntity>,
+    onToggleFDroidRepo: (String, Boolean) -> Unit,
+    onToggleGitApp: (String, Boolean) -> Unit,
+    onDeleteGitApp: (String) -> Unit,
+    onAddGitRepo: (input: String, displayName: String, regex: String?, includePrereleases: Boolean) -> String?,
+) {
+    var showingAddDialog by remember { mutableStateOf(false) }
+
+    LazyColumn(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(horizontal = 16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        item {
+            Spacer(modifier = Modifier.height(4.dp))
+            Text("F-Droid Repositories", style = MaterialTheme.typography.titleSmall)
+        }
+        items(fdroidRepos, key = { it.id }) { repo ->
+            Card(modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Icon(
+                                Icons.Filled.VerifiedUser,
+                                contentDescription = "Pinned fingerprint",
+                                tint = MaterialTheme.colorScheme.primary,
+                            )
+                            Text(repo.name, style = MaterialTheme.typography.titleSmall)
+                        }
+                        Switch(
+                            checked = repo.enabled,
+                            onCheckedChange = { onToggleFDroidRepo(repo.id, it) },
+                        )
+                    }
+                    Text(repo.url, style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace)
+                    Text(
+                        text = "Pinned SHA-256: ${repo.fingerprintSha256.take(20)}…",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontFamily = FontFamily.Monospace,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    repo.lastSyncedAt?.let { ts ->
+                        Text(
+                            text = "Last checked: ${DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT).format(Date(ts))}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            }
+        }
+
+        item {
+            Spacer(modifier = Modifier.height(4.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text("Tracked GitHub / Git Repos (${gitApps.size})", style = MaterialTheme.typography.titleSmall)
+                Button(onClick = { showingAddDialog = true }) {
+                    Icon(Icons.Filled.Add, contentDescription = null)
+                    Text("Add Repo", modifier = Modifier.padding(start = 4.dp))
+                }
+            }
+        }
+
+        if (gitApps.isEmpty()) {
+            item {
+                Text(
+                    text = "Add a GitHub/GitLab/Codeberg repository here or sync tracked repos from Teleporter Studio on your Mac.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        } else {
+            items(gitApps, key = { it.id }) { app ->
+                Card(modifier = Modifier.fillMaxWidth()) {
+                    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(app.displayName, style = MaterialTheme.typography.titleSmall)
+                                Text(
+                                    text = "${app.owner}/${app.repo} • ${app.provider}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    fontFamily = FontFamily.Monospace,
+                                )
+                            }
+                            Switch(
+                                checked = app.enabled,
+                                onCheckedChange = { onToggleGitApp(app.id, it) },
+                            )
+                            IconButton(onClick = { onDeleteGitApp(app.id) }) {
+                                Icon(Icons.Filled.Delete, contentDescription = "Remove ${app.displayName}")
+                            }
+                        }
+                        app.latestReleaseTag?.let { tag ->
+                            Text(
+                                text = "Latest cached tag: $tag",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontFamily = FontFamily.Monospace,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        app.assetFilterRegex?.let { regex ->
+                            Text(
+                                text = "Asset filter: $regex",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontFamily = FontFamily.Monospace,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        item { Spacer(modifier = Modifier.height(16.dp)) }
+    }
+
+    if (showingAddDialog) {
+        AddGitSourceDialog(
+            onDismiss = { showingAddDialog = false },
+            onConfirm = { input, name, regex, pre ->
+                val error = onAddGitRepo(input, name, regex, pre)
+                if (error == null) showingAddDialog = false
+                error
+            },
+        )
+    }
+}
+
+@Composable
+private fun AddGitSourceDialog(
+    onDismiss: () -> Unit,
+    onConfirm: (String, String, String?, Boolean) -> String?,
+) {
+    var repoInput by remember { mutableStateOf("") }
+    var displayName by remember { mutableStateOf("") }
+    var regex by remember { mutableStateOf("") }
+    var includePrereleases by remember { mutableStateOf(false) }
+    var errorText by remember { mutableStateOf<String?>(null) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Add Git Repository") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(
+                    value = repoInput,
+                    onValueChange = {
+                        repoInput = it
+                        errorText = null
+                    },
+                    label = { Text("owner/repo or https://…") },
+                    singleLine = true,
+                    isError = errorText != null,
+                )
+                OutlinedTextField(
+                    value = displayName,
+                    onValueChange = { displayName = it },
+                    label = { Text("Display Name (optional)") },
+                    singleLine = true,
+                )
+                OutlinedTextField(
+                    value = regex,
+                    onValueChange = { regex = it },
+                    label = { Text("Asset Filter Regex (optional)") },
+                    singleLine = true,
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text("Include Pre-releases", style = MaterialTheme.typography.bodyMedium)
+                    Switch(checked = includePrereleases, onCheckedChange = { includePrereleases = it })
+                }
+                errorText?.let {
+                    Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = {
+                    if (GitRepoUrlParser.parse(repoInput) == null) {
+                        errorText = "Enter owner/repo or a valid https:// Git URL."
+                    } else {
+                        errorText = onConfirm(repoInput, displayName, regex.trim().ifEmpty { null }, includePrereleases)
+                    }
+                },
+            ) {
+                Text("Add")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancel") }
+        },
+    )
+}

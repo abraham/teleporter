@@ -11,6 +11,7 @@ import studio.teleporter.companion.data.db.CompanionRepository
 import studio.teleporter.companion.data.fdroid.FDroidRepoChecker
 import studio.teleporter.companion.data.gitreleases.GitReleaseChecker
 import studio.teleporter.companion.data.gitreleases.KeystoreTokenStore
+import studio.teleporter.companion.data.scanner.AdvancedProtectionMonitor
 import studio.teleporter.companion.data.scanner.InstalledAppInfo
 import studio.teleporter.companion.data.scanner.PackageScanner
 import studio.teleporter.companion.notifications.UpdateNotificationManager
@@ -28,6 +29,7 @@ class AppContainer(context: Context) {
     val tokenStore: KeystoreTokenStore = KeystoreTokenStore(appContext)
     val workScheduler: UpdateWorkScheduler = UpdateWorkScheduler(appContext)
     val packageScanner: PackageScanner = PackageScanner(appContext)
+    val advancedProtectionMonitor: AdvancedProtectionMonitor = AdvancedProtectionMonitor(appContext)
     val notificationManager: UpdateNotificationManager = UpdateNotificationManager(appContext, preferences)
     val updateCheckEngine: UpdateCheckEngine = UpdateCheckEngine(
         fdroidChecker = FDroidRepoChecker(),

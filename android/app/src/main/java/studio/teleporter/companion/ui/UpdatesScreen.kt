@@ -1,0 +1,177 @@
+package studio.teleporter.companion.ui
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.NotificationsOff
+import androidx.compose.material.icons.filled.VisibilityOff
+import androidx.compose.material3.AssistChip
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.unit.dp
+import java.text.DateFormat
+import java.util.Date
+import studio.teleporter.companion.data.db.AvailableUpdateEntity
+
+@Composable
+fun UpdatesScreen(
+    updates: List<AvailableUpdateEntity>,
+    lastCheckEpochMillis: Long?,
+    notificationsGranted: Boolean,
+    onRequestNotifications: () -> Unit,
+    onCheckNow: () -> Unit,
+    onIgnorePackage: (String) -> Unit,
+) {
+    LazyColumn(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(horizontal = 16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        if (!notificationsGranted) {
+            item {
+                Spacer(modifier = Modifier.height(4.dp))
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = CardDefaults.cardColors(
+                        containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                    ),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Icon(
+                            Icons.Filled.NotificationsOff,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Notifications Disabled",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                            )
+                            Text(
+                                text = "Allow notifications so Teleporter Companion can alert you when daily checks find updates.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                            )
+                        }
+                        OutlinedButton(onClick = onRequestNotifications) {
+                            Text("Enable")
+                        }
+                    }
+                }
+            }
+        }
+
+        item {
+            if (notificationsGranted) Spacer(modifier = Modifier.height(4.dp))
+            Card(modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = if (updates.isEmpty()) {
+                            "All monitored apps are up to date"
+                        } else {
+                            "${updates.size} update(s) ready — Connect to Teleporter Studio and click Update All"
+                        },
+                        style = MaterialTheme.typography.titleMedium,
+                    )
+                    val lastCheckText = lastCheckEpochMillis?.let {
+                        "Last checked: ${DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT).format(Date(it))}"
+                    } ?: "Not checked yet"
+                    Text(
+                        text = lastCheckText,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Button(onClick = onCheckNow) {
+                        Text("Check Now")
+                    }
+                }
+            }
+        }
+
+        items(updates, key = { it.packageName }) { item ->
+            UpdateItemCard(
+                item = item,
+                onIgnore = { onIgnorePackage(item.packageName) },
+            )
+        }
+
+        item { Spacer(modifier = Modifier.height(16.dp)) }
+    }
+}
+
+@Composable
+private fun UpdateItemCard(
+    item: AvailableUpdateEntity,
+    onIgnore: () -> Unit,
+) {
+    var expanded by remember(item.packageName) { mutableStateOf(false) }
+
+    Card(modifier = Modifier.fillMaxWidth()) {
+        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(item.appName, style = MaterialTheme.typography.titleSmall)
+                    Text(
+                        text = "${item.installedVersionName} → ${item.availableVersionLabel}",
+                        style = MaterialTheme.typography.bodySmall,
+                        fontFamily = FontFamily.Monospace,
+                    )
+                }
+                AssistChip(
+                    onClick = {},
+                    label = { Text(item.sourceLabel, style = MaterialTheme.typography.labelSmall) },
+                )
+                IconButton(onClick = onIgnore) {
+                    Icon(Icons.Filled.VisibilityOff, contentDescription = "Ignore updates for ${item.appName}")
+                }
+            }
+
+            item.releaseNotes?.takeIf { it.isNotBlank() }?.let { notes ->
+                Text(
+                    text = notes,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = if (expanded) Int.MAX_VALUE else 3,
+                )
+                if (notes.length > 140) {
+                    TextButton(onClick = { expanded = !expanded }) {
+                        Text(if (expanded) "Show less" else "What's New")
+                    }
+                }
+            }
+        }
+    }
+}

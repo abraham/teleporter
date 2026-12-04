@@ -19,6 +19,24 @@ class CompanionRepository(
         }
     }
 
+    suspend fun setFDroidRepoEnabled(id: String, enabled: Boolean) {
+        val existing = dao.getFDroidRepos().firstOrNull { it.id == id } ?: return
+        dao.upsertFDroidRepos(listOf(existing.copy(enabled = enabled)))
+    }
+
+    suspend fun upsertGitReleaseApp(app: GitReleaseAppEntity) {
+        dao.upsertGitReleaseApps(listOf(app))
+    }
+
+    suspend fun setGitReleaseAppEnabled(id: String, enabled: Boolean) {
+        val existing = dao.getGitReleaseApps().firstOrNull { it.id == id } ?: return
+        dao.upsertGitReleaseApps(listOf(existing.copy(enabled = enabled)))
+    }
+
+    suspend fun deleteGitReleaseApp(id: String) {
+        dao.deleteGitReleaseApp(id)
+    }
+
     suspend fun setIgnored(packageName: String, ignored: Boolean) {
         if (ignored) {
             dao.insertIgnoredPackage(IgnoredPackageEntity(packageName))
