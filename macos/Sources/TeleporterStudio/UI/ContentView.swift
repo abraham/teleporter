@@ -35,7 +35,10 @@ struct ContentView: View {
                 .background(.bar)
             }
         }
-        .sheet(item: $state.pendingTOFURequest) { request in
+        .sheet(
+            item: $state.pendingTOFURequest,
+            onDismiss: { state.promoteNextTOFURequestIfNeeded() }
+        ) { request in
             TOFUConfirmationSheet(
                 displayName: request.displayName,
                 packageName: request.packageName,
@@ -46,6 +49,7 @@ struct ContentView: View {
                 onApprove: { request.resolve(true) },
                 onCancel: { request.resolve(false) }
             )
+            .interactiveDismissDisabled(true)
         }
         .sheet(isPresented: $state.showingUSBOnboarding) {
             USBOnboardingSheet(state: state)

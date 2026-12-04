@@ -57,7 +57,10 @@ public enum APKInspector {
 
         let manifestData: Data
         do {
-            manifestData = try archive.extractData(named: "AndroidManifest.xml")
+            manifestData = try archive.extractData(
+                named: "AndroidManifest.xml",
+                maxUncompressedSize: 16 * 1024 * 1024
+            )
         } catch let err as ZIPArchiveError {
             throw APKInspectionError.archiveError(err)
         }

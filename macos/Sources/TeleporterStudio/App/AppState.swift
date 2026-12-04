@@ -1,5 +1,6 @@
 import Foundation
 import Observation
+import os
 import TeleporterCore
 
 public enum SidebarSection: String, CaseIterable, Identifiable, Hashable {
@@ -22,7 +23,34 @@ public enum SidebarSection: String, CaseIterable, Identifiable, Hashable {
     }
 }
 
-struct PendingTOFURequest: Identifiable {
+private final class OneShotContinuation<T: Sendable>: Sendable {
+    private let storage: OSAllocatedUnfairLock<CheckedContinuation<T, Never>?>
+    private let fallbackValue: T
+
+    init(_ continuation: CheckedContinuation<T, Never>, fallbackValue: T) {
+        self.storage = OSAllocatedUnfairLock(initialState: continuation)
+        self.fallbackValue = fallbackValue
+    }
+
+    @discardableResult
+    func resume(returning value: T) -> Bool {
+        let continuation = storage.withLock { stored -> CheckedContinuation<T, Never>? in
+            let current = stored
+            stored = nil
+            return current
+        }
+        guard let continuation else { return false }
+        continuation.resume(returning: value)
+        return true
+    }
+
+    deinit {
+        resume(returning: fallbackValue)
+    }
+}
+
+@MainActor
+final class PendingTOFURequest: Identifiable {
     let id = UUID()
     let displayName: String
     let packageName: String
@@ -30,7 +58,36 @@ struct PendingTOFURequest: Identifiable {
     let versionCode: Int64
     let signerSha256: String
     let signingSchemeVersion: Int
-    let resolve: @MainActor (Bool) -> Void
+
+    private let continuationBox: OneShotContinuation<Bool>
+    private var onComplete: (@MainActor (UUID) -> Void)?
+
+    init(
+        displayName: String,
+        packageName: String,
+        versionName: String,
+        versionCode: Int64,
+        signerSha256: String,
+        signingSchemeVersion: Int,
+        continuation: CheckedContinuation<Bool, Never>,
+        onComplete: @escaping @MainActor (UUID) -> Void
+    ) {
+        self.displayName = displayName
+        self.packageName = packageName
+        self.versionName = versionName
+        self.versionCode = versionCode
+        self.signerSha256 = signerSha256
+        self.signingSchemeVersion = signingSchemeVersion
+        self.continuationBox = OneShotContinuation(continuation, fallbackValue: false)
+        self.onComplete = onComplete
+    }
+
+    func resolve(_ approved: Bool) {
+        guard continuationBox.resume(returning: approved) else { return }
+        let complete = onComplete
+        onComplete = nil
+        complete?(id)
+    }
 }
 
 @MainActor
@@ -130,7 +187,14 @@ final class AppState {
     var showingUSBOnboarding = false
     var pendingUninstallPackage: String?
     var activeInstallStages: [String: APKInstallStage] = [:]
-    var pendingTOFURequest: PendingTOFURequest?
+    var pendingTOFURequest: PendingTOFURequest? {
+        didSet {
+            if let previous = oldValue, previous.id != pendingTOFURequest?.id {
+                previous.resolve(false)
+            }
+        }
+    }
+    private var tofuRequestQueue: [PendingTOFURequest] = []
     private var pendingReinstallAction: (() async -> Void)?
 
     var usbReadiness: USBReadinessState {
@@ -884,20 +948,66 @@ final class AppState {
         guard case let .requiresTOFUConfirmation(pkg, vName, vCode, signer, scheme) = decision else {
             return true
         }
-        return await withCheckedContinuation { continuation in
-            pendingTOFURequest = PendingTOFURequest(
-                displayName: displayName,
-                packageName: pkg,
-                versionName: vName,
-                versionCode: vCode,
-                signerSha256: signer,
-                signingSchemeVersion: scheme,
-                resolve: { [weak self] approved in
-                    self?.pendingTOFURequest = nil
-                    continuation.resume(returning: approved)
+        guard !Task.isCancelled else { return false }
+
+        let requestIDBox = OSAllocatedUnfairLock<UUID?>(initialState: nil)
+
+        return await withTaskCancellationHandler {
+            await withCheckedContinuation { continuation in
+                let request = PendingTOFURequest(
+                    displayName: displayName,
+                    packageName: pkg,
+                    versionName: vName,
+                    versionCode: vCode,
+                    signerSha256: signer,
+                    signingSchemeVersion: scheme,
+                    continuation: continuation,
+                    onComplete: { [weak self] completedID in
+                        self?.completeTOFURequest(id: completedID)
+                    }
+                )
+                requestIDBox.withLock { $0 = request.id }
+
+                if Task.isCancelled {
+                    request.resolve(false)
+                    return
                 }
-            )
+
+                if pendingTOFURequest == nil {
+                    pendingTOFURequest = request
+                } else {
+                    tofuRequestQueue.append(request)
+                }
+            }
+        } onCancel: {
+            Task { @MainActor [weak self] in
+                guard let self, let id = requestIDBox.withLock({ $0 }) else { return }
+                self.cancelTOFURequest(id: id)
+            }
         }
+    }
+
+    private func completeTOFURequest(id: UUID) {
+        tofuRequestQueue.removeAll { $0.id == id }
+        if pendingTOFURequest?.id == id {
+            pendingTOFURequest = nil
+        }
+    }
+
+    private func cancelTOFURequest(id: UUID) {
+        if let active = pendingTOFURequest, active.id == id {
+            active.resolve(false)
+            return
+        }
+        if let index = tofuRequestQueue.firstIndex(where: { $0.id == id }) {
+            let queued = tofuRequestQueue.remove(at: index)
+            queued.resolve(false)
+        }
+    }
+
+    func promoteNextTOFURequestIfNeeded() {
+        guard pendingTOFURequest == nil, !tofuRequestQueue.isEmpty else { return }
+        pendingTOFURequest = tofuRequestQueue.removeFirst()
     }
 
     func saveGitHubToken(_ token: String) {
@@ -915,7 +1025,7 @@ final class AppState {
     }
 
     func refreshTokenStatus() {
-        hasGitHubToken = ((try? tokenStore.readToken(for: GitHubReleaseProvider.tokenAccount)) ?? nil)?.isEmpty == false
+        hasGitHubToken = tokenStore.hasToken(for: GitHubReleaseProvider.tokenAccount)
     }
 
     private func seedDefaultsIfNeeded() {

@@ -55,9 +55,14 @@ public enum JARVerifier {
     ) throws -> VerifiedJAREntry {
         let archive = try ZIPArchive(data: jarData)
 
+        let maxMetadataSize = 16 * 1024 * 1024
+
         let manifestData: Data
         do {
-            manifestData = try archive.extractData(named: "META-INF/MANIFEST.MF")
+            manifestData = try archive.extractData(
+                named: "META-INF/MANIFEST.MF",
+                maxUncompressedSize: maxMetadataSize
+            )
         } catch ZIPArchiveError.entryNotFound {
             throw JARVerificationError.missingManifest
         }
@@ -88,8 +93,8 @@ public enum JARVerifier {
                 : JARVerificationError.multipleSignatureBlocks
         }
 
-        let sfData = try archive.extractData(for: sfEntry)
-        let sigBlockData = try archive.extractData(for: sigBlockEntries[0])
+        let sfData = try archive.extractData(for: sfEntry, maxUncompressedSize: maxMetadataSize)
+        let sigBlockData = try archive.extractData(for: sigBlockEntries[0], maxUncompressedSize: maxMetadataSize)
 
         // 1. Verify CMS/PKCS#7 detached signature over the raw .SF bytes & check pinned cert fingerprint.
         let signerFingerprint = try verifyCMSSignature(

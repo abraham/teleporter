@@ -387,4 +387,29 @@ struct APKInstallerTests {
         }
         #expect(adbExec.commands.count == 2)
     }
+
+    @Test("TeleporterURLSession, APKDownloadManager, and URLSessionHTTPTransport reject insecure non-loopback HTTP URLs")
+    func enforceHTTPSForDownloadsAndHTTPTransport() async throws {
+        #expect(TeleporterURLSession.isAllowedURL(URL(string: "https://example.com/app.apk")!))
+        #expect(TeleporterURLSession.isAllowedURL(URL(string: "http://localhost:8080/app.apk")!))
+        #expect(TeleporterURLSession.isAllowedURL(URL(string: "http://127.0.0.1:9000/app.apk")!))
+        #expect(!TeleporterURLSession.isAllowedURL(URL(string: "http://example.com/app.apk")!))
+        #expect(!TeleporterURLSession.isAllowedURL(URL(string: "ftp://example.com/app.apk")!))
+        #expect(!TeleporterURLSession.isAllowedURL(URL(string: "file:///tmp/app.apk")!))
+
+        let insecureURL = URL(string: "http://example.com/evil.apk")!
+        let cacheDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("teleporter-https-test-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: cacheDir) }
+
+        let manager = APKDownloadManager(cacheDirectory: cacheDir, downloader: MockAPKDownloader(fileByURL: [:]))
+        await #expect(throws: APKDownloadError.insecureURL(insecureURL.absoluteString)) {
+            _ = try await manager.downloadAPK(from: insecureURL)
+        }
+
+        let transport = URLSessionHTTPTransport()
+        await #expect(throws: HTTPTransportError.insecureURL(insecureURL.absoluteString)) {
+            _ = try await transport.get(url: insecureURL)
+        }
+    }
 }

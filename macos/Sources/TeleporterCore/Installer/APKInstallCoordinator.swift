@@ -32,6 +32,8 @@ public enum APKInstallError: Error, Equatable, Sendable {
             return "Invalid APK download URL: \(raw)"
         case let .downloadFailed(err):
             switch err {
+            case let .insecureURL(raw):
+                return "Blocked insecure (non-HTTPS) APK download URL: \(raw)"
             case let .checksumMismatch(expected, actual):
                 return "Downloaded APK failed SHA-256 verification (expected \(expected.prefix(12))…, got \(actual.prefix(12))…)."
             case let .httpError(_, code):

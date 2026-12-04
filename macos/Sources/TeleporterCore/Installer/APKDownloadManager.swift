@@ -17,6 +17,7 @@ public struct APKDownloadProgress: Equatable, Sendable {
 }
 
 public enum APKDownloadError: Error, Equatable, Sendable {
+    case insecureURL(String)
     case httpError(url: String, statusCode: Int)
     case checksumMismatch(expected: String, actual: String)
     case emptyDownload
@@ -37,7 +38,7 @@ public protocol APKStreamingDownloader: Sendable {
 public struct URLSessionAPKDownloader: APKStreamingDownloader {
     private let session: URLSession
 
-    public init(session: URLSession = .shared) {
+    public init(session: URLSession = TeleporterURLSession.downloadSession) {
         self.session = session
     }
 
@@ -46,6 +47,9 @@ public struct URLSessionAPKDownloader: APKStreamingDownloader {
         to destinationURL: URL,
         onProgress: @escaping @Sendable (APKDownloadProgress) -> Void
     ) async throws -> String {
+        guard TeleporterURLSession.isAllowedURL(url) else {
+            throw APKDownloadError.insecureURL(url.absoluteString)
+        }
         var request = URLRequest(url: url)
         request.httpMethod = "GET"
 
@@ -126,6 +130,9 @@ public actor APKDownloadManager {
         expectedSha256: String? = nil,
         onProgress: @escaping @Sendable (APKDownloadProgress) -> Void = { _ in }
     ) async throws -> URL {
+        guard TeleporterURLSession.isAllowedURL(url) else {
+            throw APKDownloadError.insecureURL(url.absoluteString)
+        }
         try FileManager.default.createDirectory(at: cacheDirectory, withIntermediateDirectories: true)
 
         let normalizedExpected = expectedSha256?
