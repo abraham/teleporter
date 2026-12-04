@@ -11,10 +11,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.NotificationsOff
 import androidx.compose.material.icons.filled.VisibilityOff
-import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -23,6 +23,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -32,6 +33,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import java.text.DateFormat
@@ -104,6 +111,10 @@ fun UpdatesScreen(
                             "${updates.size} update(s) ready — Connect to Teleporter Studio and click Update All"
                         },
                         style = MaterialTheme.typography.titleMedium,
+                        modifier = Modifier.semantics {
+                            heading()
+                            liveRegion = LiveRegionMode.Polite
+                        },
                     )
                     val lastCheckText = lastCheckEpochMillis?.let {
                         "Last checked: ${DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT).format(Date(it))}"
@@ -159,12 +170,25 @@ private fun UpdateItemCard(
                         text = "${item.installedVersionName} → ${item.availableVersionLabel}",
                         style = MaterialTheme.typography.bodySmall,
                         fontFamily = FontFamily.Monospace,
+                        modifier = Modifier.clearAndSetSemantics {
+                            contentDescription = "Update from ${item.installedVersionName} to ${item.availableVersionLabel}"
+                        },
                     )
                 }
-                AssistChip(
-                    onClick = {},
-                    label = { Text(item.sourceLabel, style = MaterialTheme.typography.labelSmall) },
-                )
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = MaterialTheme.colorScheme.secondaryContainer,
+                    contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                    modifier = Modifier.clearAndSetSemantics {
+                        contentDescription = "Source: ${item.sourceLabel}"
+                    },
+                ) {
+                    Text(
+                        text = item.sourceLabel,
+                        style = MaterialTheme.typography.labelSmall,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                    )
+                }
                 IconButton(onClick = onIgnore) {
                     Icon(Icons.Filled.VisibilityOff, contentDescription = "Ignore updates for ${item.appName}")
                 }
@@ -178,8 +202,20 @@ private fun UpdateItemCard(
                     maxLines = if (expanded) Int.MAX_VALUE else 3,
                 )
                 if (notes.length > 140) {
-                    TextButton(onClick = { expanded = !expanded }) {
-                        Text(if (expanded) "Show less" else "What's New")
+                    TextButton(
+                        onClick = { expanded = !expanded },
+                        modifier = Modifier.semantics {
+                            contentDescription = if (expanded) {
+                                "Show less release notes for ${item.appName}"
+                            } else {
+                                "Show release notes for ${item.appName}"
+                            }
+                        },
+                    ) {
+                        Text(
+                            text = if (expanded) "Show less" else "What's New",
+                            modifier = Modifier.clearAndSetSemantics {},
+                        )
                     }
                 }
             }

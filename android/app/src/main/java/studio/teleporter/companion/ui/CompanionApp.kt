@@ -35,6 +35,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.Dispatchers
@@ -105,8 +107,18 @@ fun CompanionApp(container: AppContainer) {
                 title = { Text("Teleporter Companion") },
                 actions = {
                     if (selectedTab == CompanionTab.UPDATES) {
-                        IconButton(onClick = { container.workScheduler.enqueueImmediateCheck(wifiOnly = false) }) {
-                            Icon(Icons.Filled.Refresh, contentDescription = "Check Now")
+                        IconButton(
+                            onClick = { container.workScheduler.enqueueImmediateCheck(wifiOnly = false) },
+                            enabled = !isCheckingNow,
+                        ) {
+                            Icon(
+                                Icons.Filled.Refresh,
+                                contentDescription = if (isCheckingNow) {
+                                    "Checking for updates"
+                                } else {
+                                    "Check for updates now"
+                                },
+                            )
                         }
                     }
                 },
@@ -121,11 +133,26 @@ fun CompanionApp(container: AppContainer) {
                         label = { Text(tab.label) },
                         icon = {
                             if (tab == CompanionTab.UPDATES && updates.isNotEmpty()) {
-                                BadgedBox(badge = { Badge { Text("${updates.size}") } }) {
-                                    Icon(tab.icon, contentDescription = tab.label)
+                                val badgeDescription = if (updates.size == 1) {
+                                    "1 update available"
+                                } else {
+                                    "${updates.size} updates available"
+                                }
+                                BadgedBox(
+                                    badge = {
+                                        Badge(
+                                            modifier = Modifier.clearAndSetSemantics {
+                                                contentDescription = badgeDescription
+                                            },
+                                        ) {
+                                            Text("${updates.size}")
+                                        }
+                                    },
+                                ) {
+                                    Icon(tab.icon, contentDescription = null)
                                 }
                             } else {
-                                Icon(tab.icon, contentDescription = tab.label)
+                                Icon(tab.icon, contentDescription = null)
                             }
                         },
                     )

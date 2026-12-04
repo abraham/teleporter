@@ -7,9 +7,11 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Delete
@@ -31,6 +33,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import java.text.DateFormat
@@ -58,13 +65,24 @@ fun SourcesScreen(
     ) {
         item {
             Spacer(modifier = Modifier.height(4.dp))
-            Text("F-Droid Repositories", style = MaterialTheme.typography.titleSmall)
+            Text(
+                text = "F-Droid Repositories",
+                style = MaterialTheme.typography.titleSmall,
+                modifier = Modifier.semantics { heading() },
+            )
         }
         items(fdroidRepos, key = { it.id }) { repo ->
             Card(modifier = Modifier.fillMaxWidth()) {
                 Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .toggleable(
+                                value = repo.enabled,
+                                role = Role.Switch,
+                                onValueChange = { onToggleFDroidRepo(repo.id, it) },
+                            ),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
@@ -81,7 +99,7 @@ fun SourcesScreen(
                         }
                         Switch(
                             checked = repo.enabled,
-                            onCheckedChange = { onToggleFDroidRepo(repo.id, it) },
+                            onCheckedChange = null,
                         )
                     }
                     Text(repo.url, style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace)
@@ -109,7 +127,11 @@ fun SourcesScreen(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text("Tracked GitHub / Git Repos (${gitApps.size})", style = MaterialTheme.typography.titleSmall)
+                Text(
+                    text = "Tracked GitHub / Git Repos (${gitApps.size})",
+                    style = MaterialTheme.typography.titleSmall,
+                    modifier = Modifier.semantics { heading() },
+                )
                 Button(onClick = { showingAddDialog = true }) {
                     Icon(Icons.Filled.Add, contentDescription = null)
                     Text("Add Repo", modifier = Modifier.padding(start = 4.dp))
@@ -134,18 +156,31 @@ fun SourcesScreen(
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(app.displayName, style = MaterialTheme.typography.titleSmall)
-                                Text(
-                                    text = "${app.owner}/${app.repo} • ${app.provider}",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    fontFamily = FontFamily.Monospace,
+                            Row(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 48.dp)
+                                    .toggleable(
+                                        value = app.enabled,
+                                        role = Role.Switch,
+                                        onValueChange = { onToggleGitApp(app.id, it) },
+                                    ),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                                    Text(app.displayName, style = MaterialTheme.typography.titleSmall)
+                                    Text(
+                                        text = "${app.owner}/${app.repo} • ${app.provider}",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        fontFamily = FontFamily.Monospace,
+                                    )
+                                }
+                                Switch(
+                                    checked = app.enabled,
+                                    onCheckedChange = null,
                                 )
                             }
-                            Switch(
-                                checked = app.enabled,
-                                onCheckedChange = { onToggleGitApp(app.id, it) },
-                            )
                             IconButton(onClick = { onDeleteGitApp(app.id) }) {
                                 Icon(Icons.Filled.Delete, contentDescription = "Remove ${app.displayName}")
                             }
@@ -225,15 +260,27 @@ private fun AddGitSourceDialog(
                     singleLine = true,
                 )
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .toggleable(
+                            value = includePrereleases,
+                            role = Role.Switch,
+                            onValueChange = { includePrereleases = it },
+                        ),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text("Include Pre-releases", style = MaterialTheme.typography.bodyMedium)
-                    Switch(checked = includePrereleases, onCheckedChange = { includePrereleases = it })
+                    Switch(checked = includePrereleases, onCheckedChange = null)
                 }
                 errorText?.let {
-                    Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                    Text(
+                        text = it,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                    )
                 }
             }
         },

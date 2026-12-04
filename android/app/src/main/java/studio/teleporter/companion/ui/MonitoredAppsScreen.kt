@@ -8,9 +8,11 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
@@ -33,6 +35,14 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import studio.teleporter.companion.data.db.GitReleaseAppEntity
@@ -88,7 +98,7 @@ fun MonitoredAppsScreen(
                 OutlinedTextField(
                     value = filterQuery,
                     onValueChange = { filterQuery = it },
-                    placeholder = { Text("Filter installed apps…") },
+                    label = { Text("Filter installed apps") },
                     singleLine = true,
                     modifier = Modifier.weight(1f),
                 )
@@ -102,6 +112,7 @@ fun MonitoredAppsScreen(
             Text(
                 text = "Sideloaded & Tracked (${sideloadedOrTracked.size})",
                 style = MaterialTheme.typography.titleSmall,
+                modifier = Modifier.semantics { heading() },
             )
         }
 
@@ -130,7 +141,19 @@ fun MonitoredAppsScreen(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clickable { showOtherApps = !showOtherApps }
+                        .heightIn(min = 48.dp)
+                        .semantics {
+                            heading()
+                            stateDescription = if (showOtherApps) "Expanded" else "Collapsed"
+                        }
+                        .clickable(
+                            role = Role.Button,
+                            onClickLabel = if (showOtherApps) {
+                                "Collapse Google Play apps"
+                            } else {
+                                "Expand Google Play apps"
+                            },
+                        ) { showOtherApps = !showOtherApps }
                         .padding(vertical = 8.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
@@ -189,7 +212,16 @@ private fun MonitoredAppCard(
     Card(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable { expanded = !expanded },
+            .semantics {
+                stateDescription = if (expanded) "Expanded" else "Collapsed"
+            }
+            .clickable(
+                onClickLabel = if (expanded) {
+                    "Collapse details for ${app.appName}"
+                } else {
+                    "Expand details for ${app.appName}"
+                },
+            ) { expanded = !expanded },
     ) {
         Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Row(
@@ -230,12 +262,26 @@ private fun MonitoredAppCard(
                     )
                 }
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .toggleable(
+                            value = isIgnored,
+                            role = Role.Switch,
+                            onValueChange = onToggleIgnored,
+                        )
+                        .semantics {
+                            contentDescription = "Ignore updates for ${app.appName}"
+                        },
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text("Ignore updates", style = MaterialTheme.typography.bodyMedium)
-                    Switch(checked = isIgnored, onCheckedChange = onToggleIgnored)
+                    Text(
+                        text = "Ignore updates",
+                        style = MaterialTheme.typography.bodyMedium,
+                        modifier = Modifier.clearAndSetSemantics {},
+                    )
+                    Switch(checked = isIgnored, onCheckedChange = null)
                 }
                 if (linkedGit == null) {
                     OutlinedButton(onClick = onLinkGitRepo) {
@@ -277,7 +323,12 @@ private fun LinkGitRepoDialog(
                     isError = errorText != null,
                 )
                 errorText?.let {
-                    Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                    Text(
+                        text = it,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                    )
                 }
             }
         },
