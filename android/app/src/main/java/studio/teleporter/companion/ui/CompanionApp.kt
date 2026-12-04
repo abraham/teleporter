@@ -49,6 +49,7 @@ import studio.teleporter.companion.data.db.AvailableUpdateEntity
 import studio.teleporter.companion.data.db.CompanionSettings
 import studio.teleporter.companion.data.db.FDroidRepoEntity
 import studio.teleporter.companion.data.db.GitReleaseAppEntity
+import studio.teleporter.companion.data.scanner.InstalledAppInfo
 
 private enum class CompanionTab(val label: String, val icon: ImageVector) {
     UPDATES("Updates", Icons.Filled.SystemUpdate),
@@ -63,6 +64,7 @@ fun CompanionApp(container: AppContainer) {
     var selectedTab by rememberSaveable { mutableStateOf(CompanionTab.UPDATES) }
 
     val updates by container.repository.availableUpdates.collectAsStateWithLifecycle(initialValue = emptyList())
+    val installedApps by container.installedApps.collectAsStateWithLifecycle()
     val fdroidRepos by container.repository.fdroidRepos.collectAsStateWithLifecycle(initialValue = emptyList())
     val gitApps by container.repository.gitReleaseApps.collectAsStateWithLifecycle(initialValue = emptyList())
     val settings by container.preferences.settings.collectAsStateWithLifecycle()
@@ -112,7 +114,10 @@ fun CompanionApp(container: AppContainer) {
                     lastCheckEpochMillis = settings.lastCheckEpochMillis,
                     onCheckNow = { container.workScheduler.enqueueImmediateCheck(wifiOnly = false) },
                 )
-                CompanionTab.MONITORED -> MonitoredAppsPlaceholderTab()
+                CompanionTab.MONITORED -> MonitoredAppsTab(
+                    installedApps = installedApps,
+                    onRefresh = { container.refreshInstalledApps() },
+                )
                 CompanionTab.SOURCES -> SourcesTab(fdroidRepos = fdroidRepos, gitApps = gitApps)
                 CompanionTab.SETTINGS -> SettingsTab(
                     settings = settings,
@@ -199,21 +204,72 @@ private fun UpdatesTab(
 }
 
 @Composable
-private fun MonitoredAppsPlaceholderTab() {
-    Column(
+private fun MonitoredAppsTab(
+    installedApps: List<InstalledAppInfo>,
+    onRefresh: () -> Unit,
+) {
+    LazyColumn(
         modifier = Modifier
             .fillMaxSize()
-            .padding(24.dp),
-        verticalArrangement = Arrangement.Center,
-        horizontalAlignment = Alignment.CenterHorizontally,
+            .padding(horizontal = 16.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        Text("Monitored Apps", style = MaterialTheme.typography.titleMedium)
-        Spacer(modifier = Modifier.height(8.dp))
-        Text(
-            text = "Installed package & signing certificate scanning will be connected in the next Phase 4 step.",
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
+        item {
+            Spacer(modifier = Modifier.height(4.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = "Installed Apps (${installedApps.size})",
+                    style = MaterialTheme.typography.titleSmall,
+                )
+                IconButton(onClick = onRefresh) {
+                    Icon(Icons.Filled.Refresh, contentDescription = "Rescan installed apps")
+                }
+            }
+        }
+        items(installedApps, key = { it.packageName }) { app ->
+            Card(modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(app.appName, style = MaterialTheme.typography.titleSmall)
+                        val badge = when {
+                            app.isADBSideloaded -> "ADB Sideloaded"
+                            app.installerPackageName == "com.android.vending" -> "Google Play"
+                            else -> "Sideloaded"
+                        }
+                        Text(
+                            text = badge,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (app.isADBSideloaded) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                        )
+                    }
+                    Text(
+                        text = "${app.packageName} • v${app.versionName} (${app.versionCode})",
+                        style = MaterialTheme.typography.bodySmall,
+                        fontFamily = FontFamily.Monospace,
+                    )
+                    app.signerSha256s.firstOrNull()?.let { sha ->
+                        Text(
+                            text = "Signer: ${sha.take(16)}…",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontFamily = FontFamily.Monospace,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            }
+        }
     }
 }
 

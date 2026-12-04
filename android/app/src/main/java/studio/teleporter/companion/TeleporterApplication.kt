@@ -17,6 +17,7 @@ class TeleporterApplication : Application() {
         container = AppContainer(this)
         appScope.launch {
             container.repository.seedDefaultsIfEmpty()
+            container.refreshInstalledApps()
         }
         container.workScheduler.schedulePeriodicCheck(
             settings = container.preferences.settings.value,
