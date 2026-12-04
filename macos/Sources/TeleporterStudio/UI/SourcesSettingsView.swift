@@ -99,7 +99,7 @@ struct SourcesSettingsView: View {
                         Text("Teleporter Studio fetches and updates Teleporter Companion APKs directly from GitHub Releases.")
                             .font(.caption)
                             .foregroundStyle(.secondary)
-                        TextField("owner/repo (e.g. teleporter-studio/teleporter)", text: $state.companionRepoSlug)
+                        TextField("owner/repo (e.g. abraham/teleporter)", text: $state.companionRepoSlug)
                             .textFieldStyle(.roundedBorder)
                             .font(.caption.monospaced())
                     }

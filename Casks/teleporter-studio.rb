@@ -2,12 +2,12 @@ cask "teleporter-studio" do
   version "0.1.0"
   sha256 :no_check # Updated automatically on tagged release
 
-  url "https://github.com/teleporter-studio/teleporter/releases/download/v#{version}/TeleporterStudio-#{version}.dmg"
+  url "https://github.com/abraham/teleporter/releases/download/v#{version}/TeleporterStudio-#{version}.dmg"
   name "Teleporter Studio"
   desc "Sideload and update Android apps on devices with Google Advanced Protection"
   homepage "https://teleporter.studio"
 
-  depends_on macos: ">= :sonoma"
+  depends_on macos: :sonoma
   depends_on cask: "android-platform-tools"
 
   app "Teleporter Studio.app"

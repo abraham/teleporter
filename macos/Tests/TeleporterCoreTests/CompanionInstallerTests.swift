@@ -58,8 +58,8 @@ struct CompanionInstallerTests {
 
     @Test("CompanionInstallerService checks availability across notInstalled, updateAvailable, and upToDate")
     func checkAvailabilityStates() async throws {
-        let apkURL = URL(string: "https://github.com/teleporter-studio/teleporter/releases/download/v0.2.0/teleporter-companion-v0.2.0.apk")!
-        let dmgURL = URL(string: "https://github.com/teleporter-studio/teleporter/releases/download/v0.2.0/TeleporterStudio-0.2.0.dmg")!
+        let apkURL = URL(string: "https://github.com/abraham/teleporter/releases/download/v0.2.0/teleporter-companion-v0.2.0.apk")!
+        let dmgURL = URL(string: "https://github.com/abraham/teleporter/releases/download/v0.2.0/TeleporterStudio-0.2.0.dmg")!
         let release = GitRelease(
             id: "200",
             tagName: "v0.2.0",

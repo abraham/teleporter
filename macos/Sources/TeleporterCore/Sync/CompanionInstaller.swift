@@ -1,7 +1,7 @@
 import Foundation
 
 public struct CompanionReleaseSource: Equatable, Sendable {
-    public static let defaultOwner = "teleporter-studio"
+    public static let defaultOwner = "abraham"
     public static let defaultRepo = "teleporter"
     public static let packageName = CompanionSyncClient.companionPackageName
     public static let defaultAssetRegex = #"teleporter-companion.*\.apk$"#
