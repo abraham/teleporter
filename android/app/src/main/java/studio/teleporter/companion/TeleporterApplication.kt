@@ -15,6 +15,7 @@ class TeleporterApplication : Application() {
     override fun onCreate() {
         super.onCreate()
         container = AppContainer(this)
+        container.notificationManager.ensureChannel()
         appScope.launch {
             container.repository.seedDefaultsIfEmpty()
             container.refreshInstalledApps()

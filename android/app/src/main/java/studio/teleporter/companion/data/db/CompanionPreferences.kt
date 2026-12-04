@@ -8,6 +8,7 @@ import kotlinx.coroutines.flow.asStateFlow
 data class CompanionSettings(
     val checkIntervalHours: Long = DEFAULT_CHECK_INTERVAL_HOURS,
     val wifiOnly: Boolean = true,
+    val weeklyReminderEnabled: Boolean = true,
     val lastCheckEpochMillis: Long? = null,
 ) {
     companion object {
@@ -15,6 +16,11 @@ data class CompanionSettings(
         val SUPPORTED_INTERVALS_HOURS = listOf(12L, 24L, 48L)
     }
 }
+
+data class NotificationHistory(
+    val lastNotifiedDigest: String? = null,
+    val lastNotifiedEpochMillis: Long? = null,
+)
 
 class CompanionPreferences(context: Context) {
     private val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -37,9 +43,34 @@ class CompanionPreferences(context: Context) {
         _settings.value = readCurrent()
     }
 
+    fun setWeeklyReminderEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_WEEKLY_REMINDER, enabled).apply()
+        _settings.value = readCurrent()
+    }
+
     fun recordLastCheck(epochMillis: Long = System.currentTimeMillis()) {
         prefs.edit().putLong(KEY_LAST_CHECK, epochMillis).apply()
         _settings.value = readCurrent()
+    }
+
+    fun readNotificationHistory(): NotificationHistory {
+        val digest = prefs.getString(KEY_NOTIFIED_DIGEST, null)
+        val ts = prefs.getLong(KEY_NOTIFIED_AT, -1L).takeIf { it > 0L }
+        return NotificationHistory(digest, ts)
+    }
+
+    fun recordNotified(digest: String, epochMillis: Long = System.currentTimeMillis()) {
+        prefs.edit()
+            .putString(KEY_NOTIFIED_DIGEST, digest)
+            .putLong(KEY_NOTIFIED_AT, epochMillis)
+            .apply()
+    }
+
+    fun clearNotificationHistory() {
+        prefs.edit()
+            .remove(KEY_NOTIFIED_DIGEST)
+            .remove(KEY_NOTIFIED_AT)
+            .apply()
     }
 
     private fun readCurrent(): CompanionSettings {
@@ -50,6 +81,7 @@ class CompanionPreferences(context: Context) {
                 CompanionSettings.DEFAULT_CHECK_INTERVAL_HOURS,
             ),
             wifiOnly = prefs.getBoolean(KEY_WIFI_ONLY, true),
+            weeklyReminderEnabled = prefs.getBoolean(KEY_WEEKLY_REMINDER, true),
             lastCheckEpochMillis = lastCheck,
         )
     }
@@ -58,6 +90,9 @@ class CompanionPreferences(context: Context) {
         private const val PREFS_NAME = "teleporter_companion_prefs"
         private const val KEY_INTERVAL_HOURS = "check_interval_hours"
         private const val KEY_WIFI_ONLY = "wifi_only"
+        private const val KEY_WEEKLY_REMINDER = "weekly_reminder_enabled"
         private const val KEY_LAST_CHECK = "last_check_epoch_millis"
+        private const val KEY_NOTIFIED_DIGEST = "last_notified_digest"
+        private const val KEY_NOTIFIED_AT = "last_notified_epoch_millis"
     }
 }
