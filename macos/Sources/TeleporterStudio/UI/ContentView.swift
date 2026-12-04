@@ -47,6 +47,19 @@ struct ContentView: View {
                 onCancel: { request.resolve(false) }
             )
         }
+        .sheet(isPresented: $state.showingUSBOnboarding) {
+            USBOnboardingSheet(state: state)
+        }
+        .sheet(item: $state.activeDiagnostic) { diagnostic in
+            ErrorDiagnosticSheet(
+                diagnostic: diagnostic,
+                onOpenUSBGuide: { state.showingUSBOnboarding = true },
+                onUninstallAndReinstall: { pkg in
+                    Task { await state.performUninstallAndReinstall(packageName: pkg) }
+                },
+                onDismiss: { state.activeDiagnostic = nil }
+            )
+        }
         .frame(minWidth: 960, minHeight: 620)
         .onAppear {
             state.startMonitoringDevices()

@@ -92,8 +92,20 @@ final class AppState {
     // Status / Feedback
     var statusMessage: String?
     var errorMessage: String?
+    var activeDiagnostic: ErrorDiagnostic?
+    var showingUSBOnboarding = false
     var activeInstallStages: [String: APKInstallStage] = [:]
     var pendingTOFURequest: PendingTOFURequest?
+    private var pendingReinstallAction: (() async -> Void)?
+
+    var usbReadiness: USBReadinessState {
+        USBReadinessEvaluator.evaluate(
+            adbPath: resolvedADBPath,
+            devices: connectedDevices,
+            selectedSerial: selectedDeviceSerial,
+            properties: deviceProperties
+        )
+    }
 
     // Keychain PAT state (never holds token longer than needed)
     var hasGitHubToken = false
@@ -434,9 +446,26 @@ final class AppState {
         )
     }
 
+    func restartADBServer() async {
+        let overridePath = adbOverridePath.isEmpty ? nil : adbOverridePath
+        let runner = ADBProcessRunner(overrideADBPath: overridePath)
+        _ = try? await runner.run(arguments: ["kill-server"])
+        _ = try? await runner.run(arguments: ["start-server"])
+        startMonitoringDevices()
+    }
+
+    func performUninstallAndReinstall(packageName: String) async {
+        let reinstall = pendingReinstallAction
+        pendingReinstallAction = nil
+        await uninstallPackage(packageName)
+        if errorMessage == nil, let reinstall {
+            await reinstall()
+        }
+    }
+
     func installFDroidApp(app: StoredFDroidApp, version: FDroidPackageVersion) async {
         guard let device = selectedDevice, device.state.isReady else {
-            errorMessage = "Connect an authorized Android device via USB first."
+            showingUSBOnboarding = true
             return
         }
         guard let repo = fdroidRepos.first(where: { $0.id == app.repoId })?.config else {
@@ -446,6 +475,7 @@ final class AppState {
 
         let key = app.id
         errorMessage = nil
+        activeDiagnostic = nil
         statusMessage = "Installing \(app.name)…"
         let coordinator = makeInstallCoordinator()
 
@@ -464,11 +494,15 @@ final class AppState {
             )
             statusMessage = "Installed \(app.name) v\(inspection.manifest.versionName ?? version.versionName)."
             await refreshSelectedDeviceDetails()
-        } catch let err as APKInstallError {
-            errorMessage = err.userFriendlyMessage
-            statusMessage = nil
         } catch {
-            errorMessage = "Install failed: \(error.localizedDescription)"
+            let diagnostic = ErrorDiagnosticMapper.map(error, packageName: app.packageName)
+            activeDiagnostic = diagnostic
+            errorMessage = diagnostic.message
+            if case .uninstallAndReinstall = diagnostic.recoveryAction {
+                pendingReinstallAction = { [weak self] in
+                    await self?.installFDroidApp(app: app, version: version)
+                }
+            }
             statusMessage = nil
         }
         activeInstallStages.removeValue(forKey: key)
@@ -476,12 +510,13 @@ final class AppState {
 
     func installGitReleaseApp(app: StoredGitReleaseApp, release: GitRelease, asset: GitReleaseAsset) async {
         guard let device = selectedDevice, device.state.isReady else {
-            errorMessage = "Connect an authorized Android device via USB first."
+            showingUSBOnboarding = true
             return
         }
 
         let key = app.id
         errorMessage = nil
+        activeDiagnostic = nil
         statusMessage = "Installing \(app.config.displayName)…"
         let coordinator = makeInstallCoordinator()
         let installed = app.config.pinnedPackageName.flatMap { installedPackages[$0] }
@@ -507,13 +542,17 @@ final class AppState {
             reloadAllFromStore()
             statusMessage = "Installed \(app.config.displayName) v\(inspection.manifest.versionName ?? release.tagName)."
             await refreshSelectedDeviceDetails()
-        } catch let err as APKInstallError {
-            if err != .tofuRejected {
-                errorMessage = err.userFriendlyMessage
-            }
+        } catch let err as APKInstallError where err == .tofuRejected {
             statusMessage = nil
         } catch {
-            errorMessage = "Install failed: \(error.localizedDescription)"
+            let diagnostic = ErrorDiagnosticMapper.map(error, packageName: app.config.pinnedPackageName)
+            activeDiagnostic = diagnostic
+            errorMessage = diagnostic.message
+            if case .uninstallAndReinstall = diagnostic.recoveryAction {
+                pendingReinstallAction = { [weak self] in
+                    await self?.installGitReleaseApp(app: app, release: release, asset: asset)
+                }
+            }
             statusMessage = nil
         }
         activeInstallStages.removeValue(forKey: key)
