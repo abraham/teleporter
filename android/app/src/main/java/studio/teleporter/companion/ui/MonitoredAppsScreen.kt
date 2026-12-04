@@ -34,6 +34,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -65,9 +66,12 @@ fun MonitoredAppsScreen(
     onLinkGitRepo: (InstalledAppInfo, String) -> String?,
 ) {
     val focusManager = LocalFocusManager.current
-    var filterQuery by remember { mutableStateOf("") }
-    var showOtherApps by remember { mutableStateOf(false) }
-    var linkingApp by remember { mutableStateOf<InstalledAppInfo?>(null) }
+    var filterQuery by rememberSaveable { mutableStateOf("") }
+    var showOtherApps by rememberSaveable { mutableStateOf(false) }
+    var linkingPackageName by rememberSaveable { mutableStateOf<String?>(null) }
+    val linkingApp = remember(installedApps, linkingPackageName) {
+        linkingPackageName?.let { pkg -> installedApps.firstOrNull { it.packageName == pkg } }
+    }
 
     val gitByPackage = remember(gitApps) {
         gitApps.mapNotNull { g -> g.pinnedPackageName?.let { it to g } }.toMap()
@@ -147,7 +151,7 @@ fun MonitoredAppsScreen(
                     linkedGit = gitByPackage[app.packageName],
                     isIgnored = app.packageName in ignoredPackages,
                     onToggleIgnored = { onToggleIgnored(app.packageName, it) },
-                    onLinkGitRepo = { linkingApp = app },
+                    onLinkGitRepo = { linkingPackageName = app.packageName },
                 )
             }
         }
@@ -191,7 +195,7 @@ fun MonitoredAppsScreen(
                         linkedGit = gitByPackage[app.packageName],
                         isIgnored = app.packageName in ignoredPackages,
                         onToggleIgnored = { onToggleIgnored(app.packageName, it) },
-                        onLinkGitRepo = { linkingApp = app },
+                        onLinkGitRepo = { linkingPackageName = app.packageName },
                     )
                 }
             }
@@ -203,11 +207,11 @@ fun MonitoredAppsScreen(
     linkingApp?.let { target ->
         LinkGitRepoDialog(
             app = target,
-            onDismiss = { linkingApp = null },
+            onDismiss = { linkingPackageName = null },
             onConfirm = { repoInput ->
                 val error = onLinkGitRepo(target, repoInput)
                 if (error == null) {
-                    linkingApp = null
+                    linkingPackageName = null
                 }
                 error
             },
@@ -223,7 +227,7 @@ private fun MonitoredAppCard(
     onToggleIgnored: (Boolean) -> Unit,
     onLinkGitRepo: () -> Unit,
 ) {
-    var expanded by remember(app.packageName) { mutableStateOf(false) }
+    var expanded by rememberSaveable(app.packageName) { mutableStateOf(false) }
 
     Card(
         modifier = Modifier
@@ -316,8 +320,8 @@ private fun LinkGitRepoDialog(
     onDismiss: () -> Unit,
     onConfirm: (String) -> String?,
 ) {
-    var input by remember { mutableStateOf("") }
-    var errorText by remember { mutableStateOf<String?>(null) }
+    var input by rememberSaveable(app.packageName) { mutableStateOf("") }
+    var errorText by rememberSaveable(app.packageName) { mutableStateOf<String?>(null) }
 
     val submit: () -> Unit = {
         if (GitRepoUrlParser.parse(input) == null) {

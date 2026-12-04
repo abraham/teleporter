@@ -31,7 +31,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -62,7 +62,7 @@ fun SourcesScreen(
     onDeleteGitApp: (String) -> Unit,
     onAddGitRepo: (input: String, displayName: String, regex: String?, includePrereleases: Boolean) -> String?,
 ) {
-    var showingAddDialog by remember { mutableStateOf(false) }
+    var showingAddDialog by rememberSaveable { mutableStateOf(false) }
 
     LazyColumn(
         modifier = Modifier
@@ -234,11 +234,11 @@ private fun AddGitSourceDialog(
     onConfirm: (String, String, String?, Boolean) -> String?,
 ) {
     val focusManager = LocalFocusManager.current
-    var repoInput by remember { mutableStateOf("") }
-    var displayName by remember { mutableStateOf("") }
-    var regex by remember { mutableStateOf("") }
-    var includePrereleases by remember { mutableStateOf(false) }
-    var errorText by remember { mutableStateOf<String?>(null) }
+    var repoInput by rememberSaveable { mutableStateOf("") }
+    var displayName by rememberSaveable { mutableStateOf("") }
+    var regex by rememberSaveable { mutableStateOf("") }
+    var includePrereleases by rememberSaveable { mutableStateOf(false) }
+    var errorText by rememberSaveable { mutableStateOf<String?>(null) }
 
     val submit: () -> Unit = {
         if (GitRepoUrlParser.parse(repoInput) == null) {
