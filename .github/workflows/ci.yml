@@ -32,6 +32,8 @@ jobs:
           cache: npm
       - name: Install Node dependencies
         run: npm ci
+      - name: Check formatting
+        run: npm run format:check
       - name: Validate conventional commits
         env:
           EVENT_NAME: ${{ github.event_name }}
@@ -93,7 +95,7 @@ jobs:
         uses: actions/setup-java@v6.3.0
         with:
           distribution: temurin
-          java-version: "17"
+          java-version: '17'
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v6.4.1
       - name: Build and test Android Companion
