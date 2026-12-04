@@ -73,6 +73,21 @@ struct SidebarView: View {
                                 .foregroundStyle(.blue)
                         }
                     }
+
+                    HStack(spacing: 6) {
+                        if state.companionPing != nil {
+                            Button(state.isSyncingCompanion ? "Syncing…" : "Sync Companion") {
+                                Task { await state.syncWithCompanion() }
+                            }
+                            .controlSize(.mini)
+                            .disabled(state.isSyncingCompanion)
+                        } else {
+                            Text("Companion not installed")
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    .padding(.top, 2)
                 } else if state.isLoadingDevice {
                     ProgressView().controlSize(.mini)
                 }

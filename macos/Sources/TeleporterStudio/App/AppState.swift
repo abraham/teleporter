@@ -65,6 +65,8 @@ final class AppState {
         }
     }
     var deviceProperties: AndroidDeviceProperties?
+    var companionPing: CompanionPingResult?
+    var isSyncingCompanion = false
     var installedPackages: [String: InstalledPackageInfo] = [:]
     var isLoadingDevice = false
 
@@ -220,6 +222,7 @@ final class AppState {
     func refreshSelectedDeviceDetails() async {
         guard let device = selectedDevice, device.state.isReady else {
             deviceProperties = nil
+            companionPing = nil
             installedPackages = [:]
             return
         }
@@ -228,17 +231,52 @@ final class AppState {
         defer { isLoadingDevice = false }
 
         let overridePath = adbOverridePath.isEmpty ? nil : adbOverridePath
-        let client = ADBClient(executor: ADBProcessRunner(overrideADBPath: overridePath), overrideADBPath: overridePath)
+        let runner = ADBProcessRunner(overrideADBPath: overridePath)
+        let client = ADBClient(executor: runner, overrideADBPath: overridePath)
+        let syncClient = CompanionSyncClient(executor: runner)
 
         do {
-            async let props = client.readDeviceProperties(serial: device.serial)
-            async let pkgs = client.listInstalledThirdPartyPackages(serial: device.serial)
-            let (resolvedProps, resolvedPkgs) = try await (props, pkgs)
+            async let propsTask = client.readDeviceProperties(serial: device.serial)
+            async let pingTask = syncClient.ping(serial: device.serial)
+            let resolvedProps = try await propsTask
+            let resolvedPing = (try? await pingTask) ?? nil
             self.deviceProperties = resolvedProps
+            self.companionPing = resolvedPing
+
+            // Prefer fast Companion getInstalledPackages (<100 ms); fall back to ADB dumpsys package.
+            let resolvedPkgs: [InstalledPackageInfo]
+            if resolvedPing != nil,
+               let companionPkgs = try? await syncClient.getInstalledPackages(serial: device.serial),
+               !companionPkgs.isEmpty {
+                resolvedPkgs = companionPkgs
+            } else {
+                resolvedPkgs = try await client.listInstalledThirdPartyPackages(serial: device.serial)
+            }
             self.installedPackages = Dictionary(uniqueKeysWithValues: resolvedPkgs.map { ($0.packageName, $0) })
             recomputeUpdateReport()
         } catch {
             self.errorMessage = "Failed to inspect device: \(error.localizedDescription)"
+        }
+    }
+
+    func syncWithCompanion() async {
+        guard let device = selectedDevice, device.state.isReady else {
+            showingUSBOnboarding = true
+            return
+        }
+        guard !isSyncingCompanion else { return }
+        isSyncingCompanion = true
+        errorMessage = nil
+        defer { isSyncingCompanion = false }
+
+        let overridePath = adbOverridePath.isEmpty ? nil : adbOverridePath
+        let syncClient = CompanionSyncClient(executor: ADBProcessRunner(overrideADBPath: overridePath))
+        do {
+            let result = try await syncClient.reconcileAndSync(serial: device.serial, store: store)
+            reloadAllFromStore()
+            statusMessage = "Synced \(result.mergedConfig.fdroidRepos.count) F-Droid repo(s) & \(result.mergedConfig.gitReleaseApps.count) Git repo(s) with Teleporter Companion."
+        } catch {
+            errorMessage = "Companion sync failed: \(error)"
         }
     }
 

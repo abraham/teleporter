@@ -37,6 +37,12 @@
         <receiver
             android:name=".notifications.NotificationActionReceiver"
             android:exported="false" />
+
+        <!-- Exported for USB ADB (uid=2000); SyncContentProvider enforces SHELL_UID/self UID on every method. -->
+        <provider
+            android:name=".sync.SyncContentProvider"
+            android:authorities="studio.teleporter.companion.sync"
+            android:exported="true" />
     </application>
 
 </manifest>
