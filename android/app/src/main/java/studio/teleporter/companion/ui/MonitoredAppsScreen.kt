@@ -15,9 +15,6 @@ import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.ExpandLess
-import androidx.compose.material.icons.filled.ExpandMore
-import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
@@ -38,6 +35,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -52,6 +50,7 @@ import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
+import studio.teleporter.companion.R
 import studio.teleporter.companion.data.db.GitReleaseAppEntity
 import studio.teleporter.companion.data.gitreleases.GitRepoUrlParser
 import studio.teleporter.companion.data.scanner.InstalledAppInfo
@@ -182,7 +181,9 @@ fun MonitoredAppsScreen(
                         style = MaterialTheme.typography.titleSmall,
                     )
                     Icon(
-                        imageVector = if (showOtherApps) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
+                        painter = painterResource(
+                            if (showOtherApps) R.drawable.ic_expand_less else R.drawable.ic_expand_more
+                        ),
                         contentDescription = null,
                     )
                 }
@@ -302,7 +303,7 @@ private fun MonitoredAppCard(
                 }
                 if (linkedGit == null) {
                     OutlinedButton(onClick = onLinkGitRepo) {
-                        Icon(Icons.Filled.Link, contentDescription = null)
+                        Icon(painter = painterResource(R.drawable.ic_link), contentDescription = null)
                         Text("Link to GitHub / Git Repo", modifier = Modifier.padding(start = 6.dp))
                     }
                 }

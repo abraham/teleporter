@@ -16,7 +16,6 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -37,6 +36,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
@@ -50,6 +50,7 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import java.text.DateFormat
 import java.util.Date
+import studio.teleporter.companion.R
 import studio.teleporter.companion.data.db.FDroidRepoEntity
 import studio.teleporter.companion.data.db.GitReleaseAppEntity
 import studio.teleporter.companion.data.gitreleases.ApkAssetMatcher
@@ -104,7 +105,7 @@ fun SourcesScreen(
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
                             Icon(
-                                Icons.Filled.VerifiedUser,
+                                painter = painterResource(R.drawable.ic_verified_user),
                                 contentDescription = "Pinned fingerprint",
                                 tint = MaterialTheme.colorScheme.primary,
                             )

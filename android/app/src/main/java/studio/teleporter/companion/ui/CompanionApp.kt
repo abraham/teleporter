@@ -5,15 +5,12 @@ import android.content.pm.PackageManager
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.annotation.DrawableRes
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Apps
 import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material.icons.filled.Source
-import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.CenterAlignedTopAppBar
@@ -38,9 +35,9 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.core.content.ContextCompat
@@ -49,16 +46,18 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import studio.teleporter.companion.AppContainer
+import studio.teleporter.companion.BuildConfig
+import studio.teleporter.companion.R
 import studio.teleporter.companion.data.db.GitReleaseAppEntity
 import studio.teleporter.companion.data.gitreleases.ApkAssetMatcher
 import studio.teleporter.companion.data.gitreleases.GitRepoUrlParser
 import studio.teleporter.companion.data.gitreleases.KeystoreTokenStore
 
-private enum class CompanionTab(val label: String, val icon: ImageVector) {
-    UPDATES("Updates", Icons.Filled.SystemUpdate),
-    MONITORED("Monitored", Icons.Filled.Apps),
-    SOURCES("Sources", Icons.Filled.Source),
-    SETTINGS("Settings", Icons.Filled.Settings),
+private enum class CompanionTab(val label: String, @DrawableRes val iconRes: Int) {
+    UPDATES("Updates", R.drawable.ic_system_update),
+    MONITORED("Monitored", R.drawable.ic_apps),
+    SOURCES("Sources", R.drawable.ic_source),
+    SETTINGS("Settings", R.drawable.ic_settings),
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -96,8 +95,8 @@ fun CompanionApp(container: AppContainer) {
     val companionVersionLabel = remember(context) {
         runCatching {
             val info = context.packageManager.getPackageInfo(context.packageName, 0)
-            "v${info.versionName ?: "0.1.1"} (${info.longVersionCode})"
-        }.getOrDefault("v0.1.1")
+            "v${info.versionName ?: BuildConfig.VERSION_NAME} (${info.longVersionCode})"
+        }.getOrDefault("v${BuildConfig.VERSION_NAME}")
     }
 
     val updates by container.repository.availableUpdates.collectAsStateWithLifecycle(initialValue = emptyList())
@@ -162,10 +161,10 @@ fun CompanionApp(container: AppContainer) {
                                         }
                                     },
                                 ) {
-                                    Icon(tab.icon, contentDescription = null)
+                                    Icon(painter = painterResource(tab.iconRes), contentDescription = null)
                                 }
                             } else {
-                                Icon(tab.icon, contentDescription = null)
+                                Icon(painter = painterResource(tab.iconRes), contentDescription = null)
                             }
                         },
                     )

@@ -1,9 +1,2 @@
-# Keep kotlinx.serialization serializers
--keepattributes *Annotation*, InnerClasses
--dontnote kotlinx.serialization.AnnotationsKt
--keepclassmembers class kotlinx.serialization.json.** {
-    *** Companion;
-}
--keepclasseswithmembers class kotlinx.serialization.json.** {
-    kotlinx.serialization.KSerializer serializer(...);
-}
+# Consumer R8/ProGuard rules are supplied automatically by kotlinx-serialization,
+# Room, OkHttp, and AndroidX dependencies. Add app-specific keep rules here if needed.

@@ -12,8 +12,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.NotificationsOff
-import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -34,6 +32,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
@@ -45,6 +44,7 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import java.text.DateFormat
 import java.util.Date
+import studio.teleporter.companion.R
 import studio.teleporter.companion.data.db.AvailableUpdateEntity
 import studio.teleporter.companion.ui.theme.TeleporterTheme
 
@@ -81,7 +81,7 @@ fun UpdatesScreen(
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
                         Icon(
-                            Icons.Filled.NotificationsOff,
+                            painter = painterResource(R.drawable.ic_notifications_off),
                             contentDescription = null,
                             tint = MaterialTheme.colorScheme.onSecondaryContainer,
                         )
@@ -249,7 +249,10 @@ private fun UpdateItemCard(
                     )
                 }
                 IconButton(onClick = onIgnore) {
-                    Icon(Icons.Filled.VisibilityOff, contentDescription = "Ignore updates for ${item.appName}")
+                    Icon(
+                        painter = painterResource(R.drawable.ic_visibility_off),
+                        contentDescription = "Ignore updates for ${item.appName}",
+                    )
                 }
             }
 
