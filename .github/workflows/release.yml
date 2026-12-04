@@ -198,9 +198,9 @@ jobs:
         run: |
           TAG="v${VERSION}"
           if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" dist/macos/* dist/android/* --clobber
+            gh release upload "$TAG" dist/macos-dmg/* dist/android-apk/* --clobber
           else
-            gh release create "$TAG" dist/macos/* dist/android/* \
+            gh release create "$TAG" dist/macos-dmg/* dist/android-apk/* \
               --title "Teleporter ${TAG}" \
               --generate-notes
           fi
@@ -231,7 +231,9 @@ jobs:
           TAP_DIR="$(brew --repository)/Library/Taps/teleporter-audit/homebrew-local"
           mkdir -p "$TAP_DIR/Casks"
           cp Casks/teleporter-studio.rb "$TAP_DIR/Casks/teleporter-studio.rb"
+          brew trust teleporter-audit/local 2>/dev/null || true
           brew audit --cask teleporter-audit/local/teleporter-studio
+          brew untrust teleporter-audit/local 2>/dev/null || true
           rm -rf "$(brew --repository)/Library/Taps/teleporter-audit"
 
       - name: Open PR updating Homebrew Cask
@@ -247,8 +249,10 @@ jobs:
           fi
           git commit -m "chore(cask): bump teleporter-studio to v${VERSION}"
           git push --force origin "$BRANCH"
-          gh pr create \
-            --title "chore(cask): bump teleporter-studio to v${VERSION}" \
-            --body "Updates \`Casks/teleporter-studio.rb\` to \`v${VERSION}\` with DMG SHA-256 \`${DMG_SHA256}\`." \
-            --head "$BRANCH" \
-            --base main
+          if ! gh pr view "$BRANCH" >/dev/null 2>&1; then
+            gh pr create \
+              --title "chore(cask): bump teleporter-studio to v${VERSION}" \
+              --body "Updates \`Casks/teleporter-studio.rb\` to \`v${VERSION}\` with DMG SHA-256 \`${DMG_SHA256}\`." \
+              --head "$BRANCH" \
+              --base main
+          fi
