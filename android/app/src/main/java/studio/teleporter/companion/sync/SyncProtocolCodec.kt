@@ -16,16 +16,23 @@ object SyncCallerAccess {
 object SyncProtocolCodec {
     const val AUTHORITY = "studio.teleporter.companion.sync"
     const val PROTOCOL_VERSION = 1
+    const val SOCKET_NAME = "teleporter_sync"
+    const val BINDER_FALLBACK_THRESHOLD_BYTES = 256 * 1024
+    const val MAX_SOCKET_FRAME_BYTES = 32 * 1024 * 1024
 
     const val METHOD_PING = "ping"
     const val METHOD_PULL_CONFIG = "pullConfig"
     const val METHOD_PUSH_CONFIG = "pushConfig"
     const val METHOD_GET_INSTALLED_PACKAGES = "getInstalledPackages"
+    const val METHOD_START_SOCKET_SERVER = "startSocketServer"
 
     private val json = Json {
         ignoreUnknownKeys = true
         encodeDefaults = true
     }
+
+    fun exceedsBinderThreshold(byteLength: Int): Boolean =
+        byteLength > BINDER_FALLBACK_THRESHOLD_BYTES
 
     fun encodeBase64Url(text: String): String =
         Base64.getUrlEncoder()

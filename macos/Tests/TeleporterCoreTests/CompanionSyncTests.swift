@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 import Testing
 @testable import TeleporterCore
@@ -319,5 +320,215 @@ struct CompanionSyncTests {
         #expect(r5.conflicts.count == 1)
         #expect(r5.conflicts[0] == SyncConflict(domain: "gitReleaseApps", key: "gh-c", winner: "remote"))
         #expect(try store.gitReleaseApp(id: "gh-c")?.config.assetFilterRegex == ".*-foss\\.apk$")
+    }
+
+    @Test("CompanionSyncClient falls back to adb forward localabstract:teleporter_sync for >256KB payloads and always removes forwards")
+    func adbForwardSocketFallbackAndCleanup() async throws {
+        // 1. Framing round-trip and validation
+        let payload = Data(#"{"ok":true}"#.utf8)
+        let framed = try SyncSocketFraming.encodeFrame(payload)
+        #expect(framed.count == 4 + payload.count)
+        #expect(try SyncSocketFraming.decodeFrameLength(framed.prefix(4)) == payload.count)
+        #expect(throws: CompanionSyncError.self) {
+            _ = try SyncSocketFraming.decodeFrameLength(Data([0x00, 0x01]))
+        }
+        #expect(throws: CompanionSyncError.self) {
+            _ = try SyncSocketFraming.decodeFrameLength(Data([0x7F, 0x00, 0x00, 0x00]))
+        }
+
+        final class MockSocketTransport: SyncSocketTransport, @unchecked Sendable {
+            var exchanges: [(UInt16, SyncSocketRequest)] = []
+            var handler: (UInt16, SyncSocketRequest) throws -> SyncSocketResponse
+
+            init(handler: @escaping (UInt16, SyncSocketRequest) throws -> SyncSocketResponse) {
+                self.handler = handler
+            }
+
+            func exchange(port: UInt16, request: SyncSocketRequest) async throws -> SyncSocketResponse {
+                exchanges.append((port, request))
+                return try handler(port, request)
+            }
+        }
+
+        let largeConfig = SyncConfig(
+            schemaVersion: 1,
+            updatedAt: "2026-12-04T20:00:00Z",
+            fdroidRepos: [
+                FDroidRepoConfig(
+                    id: "fdroid-official",
+                    name: "F-Droid",
+                    url: "https://f-droid.org/repo",
+                    fingerprintSha256: String(repeating: "1", count: 64)
+                ),
+            ],
+            ignoredPackages: (1...40).map { "org.example.pkg\($0)" }
+        )
+        let largeConfigB64 = ADBContentBundleParser.base64UrlEncode(try JSONEncoder().encode(largeConfig))
+        let largePkgsB64 = ADBContentBundleParser.base64UrlEncode(Data("""
+        [
+          {
+            "packageName": "org.example.big",
+            "appName": "Big App",
+            "versionCode": 9,
+            "versionName": "9.0.0",
+            "installerPackageName": null,
+            "initiatingPackageName": "com.android.shell",
+            "signerSha256s": ["\(String(repeating: "F", count: 64))"],
+            "pastSignerSha256s": [],
+            "isSystemApp": false,
+            "isUpdatedSystemApp": false
+          }
+        ]
+        """.utf8))
+
+        let exec = MockSyncADBExecutor { args in
+            if args.contains("forward") && args.contains("--remove") {
+                return ADBProcessResult(exitCode: 0, stdout: "")
+            }
+            if args.contains("forward") && args.contains("tcp:0") {
+                return ADBProcessResult(exitCode: 0, stdout: "54321\n")
+            }
+            guard let methodIdx = args.firstIndex(of: "--method"), methodIdx + 1 < args.count else {
+                return ADBProcessResult(exitCode: 1, stdout: "", stderr: "unexpected command")
+            }
+            switch args[methodIdx + 1] {
+            case "pullConfig", "getInstalledPackages":
+                return ADBProcessResult(
+                    exitCode: 0,
+                    stdout: "Result: Bundle[{ok=true, useSocketFallback=true, socketName=teleporter_sync}]\n"
+                )
+            case "startSocketServer":
+                return ADBProcessResult(
+                    exitCode: 0,
+                    stdout: "Result: Bundle[{ok=true, socketName=teleporter_sync}]\n"
+                )
+            default:
+                return ADBProcessResult(exitCode: 1, stdout: "", stderr: "unexpected method \(args[methodIdx + 1])")
+            }
+        }
+
+        let transport = MockSocketTransport { port, req in
+            #expect(port == 54321)
+            switch req.method {
+            case "pullConfig":
+                return SyncSocketResponse(ok: true, configBase64: largeConfigB64)
+            case "getInstalledPackages":
+                return SyncSocketResponse(ok: true, packagesBase64: largePkgsB64)
+            case "pushConfig":
+                let decoded = req.arg
+                    .flatMap(ADBContentBundleParser.base64UrlDecode)
+                    .flatMap { try? JSONDecoder().decode(SyncConfig.self, from: $0) }
+                #expect(decoded == largeConfig)
+                return SyncSocketResponse(ok: true, appliedUpdatedAt: largeConfig.updatedAt)
+            default:
+                return SyncSocketResponse(ok: false, error: "unknown")
+            }
+        }
+
+        // Low threshold (256 bytes) exercises the >256KB push fallback path cleanly in unit tests.
+        let client = CompanionSyncClient(
+            executor: exec,
+            socketTransport: transport,
+            binderFallbackThresholdBytes: 256
+        )
+
+        // pullConfig fallback
+        let pulled = try await client.pullConfig(serial: "PIXEL99")
+        #expect(pulled == largeConfig)
+
+        // getInstalledPackages fallback
+        let pkgs = try await client.getInstalledPackages(serial: "PIXEL99")
+        #expect(pkgs.count == 1)
+        #expect(pkgs[0].packageName == "org.example.big")
+
+        // pushConfig fallback (> threshold -> startSocketServer + adb forward, never --arg via content call)
+        let applied = try await client.pushConfig(serial: "PIXEL99", config: largeConfig)
+        #expect(applied == largeConfig.updatedAt)
+        #expect(!exec.commands.contains(where: { $0.contains("pushConfig") && $0.contains("--arg") }))
+        #expect(exec.commands.contains(where: { $0.contains("startSocketServer") }))
+
+        let addForwardCount = exec.commands.filter { $0 == ["-s", "PIXEL99", "forward", "tcp:0", "localabstract:teleporter_sync"] }.count
+        let removeForwardCount = exec.commands.filter { $0 == ["-s", "PIXEL99", "forward", "--remove", "tcp:54321"] }.count
+        #expect(addForwardCount == 3)
+        #expect(removeForwardCount == 3)
+
+        // Error during socket exchange still removes the ADB forward cleanly.
+        let failingClient = CompanionSyncClient(
+            executor: exec,
+            socketTransport: MockSocketTransport { _, _ in
+                throw CompanionSyncError.socketFallbackFailed("simulated disconnect")
+            },
+            binderFallbackThresholdBytes: 256
+        )
+        await #expect(throws: CompanionSyncError.socketFallbackFailed("simulated disconnect")) {
+            _ = try await failingClient.pullConfig(serial: "PIXEL99")
+        }
+        let removeCountAfterError = exec.commands.filter { $0 == ["-s", "PIXEL99", "forward", "--remove", "tcp:54321"] }.count
+        #expect(removeCountAfterError == 4)
+    }
+
+    @Test("LoopbackSyncSocketTransport exchanges length-prefixed JSON frames over real loopback TCP")
+    func loopbackSocketTransportEndToEnd() async throws {
+        // Spin up a minimal POSIX TCP listener on 127.0.0.1:0
+        let serverFD = Darwin.socket(AF_INET, SOCK_STREAM, 0)
+        #expect(serverFD >= 0)
+        defer { _ = Darwin.close(serverFD) }
+
+        var addr = sockaddr_in()
+        addr.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+        addr.sin_family = sa_family_t(AF_INET)
+        addr.sin_port = 0
+        addr.sin_addr = in_addr(s_addr: inet_addr("127.0.0.1"))
+
+        let bindRes = withUnsafePointer(to: &addr) { ptr in
+            ptr.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                Darwin.bind(serverFD, $0, socklen_t(MemoryLayout<sockaddr_in>.size))
+            }
+        }
+        #expect(bindRes == 0)
+        #expect(Darwin.listen(serverFD, 1) == 0)
+
+        var boundAddr = sockaddr_in()
+        var boundLen = socklen_t(MemoryLayout<sockaddr_in>.size)
+        let nameRes = withUnsafeMutablePointer(to: &boundAddr) { ptr in
+            ptr.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                Darwin.getsockname(serverFD, $0, &boundLen)
+            }
+        }
+        #expect(nameRes == 0)
+        let port = UInt16(bigEndian: boundAddr.sin_port)
+
+        let serverTask = Task.detached {
+            let clientFD = Darwin.accept(serverFD, nil, nil)
+            guard clientFD >= 0 else { return }
+            defer { _ = Darwin.close(clientFD) }
+
+            var header = [UInt8](repeating: 0, count: 4)
+            _ = Darwin.recv(clientFD, &header, 4, MSG_WAITALL)
+            let reqLen = (Int(header[0]) << 24) | (Int(header[1]) << 16) | (Int(header[2]) << 8) | Int(header[3])
+            var reqBytes = [UInt8](repeating: 0, count: reqLen)
+            if reqLen > 0 {
+                _ = Darwin.recv(clientFD, &reqBytes, reqLen, MSG_WAITALL)
+            }
+            let req = try JSONDecoder().decode(SyncSocketRequest.self, from: Data(reqBytes))
+            let resp = SyncSocketResponse(
+                ok: req.method == "pushConfig",
+                appliedUpdatedAt: "2026-12-04T20:10:00Z"
+            )
+            let frame = try SyncSocketFraming.encodeFrame(try JSONEncoder().encode(resp))
+            frame.withUnsafeBytes { raw in
+                guard let ptr = raw.baseAddress else { return }
+                _ = Darwin.send(clientFD, ptr, frame.count, 0)
+            }
+        }
+
+        let transport = LoopbackSyncSocketTransport(timeoutSeconds: 5)
+        let response = try await transport.exchange(
+            port: port,
+            request: SyncSocketRequest(method: "pushConfig", arg: "e30")
+        )
+        _ = try? await serverTask.value
+        #expect(response.ok)
+        #expect(response.appliedUpdatedAt == "2026-12-04T20:10:00Z")
     }
 }

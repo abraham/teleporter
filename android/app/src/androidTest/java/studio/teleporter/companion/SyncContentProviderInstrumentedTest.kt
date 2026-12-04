@@ -1,5 +1,7 @@
 package studio.teleporter.companion
 
+import android.net.LocalSocket
+import android.net.LocalSocketAddress
 import android.net.Uri
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -10,6 +12,8 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import studio.teleporter.companion.sync.SyncProtocolCodec
+import studio.teleporter.companion.sync.SyncSocketFraming
+import studio.teleporter.companion.sync.SyncSocketRequest
 
 @RunWith(AndroidJUnit4::class)
 class SyncContentProviderInstrumentedTest {
@@ -58,5 +62,22 @@ class SyncContentProviderInstrumentedTest {
         val unknown = resolver.call(authorityUri, "unsupportedMethod", null, null)
         assertNotNull(unknown)
         assertFalse(unknown!!.getBoolean("ok"))
+
+        // Start abstract socket fallback server and exchange a framed ping over localabstract:teleporter_sync.
+        val started = resolver.call(authorityUri, SyncProtocolCodec.METHOD_START_SOCKET_SERVER, null, null)
+        assertNotNull(started)
+        assertTrue(started!!.getBoolean("ok"))
+        val socketName = started.getString("socketName")
+        assertEquals(SyncProtocolCodec.SOCKET_NAME, socketName)
+
+        LocalSocket().use { socket ->
+            socket.connect(LocalSocketAddress(socketName!!, LocalSocketAddress.Namespace.ABSTRACT))
+            val reqBytes = SyncSocketFraming.encodeRequest(SyncSocketRequest(method = SyncProtocolCodec.METHOD_PING))
+            SyncSocketFraming.writeFrame(socket.outputStream, reqBytes)
+            val respBytes = SyncSocketFraming.readFrame(socket.inputStream)
+            val resp = SyncSocketFraming.decodeResponse(respBytes)
+            assertTrue(resp.ok)
+            assertEquals(SyncProtocolCodec.PROTOCOL_VERSION, resp.protocolVersion)
+        }
     }
 }
