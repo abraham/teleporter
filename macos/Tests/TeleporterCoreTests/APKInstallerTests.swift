@@ -387,4 +387,102 @@ struct APKInstallerTests {
         }
         #expect(adbExec.commands.count == 2)
     }
+
+    @Test("TeleporterURLSession, APKDownloadManager, and URLSessionHTTPTransport reject insecure non-loopback HTTP URLs")
+    func enforceHTTPSForDownloadsAndHTTPTransport() async throws {
+        #expect(TeleporterURLSession.isAllowedURL(URL(string: "https://example.com/app.apk")!))
+        #expect(TeleporterURLSession.isAllowedURL(URL(string: "http://localhost:8080/app.apk")!))
+        #expect(TeleporterURLSession.isAllowedURL(URL(string: "http://127.0.0.1:9000/app.apk")!))
+        #expect(!TeleporterURLSession.isAllowedURL(URL(string: "http://example.com/app.apk")!))
+        #expect(!TeleporterURLSession.isAllowedURL(URL(string: "ftp://example.com/app.apk")!))
+        #expect(!TeleporterURLSession.isAllowedURL(URL(string: "file:///tmp/app.apk")!))
+
+        let insecureURL = URL(string: "http://example.com/evil.apk")!
+        let cacheDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("teleporter-https-test-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: cacheDir) }
+
+        let manager = APKDownloadManager(cacheDirectory: cacheDir, downloader: MockAPKDownloader(fileByURL: [:]))
+        await #expect(throws: APKDownloadError.insecureURL(insecureURL.absoluteString)) {
+            _ = try await manager.downloadAPK(from: insecureURL)
+        }
+
+        let transport = URLSessionHTTPTransport()
+        await #expect(throws: HTTPTransportError.insecureURL(insecureURL.absoluteString)) {
+            _ = try await transport.get(url: insecureURL)
+        }
+    }
+
+    @Test("URLSessionAPKDownloader streams multi-chunk downloads, computes SHA-256, and cleans up on HTTP errors")
+    func urlSessionStreamingDownloaderChunksAndErrors() async throws {
+        final class StubAPKURLProtocol: URLProtocol, @unchecked Sendable {
+            nonisolated(unsafe) static var payloadByURL: [URL: (status: Int, data: Data)] = [:]
+
+            override class func canInit(with request: URLRequest) -> Bool { true }
+            override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+
+            override func startLoading() {
+                guard let url = request.url, let stub = Self.payloadByURL[url] else {
+                    client?.urlProtocol(self, didFailWithError: URLError(.badURL))
+                    return
+                }
+                let headers = ["Content-Length": "\(stub.data.count)"]
+                let response = HTTPURLResponse(url: url, statusCode: stub.status, httpVersion: "HTTP/1.1", headerFields: headers)!
+                client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+                // Emit in multiple 40 KiB chunks to exercise streaming progress & incremental SHA-256.
+                var offset = 0
+                while offset < stub.data.count {
+                    let end = min(offset + 40_960, stub.data.count)
+                    client?.urlProtocol(self, didLoad: stub.data[offset..<end])
+                    offset = end
+                }
+                client?.urlProtocolDidFinishLoading(self)
+            }
+
+            override func stopLoading() {}
+        }
+
+        let payload = Data((0..<(200 * 1024)).map { UInt8($0 & 0xFF) })
+        let expectedSha = SHA256.hash(data: payload).map { String(format: "%02x", $0) }.joined()
+        let okURL = URL(string: "https://downloads.teleporter.studio/chunked.apk")!
+        let missingURL = URL(string: "https://downloads.teleporter.studio/missing.apk")!
+        StubAPKURLProtocol.payloadByURL = [
+            okURL: (200, payload),
+            missingURL: (404, Data("Not Found".utf8)),
+        ]
+        defer { StubAPKURLProtocol.payloadByURL = [:] }
+
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [StubAPKURLProtocol.self]
+        let session = URLSession(configuration: config)
+        let downloader = URLSessionAPKDownloader(session: session)
+
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("teleporter-stream-dl-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let dest = dir.appendingPathComponent("out.apk")
+        final class ProgressRecorder: @unchecked Sendable {
+            private let lock = NSLock()
+            private var _values: [APKDownloadProgress] = []
+            func append(_ p: APKDownloadProgress) { lock.lock(); _values.append(p); lock.unlock() }
+            var values: [APKDownloadProgress] { lock.lock(); defer { lock.unlock() }; return _values }
+        }
+        let recorder = ProgressRecorder()
+
+        let sha = try await downloader.download(from: okURL, to: dest) { progress in
+            recorder.append(progress)
+        }
+        #expect(sha == expectedSha)
+        #expect(try Data(contentsOf: dest) == payload)
+        #expect(recorder.values.count >= 2)
+        #expect(recorder.values.last?.bytesWritten == Int64(payload.count))
+        #expect(recorder.values.last?.fractionCompleted == 1.0)
+
+        let badDest = dir.appendingPathComponent("missing.apk")
+        await #expect(throws: APKDownloadError.httpError(url: missingURL.absoluteString, statusCode: 404)) {
+            _ = try await downloader.download(from: missingURL, to: badDest) { _ in }
+        }
+        #expect(!FileManager.default.fileExists(atPath: badDest.path))
+    }
 }

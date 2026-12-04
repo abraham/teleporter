@@ -8,9 +8,16 @@ public enum TokenStoreError: Error, Equatable, Sendable {
 
 /// Abstract secret storage for optional Git provider Personal Access Tokens (PATs).
 public protocol TokenStore: Sendable {
+    func hasToken(for account: String) -> Bool
     func readToken(for account: String) throws -> String?
     func saveToken(_ token: String, for account: String) throws
     func deleteToken(for account: String) throws
+}
+
+public extension TokenStore {
+    func hasToken(for account: String) -> Bool {
+        ((try? readToken(for: account)) ?? nil)?.isEmpty == false
+    }
 }
 
 /// macOS Keychain-backed storage for optional GitHub/GitLab/Gitea Personal Access Tokens.
@@ -19,6 +26,21 @@ public struct KeychainTokenStore: TokenStore {
 
     public init(service: String = "studio.teleporter.app.tokens") {
         self.service = service
+    }
+
+    /// Checks token existence via Keychain attributes only (without `kSecReturnData`)
+    /// so app launch does not trigger a macOS Keychain unlock prompt.
+    public func hasToken(for account: String) -> Bool {
+        let query: [CFString: Any] = [
+            kSecClass: kSecClassGenericPassword,
+            kSecAttrService: service,
+            kSecAttrAccount: account,
+            kSecReturnAttributes: true,
+            kSecMatchLimit: kSecMatchLimitOne,
+        ]
+        var result: AnyObject?
+        let status = SecItemCopyMatching(query as CFDictionary, &result)
+        return status == errSecSuccess
     }
 
     public func readToken(for account: String) throws -> String? {
@@ -56,7 +78,7 @@ public struct KeychainTokenStore: TokenStore {
 
         let updateAttrs: [CFString: Any] = [
             kSecValueData: data,
-            kSecAttrAccessible: kSecAttrAccessibleAfterFirstUnlock,
+            kSecAttrAccessible: kSecAttrAccessibleWhenUnlockedThisDeviceOnly,
         ]
 
         let updateStatus = SecItemUpdate(baseQuery as CFDictionary, updateAttrs as CFDictionary)
@@ -69,7 +91,7 @@ public struct KeychainTokenStore: TokenStore {
 
         var addQuery = baseQuery
         addQuery[kSecValueData] = data
-        addQuery[kSecAttrAccessible] = kSecAttrAccessibleAfterFirstUnlock
+        addQuery[kSecAttrAccessible] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
 
         let addStatus = SecItemAdd(addQuery as CFDictionary, nil)
         guard addStatus == errSecSuccess else {

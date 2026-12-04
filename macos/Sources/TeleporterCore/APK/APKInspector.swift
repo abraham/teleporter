@@ -40,7 +40,7 @@ public enum APKInspector {
     public static func inspect(url: URL) throws -> APKInspectionResult {
         let data: Data
         do {
-            data = try Data(contentsOf: url)
+            data = try Data(contentsOf: url, options: .mappedIfSafe)
         } catch {
             throw APKInspectionError.unreadableFile(error.localizedDescription)
         }
@@ -57,7 +57,10 @@ public enum APKInspector {
 
         let manifestData: Data
         do {
-            manifestData = try archive.extractData(named: "AndroidManifest.xml")
+            manifestData = try archive.extractData(
+                named: "AndroidManifest.xml",
+                maxUncompressedSize: 16 * 1024 * 1024
+            )
         } catch let err as ZIPArchiveError {
             throw APKInspectionError.archiveError(err)
         }

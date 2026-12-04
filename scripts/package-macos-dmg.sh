@@ -36,27 +36,64 @@ if [ ! -x "$BINARY_PATH" ]; then
 fi
 
 APP_BUNDLE="$WORK_DIR/dmg-stage/Teleporter Studio.app"
+ENTITLEMENTS_PATH="$ROOT_DIR/macos/Packaging/TeleporterStudio.entitlements"
+ICON_PATH="$ROOT_DIR/macos/Packaging/AppIcon.icns"
+COPYRIGHT_YEAR="${COPYRIGHT_YEAR:-$(date +%Y)}"
+
+if [ ! -f "$ICON_PATH" ]; then
+  echo "Expected app icon not found at $ICON_PATH" >&2
+  exit 1
+fi
+
 mkdir -p "$APP_BUNDLE/Contents/MacOS" "$APP_BUNDLE/Contents/Resources"
 cp "$BINARY_PATH" "$APP_BUNDLE/Contents/MacOS/TeleporterStudio"
 chmod +x "$APP_BUNDLE/Contents/MacOS/TeleporterStudio"
+cp "$ICON_PATH" "$APP_BUNDLE/Contents/Resources/AppIcon.icns"
+printf 'APPL????' > "$APP_BUNDLE/Contents/PkgInfo"
 
-sed \
-  -e "s/__VERSION__/${VERSION}/g" \
-  -e "s/__BUILD_NUMBER__/${BUILD_NUMBER}/g" \
-  "$ROOT_DIR/macos/Packaging/Info.plist.template" > "$APP_BUNDLE/Contents/Info.plist"
+python3 - \
+  "$ROOT_DIR/macos/Packaging/Info.plist.template" \
+  "$APP_BUNDLE/Contents/Info.plist" \
+  "$VERSION" \
+  "$BUILD_NUMBER" \
+  "$COPYRIGHT_YEAR" <<'PY'
+import sys
+src, dst, version, build_number, year = sys.argv[1:6]
+with open(src, "r", encoding="utf-8") as f:
+    text = f.read()
+text = (
+    text.replace("__VERSION__", version)
+    .replace("__BUILD_NUMBER__", build_number)
+    .replace("__COPYRIGHT_YEAR__", year)
+)
+with open(dst, "w", encoding="utf-8") as f:
+    f.write(text)
+PY
 
+plutil -lint "$APP_BUNDLE/Contents/Info.plist" >/dev/null
+xattr -cr "$APP_BUNDLE"
+
+# Sign nested executable first, then the outer .app bundle (inside-out; avoids deprecated --deep).
 if [ -n "${MACOS_SIGNING_IDENTITY:-}" ]; then
-  echo "Signing app bundle with Developer ID identity..."
-  codesign --force --deep --options runtime --timestamp \
-    --entitlements "$ROOT_DIR/macos/Packaging/TeleporterStudio.entitlements" \
+  echo "Signing app bundle inside-out with Developer ID identity..."
+  codesign --force --options runtime --timestamp \
+    --entitlements "$ENTITLEMENTS_PATH" \
+    --sign "$MACOS_SIGNING_IDENTITY" \
+    "$APP_BUNDLE/Contents/MacOS/TeleporterStudio"
+  codesign --force --options runtime --timestamp \
+    --entitlements "$ENTITLEMENTS_PATH" \
     --sign "$MACOS_SIGNING_IDENTITY" \
     "$APP_BUNDLE"
 else
-  echo "MACOS_SIGNING_IDENTITY unset; applying ad-hoc signature..."
-  codesign --force --deep --sign - "$APP_BUNDLE"
+  echo "MACOS_SIGNING_IDENTITY unset; applying inside-out ad-hoc signature..."
+  codesign --force --entitlements "$ENTITLEMENTS_PATH" --sign - \
+    "$APP_BUNDLE/Contents/MacOS/TeleporterStudio"
+  codesign --force --entitlements "$ENTITLEMENTS_PATH" --sign - \
+    "$APP_BUNDLE"
 fi
 
-codesign --verify --deep --strict "$APP_BUNDLE"
+codesign --verify --strict --verbose=2 "$APP_BUNDLE/Contents/MacOS/TeleporterStudio"
+codesign --verify --strict --verbose=2 "$APP_BUNDLE"
 
 ln -s /Applications "$WORK_DIR/dmg-stage/Applications"
 

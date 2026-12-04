@@ -8,6 +8,8 @@
     <string>Teleporter Studio</string>
     <key>CFBundleExecutable</key>
     <string>TeleporterStudio</string>
+    <key>CFBundleIconFile</key>
+    <string>AppIcon</string>
     <key>CFBundleIdentifier</key>
     <string>studio.teleporter.app</string>
     <key>CFBundleInfoDictionaryVersion</key>
@@ -20,11 +22,24 @@
     <string>__VERSION__</string>
     <key>CFBundleVersion</key>
     <string>__BUILD_NUMBER__</string>
+    <key>LSApplicationCategoryType</key>
+    <string>public.app-category.utilities</string>
     <key>LSMinimumSystemVersion</key>
     <string>14.0</string>
+    <key>NSAppTransportSecurity</key>
+    <dict>
+        <key>NSAllowsArbitraryLoads</key>
+        <false/>
+        <key>NSAllowsLocalNetworking</key>
+        <true/>
+    </dict>
     <key>NSHighResolutionCapable</key>
     <true/>
+    <key>NSHumanReadableCopyright</key>
+    <string>Copyright © __COPYRIGHT_YEAR__ Teleporter Studio. All rights reserved.</string>
     <key>NSPrincipalClass</key>
     <string>NSApplication</string>
+    <key>NSSupportsAutomaticGraphicsSwitching</key>
+    <true/>
 </dict>
 </plist>

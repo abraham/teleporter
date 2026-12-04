@@ -1,4 +1,5 @@
 import Foundation
+import os
 
 public struct ADBProcessResult: Equatable, Sendable {
     public let exitCode: Int32
@@ -16,14 +17,65 @@ public protocol ADBExecuting: Sendable {
     func run(arguments: [String]) async throws -> ADBProcessResult
 }
 
+private final class ProcessLifecycleBox: Sendable {
+    private struct State {
+        var process: Process?
+        var isCancelled = false
+        var isTimedOut = false
+    }
+
+    private let state = OSAllocatedUnfairLock(initialState: State())
+
+    func attach(_ process: Process) -> Bool {
+        state.withLock { s in
+            if s.isCancelled {
+                return false
+            }
+            s.process = process
+            return true
+        }
+    }
+
+    func cancel() {
+        let proc: Process? = state.withLock { s in
+            s.isCancelled = true
+            return s.process
+        }
+        if let proc, proc.isRunning {
+            proc.terminate()
+        }
+    }
+
+    func markTimedOut() {
+        let proc: Process? = state.withLock { s in
+            guard !s.isCancelled else { return nil }
+            s.isTimedOut = true
+            return s.process
+        }
+        if let proc, proc.isRunning {
+            proc.terminate()
+        }
+    }
+
+    var isCancelled: Bool {
+        state.withLock { $0.isCancelled }
+    }
+
+    var isTimedOut: Bool {
+        state.withLock { $0.isTimedOut }
+    }
+}
+
 /// Safe `Foundation.Process` runner for `adb` that passes explicit `[String]` argument arrays
-/// (never `/bin/sh -c`) and drains stdout/stderr concurrently to avoid pipe-buffer deadlocks
-/// on large outputs like `dumpsys package packages`.
+/// (never `/bin/sh -c`), drains stdout/stderr concurrently to avoid pipe-buffer deadlocks,
+/// honors Swift Task cancellation, and enforces a per-command timeout.
 public struct ADBProcessRunner: ADBExecuting {
     private let overrideADBPath: String?
+    private let timeoutSeconds: TimeInterval
 
-    public init(overrideADBPath: String? = nil) {
+    public init(overrideADBPath: String? = nil, timeoutSeconds: TimeInterval = 120) {
         self.overrideADBPath = overrideADBPath
+        self.timeoutSeconds = max(1, timeoutSeconds)
     }
 
     public func resolveADBPath() throws -> String {
@@ -34,57 +86,89 @@ public struct ADBProcessRunner: ADBExecuting {
     }
 
     public func run(arguments: [String]) async throws -> ADBProcessResult {
+        try Task.checkCancellation()
         let adbPath = try resolveADBPath()
+        let timeout = timeoutSeconds
+        let lifecycle = ProcessLifecycleBox()
 
-        return try await withCheckedThrowingContinuation { continuation in
-            DispatchQueue.global(qos: .userInitiated).async {
-                let process = Process()
-                process.executableURL = URL(fileURLWithPath: adbPath)
-                process.arguments = arguments
-
-                let stdoutPipe = Pipe()
-                let stderrPipe = Pipe()
-                process.standardOutput = stdoutPipe
-                process.standardError = stderrPipe
-
-                do {
-                    try process.run()
-                } catch {
-                    continuation.resume(throwing: ADBError.processLaunchFailed(error.localizedDescription))
-                    return
-                }
-
-                // Drain stdout and stderr concurrently so large dumpsys outputs never fill the 64 KB pipe buffer.
-                final class DataBox: @unchecked Sendable {
-                    var data = Data()
-                }
-                let outBox = DataBox()
-                let errBox = DataBox()
-                let group = DispatchGroup()
-
-                group.enter()
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
                 DispatchQueue.global(qos: .userInitiated).async {
-                    outBox.data = (try? stdoutPipe.fileHandleForReading.readToEnd()) ?? Data()
-                    group.leave()
+                    let process = Process()
+                    process.executableURL = URL(fileURLWithPath: adbPath)
+                    process.arguments = arguments
+
+                    let stdoutPipe = Pipe()
+                    let stderrPipe = Pipe()
+                    process.standardOutput = stdoutPipe
+                    process.standardError = stderrPipe
+
+                    guard lifecycle.attach(process) else {
+                        continuation.resume(throwing: CancellationError())
+                        return
+                    }
+
+                    do {
+                        try process.run()
+                    } catch {
+                        continuation.resume(throwing: ADBError.processLaunchFailed(error.localizedDescription))
+                        return
+                    }
+
+                    let timeoutItem = DispatchWorkItem {
+                        lifecycle.markTimedOut()
+                    }
+                    DispatchQueue.global(qos: .utility).asyncAfter(
+                        deadline: .now() + timeout,
+                        execute: timeoutItem
+                    )
+
+                    // Drain stdout and stderr concurrently so large dumpsys outputs never fill the 64 KB pipe buffer.
+                    final class DataBox: @unchecked Sendable {
+                        var data = Data()
+                    }
+                    let outBox = DataBox()
+                    let errBox = DataBox()
+                    let group = DispatchGroup()
+
+                    group.enter()
+                    DispatchQueue.global(qos: .userInitiated).async {
+                        outBox.data = (try? stdoutPipe.fileHandleForReading.readToEnd()) ?? Data()
+                        try? stdoutPipe.fileHandleForReading.close()
+                        group.leave()
+                    }
+
+                    group.enter()
+                    DispatchQueue.global(qos: .userInitiated).async {
+                        errBox.data = (try? stderrPipe.fileHandleForReading.readToEnd()) ?? Data()
+                        try? stderrPipe.fileHandleForReading.close()
+                        group.leave()
+                    }
+
+                    process.waitUntilExit()
+                    timeoutItem.cancel()
+                    group.wait()
+
+                    if lifecycle.isCancelled {
+                        continuation.resume(throwing: CancellationError())
+                        return
+                    }
+                    if lifecycle.isTimedOut {
+                        continuation.resume(throwing: ADBError.timedOut(arguments: arguments, seconds: Int(timeout)))
+                        return
+                    }
+
+                    let stdout = String(data: outBox.data, encoding: .utf8) ?? ""
+                    let stderr = String(data: errBox.data, encoding: .utf8) ?? ""
+                    continuation.resume(returning: ADBProcessResult(
+                        exitCode: process.terminationStatus,
+                        stdout: stdout,
+                        stderr: stderr
+                    ))
                 }
-
-                group.enter()
-                DispatchQueue.global(qos: .userInitiated).async {
-                    errBox.data = (try? stderrPipe.fileHandleForReading.readToEnd()) ?? Data()
-                    group.leave()
-                }
-
-                process.waitUntilExit()
-                group.wait()
-
-                let stdout = String(data: outBox.data, encoding: .utf8) ?? ""
-                let stderr = String(data: errBox.data, encoding: .utf8) ?? ""
-                continuation.resume(returning: ADBProcessResult(
-                    exitCode: process.terminationStatus,
-                    stdout: stdout,
-                    stderr: stderr
-                ))
             }
+        } onCancel: {
+            lifecycle.cancel()
         }
     }
 }
@@ -168,7 +252,22 @@ public struct ADBDeviceTracker: Sendable {
                     return
                 }
 
+                // Drain stderr in the background so verbose adb warnings never fill the pipe buffer.
+                let stderrHandle = stderrPipe.fileHandleForReading
+                DispatchQueue.global(qos: .utility).async {
+                    _ = try? stderrHandle.readToEnd()
+                    try? stderrHandle.close()
+                }
+
                 let handle = stdoutPipe.fileHandleForReading
+                defer {
+                    try? handle.close()
+                    if process.isRunning {
+                        process.terminate()
+                    }
+                    process.waitUntilExit()
+                }
+
                 var decoder = ADBTrackDevicesFrameDecoder()
                 do {
                     while let chunk = try handle.read(upToCount: 4096), !chunk.isEmpty {

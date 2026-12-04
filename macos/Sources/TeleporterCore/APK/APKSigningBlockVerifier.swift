@@ -10,6 +10,7 @@ public enum APKSignatureError: Error, Equatable, Sendable {
     case unsupportedSignatureAlgorithm(UInt32)
     case invalidCertificate
     case signatureVerificationFailed(String)
+    case invalidProofOfRotation(String)
     case digestMismatch(algorithmID: UInt32)
     case noMatchingDigest
     case sdkRangeMismatch
@@ -303,10 +304,16 @@ public enum APKSigningBlockVerifier {
             let leafFingerprint = sha256Hex(leafCertDER)
             signerFingerprints.append(leafFingerprint)
 
-            // 3. Optional v3 proof-of-rotation past signers.
+            // 3. Optional v3 proof-of-rotation past signers (cryptographically verified lineage).
             if schemeVersion == 3, !sd.isAtEnd {
                 let attrsBytes = try sd.readLengthPrefixedData()
-                pastFingerprints.append(contentsOf: parseV3PastSigners(from: attrsBytes, excluding: leafFingerprint))
+                let verifiedPast = try verifyV3ProofOfRotation(
+                    from: attrsBytes,
+                    currentLeafCertDER: leafCertDER
+                )
+                for fp in verifiedPast where !pastFingerprints.contains(fp) {
+                    pastFingerprints.append(fp)
+                }
             }
         }
 
@@ -321,30 +328,117 @@ public enum APKSigningBlockVerifier {
         )
     }
 
-    private static func parseV3PastSigners(from attributesData: Data, excluding currentLeaf: String) -> [String] {
+    /// Cryptographically verifies the APK Signature Scheme v3 `proof-of-rotation` attribute (`0x3BA06F8C`).
+    ///
+    /// Matches AOSP `ApkSigningBlockUtils.verifyProofOfRotationStruct` + `ApkSignatureSchemeV3Verifier`:
+    /// - Rejects duplicate or malformed proof-of-rotation records.
+    /// - Verifies each level's signature over `signedData` using the previous level's public key
+    ///   and confirms algorithm ID continuity.
+    /// - Rejects duplicate certificates and verifies the terminal certificate equals `currentLeafCertDER`.
+    /// - Returns SHA-256 fingerprints of all verified predecessor certificates (excluding the terminal leaf).
+    static func verifyV3ProofOfRotation(
+        from attributesData: Data,
+        currentLeafCertDER: Data
+    ) throws -> [String] {
         var reader = ByteReader(attributesData)
-        var past: [String] = []
+        var verifiedPastFingerprints: [String]?
+
         while !reader.isAtEnd {
-            guard let attr = try? reader.readLengthPrefixedData() else { break }
+            let attr = try reader.readLengthPrefixedData()
             var ar = ByteReader(attr)
-            guard let attrID = try? ar.readUInt32(), attrID == v3ProofOfRotationAttrID else { continue }
-            guard let version = try? ar.readUInt32(), version == 1 else { continue }
-            guard let levelsData = try? ar.readLengthPrefixedData() else { continue }
-            var lr = ByteReader(levelsData)
-            while !lr.isAtEnd {
-                guard let level = try? lr.readLengthPrefixedData() else { break }
-                var levelReader = ByteReader(level)
-                guard let signedNode = try? levelReader.readLengthPrefixedData() else { break }
-                var nodeReader = ByteReader(signedNode)
-                if let certDER = try? nodeReader.readLengthPrefixedData() {
-                    let fp = sha256Hex(certDER)
-                    if fp != currentLeaf && !past.contains(fp) {
-                        past.append(fp)
+            let attrID = try ar.readUInt32()
+            guard attrID == v3ProofOfRotationAttrID else { continue }
+
+            guard verifiedPastFingerprints == nil else {
+                throw APKSignatureError.invalidProofOfRotation("Encountered multiple proof-of-rotation records")
+            }
+
+            let version = try ar.readUInt32()
+            guard version == 1 else {
+                throw APKSignatureError.invalidProofOfRotation("Unsupported proof-of-rotation version \(version)")
+            }
+
+            var levelCount = 0
+            var lastPublicKey: SecKey?
+            var lastSigAlgorithmID: UInt32 = 0
+            var seenCerts: Set<Data> = []
+            var lineageCerts: [Data] = []
+
+            while !ar.isAtEnd {
+                levelCount += 1
+                let levelData = try ar.readLengthPrefixedData()
+                var levelReader = ByteReader(levelData)
+
+                let signedNode = try levelReader.readLengthPrefixedData()
+                _ = try levelReader.readUInt32() // flags
+                let nextSigAlgorithmID = try levelReader.readUInt32()
+                let signature = try levelReader.readLengthPrefixedData()
+                guard levelReader.isAtEnd else {
+                    throw APKSignatureError.invalidProofOfRotation("Trailing data in proof-of-rotation level #\(levelCount)")
+                }
+
+                if let prevPublicKey = lastPublicKey {
+                    guard let alg = SupportedAlgorithm(id: lastSigAlgorithmID) else {
+                        throw APKSignatureError.unsupportedSignatureAlgorithm(lastSigAlgorithmID)
+                    }
+                    var cfError: Unmanaged<CFError>?
+                    let ok = SecKeyVerifySignature(
+                        prevPublicKey,
+                        alg.secKeyAlgorithm,
+                        signedNode as CFData,
+                        signature as CFData,
+                        &cfError
+                    )
+                    guard ok else {
+                        let reason = cfError?.takeRetainedValue().localizedDescription ?? "SecKeyVerifySignature failed"
+                        throw APKSignatureError.invalidProofOfRotation(
+                            "Signature verification failed at lineage level #\(levelCount): \(reason)"
+                        )
                     }
                 }
+
+                var nodeReader = ByteReader(signedNode)
+                let certDER = try nodeReader.readLengthPrefixedData()
+                let signedSigAlgorithmID = try nodeReader.readUInt32()
+                guard nodeReader.isAtEnd else {
+                    throw APKSignatureError.invalidProofOfRotation("Trailing data in signed node at level #\(levelCount)")
+                }
+
+                if lastPublicKey != nil, signedSigAlgorithmID != lastSigAlgorithmID {
+                    throw APKSignatureError.invalidProofOfRotation(
+                        "Signing algorithm ID mismatch at lineage level #\(levelCount)"
+                    )
+                }
+
+                guard let secCert = SecCertificateCreateWithData(nil, certDER as CFData),
+                      let publicKey = SecCertificateCopyKey(secCert) else {
+                    throw APKSignatureError.invalidCertificate
+                }
+
+                guard seenCerts.insert(certDER).inserted else {
+                    throw APKSignatureError.invalidProofOfRotation(
+                        "Duplicate certificate in proof-of-rotation at level #\(levelCount)"
+                    )
+                }
+
+                lineageCerts.append(certDER)
+                lastPublicKey = publicKey
+                lastSigAlgorithmID = nextSigAlgorithmID
             }
+
+            guard !lineageCerts.isEmpty else {
+                throw APKSignatureError.invalidProofOfRotation("Empty proof-of-rotation lineage")
+            }
+            guard lineageCerts.last == currentLeafCertDER else {
+                throw APKSignatureError.invalidProofOfRotation(
+                    "Terminal certificate in proof-of-rotation does not match APK signing certificate"
+                )
+            }
+
+            verifiedPastFingerprints = lineageCerts.dropLast().map(sha256Hex)
         }
-        return past
+
+        return verifiedPastFingerprints ?? []
     }
 
     /// Computes the APK Signature Scheme v2/v3 1 MiB chunked Merkle-root digest over:
@@ -358,16 +452,17 @@ public enum APKSigningBlockVerifier {
         eocdOffset: Int,
         useSHA512: Bool
     ) -> Data {
-        var patchedEOCD = apkData.subdata(in: eocdOffset..<apkData.count)
+        var patchedEOCD = Data(apkData[eocdOffset..<apkData.count])
         let patchedOffset = UInt32(signingBlockOffset)
         patchedEOCD[16] = UInt8(patchedOffset & 0xFF)
         patchedEOCD[17] = UInt8((patchedOffset >> 8) & 0xFF)
         patchedEOCD[18] = UInt8((patchedOffset >> 16) & 0xFF)
         patchedEOCD[19] = UInt8((patchedOffset >> 24) & 0xFF)
 
+        // Use zero-copy Data slices over the (potentially memory-mapped) APK buffer.
         let sections: [Data] = [
-            apkData.subdata(in: 0..<signingBlockOffset),
-            apkData.subdata(in: cdOffset..<eocdOffset),
+            apkData[0..<signingBlockOffset],
+            apkData[cdOffset..<eocdOffset],
             patchedEOCD,
         ]
 
@@ -376,10 +471,10 @@ public enum APKSigningBlockVerifier {
 
         for section in sections {
             if section.isEmpty { continue }
-            var offset = 0
-            while offset < section.count {
-                let end = min(offset + chunkSize, section.count)
-                let slice = section.subdata(in: offset..<end)
+            var cursor = section.startIndex
+            while cursor < section.endIndex {
+                let end = min(cursor + chunkSize, section.endIndex)
+                let slice = section[cursor..<end]
                 let len = UInt32(slice.count)
 
                 var prefix = Data(capacity: 5)
@@ -402,7 +497,7 @@ public enum APKSigningBlockVerifier {
                 }
 
                 totalChunks += 1
-                offset = end
+                cursor = end
             }
         }
 

@@ -1,5 +1,8 @@
+import CryptoKit
 import Foundation
+import Security
 import Testing
+import zlib
 @testable import TeleporterCore
 
 private struct APKFixtureManifest: Decodable {
@@ -309,6 +312,323 @@ struct APKInspectorTests {
             }
         }
         return crc ^ 0xFFFF_FFFF
+    }
+
+    @Test("APKSigningBlockVerifier cryptographically verifies v3 proof-of-rotation lineage and rejects forgeries")
+    func verifyV3ProofOfRotationChainAndRejectForgeries() throws {
+        let (keyA, certA) = try generateSelfSignedECP256Identity(commonName: "Signer A", serial: 1)
+        let (keyB, certB) = try generateSelfSignedECP256Identity(commonName: "Signer B", serial: 2)
+        let (keyC, certC) = try generateSelfSignedECP256Identity(commonName: "Signer C", serial: 3)
+        let fpA = SHA256.hash(data: certA).map { String(format: "%02X", $0) }.joined()
+
+        let ecdsaSha256AlgID: UInt32 = 0x0201
+        let ecdsaSha512AlgID: UInt32 = 0x0202
+
+        // 1. Valid 2-level rotation: Cert A signs rotation to Cert B (APK leaf signer).
+        let validAttrs = try buildProofOfRotationAttribute(levels: [
+            (certDER: certA, signedAlgID: 0, flags: 31, nextAlgID: ecdsaSha256AlgID, signerKey: nil),
+            (certDER: certB, signedAlgID: ecdsaSha256AlgID, flags: 31, nextAlgID: 0, signerKey: keyA),
+        ])
+        let pastSigners = try APKSigningBlockVerifier.verifyV3ProofOfRotation(
+            from: validAttrs,
+            currentLeafCertDER: certB
+        )
+        #expect(pastSigners == [fpA])
+
+        // 2. Forged lineage: attacker claims Cert A rotated to Cert B, but signs level 2 with attacker's key B.
+        let forgedAttrs = try buildProofOfRotationAttribute(levels: [
+            (certDER: certA, signedAlgID: 0, flags: 31, nextAlgID: ecdsaSha256AlgID, signerKey: nil),
+            (certDER: certB, signedAlgID: ecdsaSha256AlgID, flags: 31, nextAlgID: 0, signerKey: keyB),
+        ])
+        do {
+            _ = try APKSigningBlockVerifier.verifyV3ProofOfRotation(from: forgedAttrs, currentLeafCertDER: certB)
+            Issue.record("Expected invalidProofOfRotation for forged rotation signature")
+        } catch let error as APKSignatureError {
+            guard case .invalidProofOfRotation = error else {
+                Issue.record("Expected .invalidProofOfRotation, got \(error)")
+                return
+            }
+        }
+
+        // 3. Algorithm ID mismatch between level 1 nextAlgID and level 2 signedAlgID.
+        let algMismatchAttrs = try buildProofOfRotationAttribute(levels: [
+            (certDER: certA, signedAlgID: 0, flags: 31, nextAlgID: ecdsaSha256AlgID, signerKey: nil),
+            (certDER: certB, signedAlgID: ecdsaSha512AlgID, flags: 31, nextAlgID: 0, signerKey: keyA),
+        ])
+        do {
+            _ = try APKSigningBlockVerifier.verifyV3ProofOfRotation(from: algMismatchAttrs, currentLeafCertDER: certB)
+            Issue.record("Expected invalidProofOfRotation for algorithm ID mismatch")
+        } catch let error as APKSignatureError {
+            guard case .invalidProofOfRotation = error else {
+                Issue.record("Expected .invalidProofOfRotation, got \(error)")
+                return
+            }
+        }
+
+        // 4. Terminal cert in lineage does not match APK leaf signer (Cert C instead of Cert B).
+        do {
+            _ = try APKSigningBlockVerifier.verifyV3ProofOfRotation(from: validAttrs, currentLeafCertDER: certC)
+            Issue.record("Expected invalidProofOfRotation when terminal cert != APK leaf cert")
+        } catch let error as APKSignatureError {
+            guard case .invalidProofOfRotation = error else {
+                Issue.record("Expected .invalidProofOfRotation, got \(error)")
+                return
+            }
+        }
+
+        // 5. Duplicate certificate in lineage is rejected.
+        let duplicateCertAttrs = try buildProofOfRotationAttribute(levels: [
+            (certDER: certA, signedAlgID: 0, flags: 31, nextAlgID: ecdsaSha256AlgID, signerKey: nil),
+            (certDER: certA, signedAlgID: ecdsaSha256AlgID, flags: 31, nextAlgID: 0, signerKey: keyA),
+        ])
+        do {
+            _ = try APKSigningBlockVerifier.verifyV3ProofOfRotation(from: duplicateCertAttrs, currentLeafCertDER: certA)
+            Issue.record("Expected invalidProofOfRotation for duplicate certificate")
+        } catch let error as APKSignatureError {
+            guard case .invalidProofOfRotation = error else {
+                Issue.record("Expected .invalidProofOfRotation, got \(error)")
+                return
+            }
+        }
+
+        // 6. Duplicate proof-of-rotation attributes are rejected.
+        var duplicatedAttrs = validAttrs
+        duplicatedAttrs.append(validAttrs)
+        do {
+            _ = try APKSigningBlockVerifier.verifyV3ProofOfRotation(from: duplicatedAttrs, currentLeafCertDER: certB)
+            Issue.record("Expected invalidProofOfRotation for duplicate proof-of-rotation attribute")
+        } catch let error as APKSignatureError {
+            guard case .invalidProofOfRotation = error else {
+                Issue.record("Expected .invalidProofOfRotation, got \(error)")
+                return
+            }
+        }
+        _ = keyC // suppress unused binding
+    }
+
+    @Test("ZIPArchive enforces maxUncompressedSize on declared headers and mid-stream deflate bombs")
+    func zipArchiveEnforcesMaxUncompressedSizeAndBlocksDeflateBombs() throws {
+        // 1. Declared header size exceeding maxUncompressedSize is rejected immediately before allocation.
+        let smallPayload = Data(repeating: 0x41, count: 1024)
+        let storedZIP = makeMinimalStoredZIP(entries: [("payload.bin", smallPayload)])
+        let storedArchive = try ZIPArchive(data: storedZIP)
+        #expect(throws: ZIPArchiveError.entryTooLarge(name: "payload.bin", size: 1024, maxAllowed: 512)) {
+            _ = try storedArchive.extractData(named: "payload.bin", maxUncompressedSize: 512)
+        }
+
+        // 2. Deflate bomb: header lies (claims 16 bytes), while compressed stream actually inflates to 256 KiB.
+        let hugeZeros = Data(repeating: 0, count: 256 * 1024)
+        let deflatedZeros = try rawDeflate(hugeZeros)
+        #expect(deflatedZeros.count < 4096)
+
+        let bombZIP = makeDeflatedZIPWithCustomHeaderSize(
+            name: "bomb.bin",
+            compressed: deflatedZeros,
+            declaredUncompressedSize: 16,
+            crc32: crc32Value(hugeZeros)
+        )
+        let bombArchive = try ZIPArchive(data: bombZIP)
+        do {
+            _ = try bombArchive.extractData(named: "bomb.bin", maxUncompressedSize: 32 * 1024)
+            Issue.record("Expected entryTooLarge for deflate bomb")
+        } catch let error as ZIPArchiveError {
+            guard case let .entryTooLarge(name, _, maxAllowed) = error else {
+                Issue.record("Expected .entryTooLarge, got \(error)")
+                return
+            }
+            #expect(name == "bomb.bin")
+            #expect(maxAllowed == 32 * 1024)
+        }
+    }
+
+    private func rawDeflate(_ input: Data) throws -> Data {
+        var stream = z_stream()
+        let initStatus = deflateInit2_(
+            &stream,
+            Z_BEST_COMPRESSION,
+            Z_DEFLATED,
+            -MAX_WBITS,
+            8,
+            Z_DEFAULT_STRATEGY,
+            ZLIB_VERSION,
+            Int32(MemoryLayout<z_stream>.size)
+        )
+        #expect(initStatus == Z_OK)
+        defer { deflateEnd(&stream) }
+
+        let outputCapacity = input.count + 1024
+        var output = Data(count: outputCapacity)
+        let produced: Int = input.withUnsafeBytes { rawIn in
+            output.withUnsafeMutableBytes { rawOut in
+                stream.next_in = UnsafeMutablePointer(mutating: rawIn.bindMemory(to: Bytef.self).baseAddress!)
+                stream.avail_in = uInt(input.count)
+                stream.next_out = rawOut.bindMemory(to: Bytef.self).baseAddress!
+                stream.avail_out = uInt(outputCapacity)
+                let status = deflate(&stream, Z_FINISH)
+                #expect(status == Z_STREAM_END)
+                return Int(stream.total_out)
+            }
+        }
+        output.count = produced
+        return output
+    }
+
+    private func makeDeflatedZIPWithCustomHeaderSize(
+        name: String,
+        compressed: Data,
+        declaredUncompressedSize: UInt32,
+        crc32: UInt32
+    ) -> Data {
+        let nameData = Data(name.utf8)
+        var out = Data()
+        appendU32(&out, 0x0403_4b50)
+        appendU16(&out, 20); appendU16(&out, 0); appendU16(&out, 8); appendU16(&out, 0); appendU16(&out, 0)
+        appendU32(&out, crc32); appendU32(&out, UInt32(compressed.count)); appendU32(&out, declaredUncompressedSize)
+        appendU16(&out, UInt16(nameData.count)); appendU16(&out, 0)
+        out.append(nameData); out.append(compressed)
+
+        let cdOffset = UInt32(out.count)
+        var cd = Data()
+        appendU32(&cd, 0x0201_4b50)
+        appendU16(&cd, 20); appendU16(&cd, 20); appendU16(&cd, 0); appendU16(&cd, 8); appendU16(&cd, 0); appendU16(&cd, 0)
+        appendU32(&cd, crc32); appendU32(&cd, UInt32(compressed.count)); appendU32(&cd, declaredUncompressedSize)
+        appendU16(&cd, UInt16(nameData.count)); appendU16(&cd, 0); appendU16(&cd, 0); appendU16(&cd, 0); appendU16(&cd, 0)
+        appendU32(&cd, 0); appendU32(&cd, 0)
+        cd.append(nameData)
+
+        out.append(cd)
+        appendU32(&out, 0x0605_4b50)
+        appendU16(&out, 0); appendU16(&out, 0)
+        appendU16(&out, 1); appendU16(&out, 1)
+        appendU32(&out, UInt32(cd.count)); appendU32(&out, cdOffset); appendU16(&out, 0)
+        return out
+    }
+
+    private func buildProofOfRotationAttribute(
+        levels: [(certDER: Data, signedAlgID: UInt32, flags: UInt32, nextAlgID: UInt32, signerKey: SecKey?)]
+    ) throws -> Data {
+        var porBody = Data()
+        appendU32(&porBody, 1) // version = 1
+
+        for level in levels {
+            var signedNode = Data()
+            appendLengthPrefixed(&signedNode, level.certDER)
+            appendU32(&signedNode, level.signedAlgID)
+
+            let signature: Data
+            if let signerKey = level.signerKey {
+                var cfError: Unmanaged<CFError>?
+                guard let sig = SecKeyCreateSignature(
+                    signerKey,
+                    .ecdsaSignatureMessageX962SHA256,
+                    signedNode as CFData,
+                    &cfError
+                ) as Data? else {
+                    throw cfError!.takeRetainedValue() as Error
+                }
+                signature = sig
+            } else {
+                signature = Data()
+            }
+
+            var levelBytes = Data()
+            appendLengthPrefixed(&levelBytes, signedNode)
+            appendU32(&levelBytes, level.flags)
+            appendU32(&levelBytes, level.nextAlgID)
+            appendLengthPrefixed(&levelBytes, signature)
+            appendLengthPrefixed(&porBody, levelBytes)
+        }
+
+        var attr = Data()
+        appendU32(&attr, 0x3BA0_6F8C)
+        attr.append(porBody)
+
+        var attrsSeq = Data()
+        appendLengthPrefixed(&attrsSeq, attr)
+        return attrsSeq
+    }
+
+    private func generateSelfSignedECP256Identity(commonName: String, serial: UInt8) throws -> (SecKey, Data) {
+        let keyAttrs: [CFString: Any] = [
+            kSecAttrKeyType: kSecAttrKeyTypeECSECPrimeRandom,
+            kSecAttrKeySizeInBits: 256,
+        ]
+        var cfError: Unmanaged<CFError>?
+        guard let privateKey = SecKeyCreateRandomKey(keyAttrs as CFDictionary, &cfError),
+              let publicKey = SecKeyCopyPublicKey(privateKey),
+              let rawPubKey = SecKeyCopyExternalRepresentation(publicKey, &cfError) as Data? else {
+            throw cfError!.takeRetainedValue() as Error
+        }
+
+        func derLength(_ count: Int) -> Data {
+            if count < 0x80 { return Data([UInt8(count)]) }
+            if count < 0x100 { return Data([0x81, UInt8(count)]) }
+            return Data([0x82, UInt8((count >> 8) & 0xFF), UInt8(count & 0xFF)])
+        }
+        func derTLV(_ tag: UInt8, _ value: Data) -> Data {
+            var d = Data([tag])
+            d.append(derLength(value.count))
+            d.append(value)
+            return d
+        }
+
+        let ecdsaSha256Alg = Data([0x30, 0x0A, 0x06, 0x08, 0x2A, 0x86, 0x48, 0xCE, 0x3D, 0x04, 0x03, 0x02])
+        let ecPubKeyAlg = Data([
+            0x30, 0x13,
+            0x06, 0x07, 0x2A, 0x86, 0x48, 0xCE, 0x3D, 0x02, 0x01,
+            0x06, 0x08, 0x2A, 0x86, 0x48, 0xCE, 0x3D, 0x03, 0x01, 0x07,
+        ])
+        var pubBitString = Data([0x00])
+        pubBitString.append(rawPubKey)
+        var spkiBody = Data()
+        spkiBody.append(ecPubKeyAlg)
+        spkiBody.append(derTLV(0x03, pubBitString))
+        let spki = derTLV(0x30, spkiBody)
+
+        let cnOID = Data([0x06, 0x03, 0x55, 0x04, 0x03])
+        var rdnBody = Data()
+        rdnBody.append(cnOID)
+        rdnBody.append(derTLV(0x0C, Data(commonName.utf8)))
+        let name = derTLV(0x30, derTLV(0x31, derTLV(0x30, rdnBody)))
+
+        var validityBody = Data()
+        validityBody.append(derTLV(0x17, Data("250101000000Z".utf8)))
+        validityBody.append(derTLV(0x17, Data("350101000000Z".utf8)))
+        let validity = derTLV(0x30, validityBody)
+
+        var tbsBody = Data()
+        tbsBody.append(Data([0xA0, 0x03, 0x02, 0x01, 0x02])) // v3
+        tbsBody.append(derTLV(0x02, Data([serial])))
+        tbsBody.append(ecdsaSha256Alg)
+        tbsBody.append(name)
+        tbsBody.append(validity)
+        tbsBody.append(name)
+        tbsBody.append(spki)
+        let tbs = derTLV(0x30, tbsBody)
+
+        guard let sig = SecKeyCreateSignature(
+            privateKey,
+            .ecdsaSignatureMessageX962SHA256,
+            tbs as CFData,
+            &cfError
+        ) as Data? else {
+            throw cfError!.takeRetainedValue() as Error
+        }
+        var sigBitString = Data([0x00])
+        sigBitString.append(sig)
+
+        var certBody = Data()
+        certBody.append(tbs)
+        certBody.append(ecdsaSha256Alg)
+        certBody.append(derTLV(0x03, sigBitString))
+        let certDER = derTLV(0x30, certBody)
+        #expect(SecCertificateCreateWithData(nil, certDER as CFData) != nil)
+        return (privateKey, certDER)
+    }
+
+    private func appendLengthPrefixed(_ data: inout Data, _ bytes: Data) {
+        appendU32(&data, UInt32(bytes.count))
+        data.append(bytes)
     }
 
     private func appendU16(_ data: inout Data, _ v: UInt16) {

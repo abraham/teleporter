@@ -1,5 +1,6 @@
 import Foundation
 import Observation
+import os
 import TeleporterCore
 
 public enum SidebarSection: String, CaseIterable, Identifiable, Hashable {
@@ -22,7 +23,34 @@ public enum SidebarSection: String, CaseIterable, Identifiable, Hashable {
     }
 }
 
-struct PendingTOFURequest: Identifiable {
+private final class OneShotContinuation<T: Sendable>: Sendable {
+    private let storage: OSAllocatedUnfairLock<CheckedContinuation<T, Never>?>
+    private let fallbackValue: T
+
+    init(_ continuation: CheckedContinuation<T, Never>, fallbackValue: T) {
+        self.storage = OSAllocatedUnfairLock(initialState: continuation)
+        self.fallbackValue = fallbackValue
+    }
+
+    @discardableResult
+    func resume(returning value: T) -> Bool {
+        let continuation = storage.withLock { stored -> CheckedContinuation<T, Never>? in
+            let current = stored
+            stored = nil
+            return current
+        }
+        guard let continuation else { return false }
+        continuation.resume(returning: value)
+        return true
+    }
+
+    deinit {
+        resume(returning: fallbackValue)
+    }
+}
+
+@MainActor
+final class PendingTOFURequest: Identifiable {
     let id = UUID()
     let displayName: String
     let packageName: String
@@ -30,15 +58,44 @@ struct PendingTOFURequest: Identifiable {
     let versionCode: Int64
     let signerSha256: String
     let signingSchemeVersion: Int
-    let resolve: @MainActor (Bool) -> Void
+
+    private let continuationBox: OneShotContinuation<Bool>
+    private var onComplete: (@MainActor (UUID) -> Void)?
+
+    init(
+        displayName: String,
+        packageName: String,
+        versionName: String,
+        versionCode: Int64,
+        signerSha256: String,
+        signingSchemeVersion: Int,
+        continuation: CheckedContinuation<Bool, Never>,
+        onComplete: @escaping @MainActor (UUID) -> Void
+    ) {
+        self.displayName = displayName
+        self.packageName = packageName
+        self.versionName = versionName
+        self.versionCode = versionCode
+        self.signerSha256 = signerSha256
+        self.signingSchemeVersion = signingSchemeVersion
+        self.continuationBox = OneShotContinuation(continuation, fallbackValue: false)
+        self.onComplete = onComplete
+    }
+
+    func resolve(_ approved: Bool) {
+        guard continuationBox.resume(returning: approved) else { return }
+        let complete = onComplete
+        onComplete = nil
+        complete?(id)
+    }
 }
 
 @MainActor
 @Observable
 final class AppState {
-    static let appVersion: String = {
-        (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "0.1.1"
-    }()
+    private static let logger = Logger(subsystem: "studio.teleporter.app", category: "AppState")
+
+    static let appVersion: String = TeleporterVersion.current()
 
     static let officialFDroidRepo = FDroidRepoConfig(
         id: "fdroid-official",
@@ -55,8 +112,9 @@ final class AppState {
     // ADB & Connected Device
     var adbOverridePath: String = UserDefaults.standard.string(forKey: "adbOverridePath") ?? "" {
         didSet {
+            guard oldValue != adbOverridePath else { return }
             UserDefaults.standard.set(adbOverridePath, forKey: "adbOverridePath")
-            refreshADBPath()
+            scheduleADBPathRefresh()
         }
     }
     var companionRepoSlug: String = UserDefaults.standard.string(forKey: "companionRepoSlug")
@@ -67,10 +125,11 @@ final class AppState {
     }
     var resolvedADBPath: String?
     var connectedDevices: [ADBDevice] = []
+    private var suppressDeviceSelectionRefresh = false
     var selectedDeviceSerial: String? {
         didSet {
-            if oldValue != selectedDeviceSerial {
-                Task { await refreshSelectedDeviceDetails() }
+            if !suppressDeviceSelectionRefresh && oldValue != selectedDeviceSerial {
+                scheduleSelectedDeviceRefresh()
             }
         }
     }
@@ -85,13 +144,22 @@ final class AppState {
     // F-Droid Catalog
     var fdroidRepos: [StoredFDroidRepo] = []
     var searchQuery: String = "" {
-        didSet { reloadCatalogApps() }
+        didSet {
+            guard oldValue != searchQuery else { return }
+            scheduleCatalogSearch(debounced: true, reloadCategories: false)
+        }
     }
     var selectedCategory: String? = nil {
-        didSet { reloadCatalogApps() }
+        didSet {
+            guard oldValue != selectedCategory else { return }
+            scheduleCatalogSearch(debounced: false, reloadCategories: false)
+        }
     }
     var selectedFDroidRepoId: String? = nil {
-        didSet { reloadCatalogApps() }
+        didSet {
+            guard oldValue != selectedFDroidRepoId else { return }
+            scheduleCatalogSearch(debounced: false, reloadCategories: true)
+        }
     }
     var categories: [String] = []
     var catalogApps: [StoredFDroidApp] = []
@@ -130,7 +198,14 @@ final class AppState {
     var showingUSBOnboarding = false
     var pendingUninstallPackage: String?
     var activeInstallStages: [String: APKInstallStage] = [:]
-    var pendingTOFURequest: PendingTOFURequest?
+    var pendingTOFURequest: PendingTOFURequest? {
+        didSet {
+            if let previous = oldValue, previous.id != pendingTOFURequest?.id {
+                previous.resolve(false)
+            }
+        }
+    }
+    private var tofuRequestQueue: [PendingTOFURequest] = []
     private var pendingReinstallAction: (() async -> Void)?
 
     var usbReadiness: USBReadinessState {
@@ -152,6 +227,9 @@ final class AppState {
     private let fdroidClient = FDroidRepoClient()
     private let tokenStore = KeychainTokenStore()
     private var deviceTrackingTask: Task<Void, Never>?
+    private var deviceRefreshTask: Task<Void, Never>?
+    private var catalogSearchTask: Task<Void, Never>?
+    private var adbPathDebounceTask: Task<Void, Never>?
 
     var selectedDevice: ADBDevice? {
         guard let serial = selectedDeviceSerial else { return connectedDevices.first }
@@ -176,17 +254,22 @@ final class AppState {
     }
 
     init() {
-        let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
-            .appendingPathComponent("studio.teleporter.app", isDirectory: true)
+        let baseAppSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+            ?? FileManager.default.temporaryDirectory
+        let appSupport = baseAppSupport.appendingPathComponent("studio.teleporter.app", isDirectory: true)
         let dbURL = appSupport.appendingPathComponent("catalog.sqlite")
 
-        let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first!
-            .appendingPathComponent("studio.teleporter.app", isDirectory: true)
+        let baseCaches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first
+            ?? FileManager.default.temporaryDirectory
+        let caches = baseCaches.appendingPathComponent("studio.teleporter.app", isDirectory: true)
 
         let database: AppDatabase
-        if let diskDB = try? AppDatabase.open(at: dbURL) {
-            database = diskDB
-        } else {
+        var dbFallbackWarning: String?
+        do {
+            database = try AppDatabase.open(at: dbURL)
+        } catch {
+            Self.logger.error("Failed to open on-disk catalog database: \(error.localizedDescription, privacy: .public)")
+            dbFallbackWarning = "Could not open catalog database on disk (\(error.localizedDescription)). Running in temporary in-memory mode; changes will not persist across relaunch."
             database = try! AppDatabase.inMemory()
         }
 
@@ -198,6 +281,28 @@ final class AppState {
         seedDefaultsIfNeeded()
         reloadAllFromStore()
         refreshTokenStatus()
+        if let dbFallbackWarning {
+            errorMessage = dbFallbackWarning
+        }
+    }
+
+    func shutdown() {
+        deviceTrackingTask?.cancel()
+        deviceTrackingTask = nil
+        deviceRefreshTask?.cancel()
+        deviceRefreshTask = nil
+        catalogSearchTask?.cancel()
+        catalogSearchTask = nil
+        adbPathDebounceTask?.cancel()
+        adbPathDebounceTask = nil
+        batchCancellation?.cancel()
+
+        pendingTOFURequest?.resolve(false)
+        let queued = tofuRequestQueue
+        tofuRequestQueue.removeAll()
+        for request in queued {
+            request.resolve(false)
+        }
     }
 
     func startMonitoringDevices() {
@@ -213,15 +318,78 @@ final class AppState {
                     guard !Task.isCancelled, let self else { break }
                     self.connectedDevices = devices
                     if self.selectedDeviceSerial == nil || !devices.contains(where: { $0.serial == self.selectedDeviceSerial }) {
+                        self.suppressDeviceSelectionRefresh = true
                         self.selectedDeviceSerial = devices.first?.serial
+                        self.suppressDeviceSelectionRefresh = false
                     }
-                    await self.refreshSelectedDeviceDetails()
+                    self.scheduleSelectedDeviceRefresh()
                 }
             } catch {
                 guard let self, !Task.isCancelled else { return }
+                Self.logger.warning("ADB device tracking stopped: \(error.localizedDescription, privacy: .public)")
                 self.connectedDevices = []
                 self.deviceProperties = nil
                 self.installedPackages = [:]
+            }
+        }
+    }
+
+    private func scheduleADBPathRefresh() {
+        adbPathDebounceTask?.cancel()
+        adbPathDebounceTask = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(250))
+            guard !Task.isCancelled, let self else { return }
+            let previous = self.resolvedADBPath
+            self.refreshADBPath()
+            if self.resolvedADBPath != previous {
+                self.startMonitoringDevices()
+            }
+        }
+    }
+
+    private func scheduleSelectedDeviceRefresh() {
+        deviceRefreshTask?.cancel()
+        deviceRefreshTask = Task { [weak self] in
+            guard let self else { return }
+            await self.refreshSelectedDeviceDetails()
+        }
+    }
+
+    private func scheduleCatalogSearch(debounced: Bool, reloadCategories: Bool) {
+        catalogSearchTask?.cancel()
+        let query = searchQuery
+        let repoId = selectedFDroidRepoId
+        let category = selectedCategory
+
+        catalogSearchTask = Task { [weak self] in
+            if debounced {
+                try? await Task.sleep(for: .milliseconds(180))
+            }
+            guard !Task.isCancelled, let self else { return }
+
+            do {
+                async let appsTask = self.store.searchFDroidAppsAsync(
+                    query: query,
+                    repoId: repoId,
+                    category: category,
+                    limit: 250
+                )
+                let fetchedApps = try await appsTask
+                let fetchedCategories: [String]? = reloadCategories
+                    ? try await self.store.listCategoriesAsync(repoId: repoId)
+                    : nil
+
+                guard !Task.isCancelled else { return }
+                self.catalogApps = fetchedApps
+                if let fetchedCategories {
+                    self.categories = fetchedCategories
+                }
+                self.reloadSelectedFDroidVersions()
+            } catch is CancellationError {
+                return
+            } catch {
+                guard !Task.isCancelled else { return }
+                self.errorMessage = "Catalog search error: \(error.localizedDescription)"
             }
         }
     }
@@ -252,6 +420,7 @@ final class AppState {
             async let pingTask = syncClient.ping(serial: device.serial)
             let resolvedProps = try await propsTask
             let resolvedPing = (try? await pingTask) ?? nil
+            guard !Task.isCancelled else { return }
             self.deviceProperties = resolvedProps
             self.companionPing = resolvedPing
 
@@ -264,10 +433,15 @@ final class AppState {
             } else {
                 resolvedPkgs = try await client.listInstalledThirdPartyPackages(serial: device.serial)
             }
+            guard !Task.isCancelled else { return }
             self.installedPackages = Dictionary(uniqueKeysWithValues: resolvedPkgs.map { ($0.packageName, $0) })
             recomputeUpdateReport()
             await refreshCompanionAvailability()
+        } catch is CancellationError {
+            return
         } catch {
+            guard !Task.isCancelled else { return }
+            Self.logger.error("Failed to inspect device: \(error.localizedDescription, privacy: .public)")
             self.errorMessage = "Failed to inspect device: \(error.localizedDescription)"
         }
     }
@@ -501,7 +675,7 @@ final class AppState {
                 let prevState = try store.fdroidSyncState(for: repo.id)
                 let result = try await fdroidClient.sync(repo: repo.config, previousState: prevState)
                 if case let .updated(index, rawV2, _) = result {
-                    try store.saveFDroidIndex(index, for: repo.id, rawIndexV2Data: rawV2)
+                    try await store.saveFDroidIndexAsync(index, for: repo.id, rawIndexV2Data: rawV2)
                     updatedCount += 1
                 }
             }
@@ -884,20 +1058,66 @@ final class AppState {
         guard case let .requiresTOFUConfirmation(pkg, vName, vCode, signer, scheme) = decision else {
             return true
         }
-        return await withCheckedContinuation { continuation in
-            pendingTOFURequest = PendingTOFURequest(
-                displayName: displayName,
-                packageName: pkg,
-                versionName: vName,
-                versionCode: vCode,
-                signerSha256: signer,
-                signingSchemeVersion: scheme,
-                resolve: { [weak self] approved in
-                    self?.pendingTOFURequest = nil
-                    continuation.resume(returning: approved)
+        guard !Task.isCancelled else { return false }
+
+        let requestIDBox = OSAllocatedUnfairLock<UUID?>(initialState: nil)
+
+        return await withTaskCancellationHandler {
+            await withCheckedContinuation { continuation in
+                let request = PendingTOFURequest(
+                    displayName: displayName,
+                    packageName: pkg,
+                    versionName: vName,
+                    versionCode: vCode,
+                    signerSha256: signer,
+                    signingSchemeVersion: scheme,
+                    continuation: continuation,
+                    onComplete: { [weak self] completedID in
+                        self?.completeTOFURequest(id: completedID)
+                    }
+                )
+                requestIDBox.withLock { $0 = request.id }
+
+                if Task.isCancelled {
+                    request.resolve(false)
+                    return
                 }
-            )
+
+                if pendingTOFURequest == nil {
+                    pendingTOFURequest = request
+                } else {
+                    tofuRequestQueue.append(request)
+                }
+            }
+        } onCancel: {
+            Task { @MainActor [weak self] in
+                guard let self, let id = requestIDBox.withLock({ $0 }) else { return }
+                self.cancelTOFURequest(id: id)
+            }
         }
+    }
+
+    private func completeTOFURequest(id: UUID) {
+        tofuRequestQueue.removeAll { $0.id == id }
+        if pendingTOFURequest?.id == id {
+            pendingTOFURequest = nil
+        }
+    }
+
+    private func cancelTOFURequest(id: UUID) {
+        if let active = pendingTOFURequest, active.id == id {
+            active.resolve(false)
+            return
+        }
+        if let index = tofuRequestQueue.firstIndex(where: { $0.id == id }) {
+            let queued = tofuRequestQueue.remove(at: index)
+            queued.resolve(false)
+        }
+    }
+
+    func promoteNextTOFURequestIfNeeded() {
+        guard pendingTOFURequest == nil, !tofuRequestQueue.isEmpty else { return }
+        pendingTOFURequest = tofuRequestQueue.removeFirst()
     }
 
     func saveGitHubToken(_ token: String) {
@@ -915,7 +1135,7 @@ final class AppState {
     }
 
     func refreshTokenStatus() {
-        hasGitHubToken = ((try? tokenStore.readToken(for: GitHubReleaseProvider.tokenAccount)) ?? nil)?.isEmpty == false
+        hasGitHubToken = tokenStore.hasToken(for: GitHubReleaseProvider.tokenAccount)
     }
 
     private func seedDefaultsIfNeeded() {

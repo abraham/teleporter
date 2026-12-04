@@ -1,5 +1,6 @@
 import CryptoKit
 import Foundation
+import os
 
 public struct APKDownloadProgress: Equatable, Sendable {
     public let bytesWritten: Int64
@@ -17,6 +18,7 @@ public struct APKDownloadProgress: Equatable, Sendable {
 }
 
 public enum APKDownloadError: Error, Equatable, Sendable {
+    case insecureURL(String)
     case httpError(url: String, statusCode: Int)
     case checksumMismatch(expected: String, actual: String)
     case emptyDownload
@@ -33,11 +35,12 @@ public protocol APKStreamingDownloader: Sendable {
     ) async throws -> String
 }
 
-/// Streaming `URLSession` APK downloader that computes SHA-256 incrementally while writing to disk.
+/// Streaming `URLSession` APK downloader that writes OS-sized chunks directly to disk
+/// and computes SHA-256 incrementally while honoring Swift Task cancellation.
 public struct URLSessionAPKDownloader: APKStreamingDownloader {
     private let session: URLSession
 
-    public init(session: URLSession = .shared) {
+    public init(session: URLSession = TeleporterURLSession.downloadSession) {
         self.session = session
     }
 
@@ -46,64 +49,202 @@ public struct URLSessionAPKDownloader: APKStreamingDownloader {
         to destinationURL: URL,
         onProgress: @escaping @Sendable (APKDownloadProgress) -> Void
     ) async throws -> String {
+        guard TeleporterURLSession.isAllowedURL(url) else {
+            throw APKDownloadError.insecureURL(url.absoluteString)
+        }
+        try Task.checkCancellation()
+
         var request = URLRequest(url: url)
         request.httpMethod = "GET"
 
-        let (asyncBytes, response) = try await session.bytes(for: request)
+        let taskBox = OSAllocatedUnfairLock<URLSessionDataTask?>(initialState: nil)
+
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                let delegate = StreamingAPKTaskDelegate(
+                    url: url,
+                    destinationURL: destinationURL,
+                    onProgress: onProgress,
+                    continuation: continuation
+                )
+                let task = session.dataTask(with: request)
+                task.delegate = delegate
+                taskBox.withLock { $0 = task }
+
+                if Task.isCancelled {
+                    task.cancel()
+                    return
+                }
+                task.resume()
+            }
+        } onCancel: {
+            let task = taskBox.withLock { $0 }
+            task?.cancel()
+        }
+    }
+}
+
+private final class StreamingAPKTaskDelegate: NSObject, URLSessionDataDelegate, @unchecked Sendable {
+    private let url: URL
+    private let destinationURL: URL
+    private let onProgress: @Sendable (APKDownloadProgress) -> Void
+    private let lock = NSLock()
+
+    private var continuation: CheckedContinuation<String, Error>?
+    private var fileHandle: FileHandle?
+    private var hasher = SHA256()
+    private var expectedLength: Int64?
+    private var totalWritten: Int64 = 0
+    private var lastReported: Int64 = 0
+    private var recordedError: Error?
+
+    init(
+        url: URL,
+        destinationURL: URL,
+        onProgress: @escaping @Sendable (APKDownloadProgress) -> Void,
+        continuation: CheckedContinuation<String, Error>
+    ) {
+        self.url = url
+        self.destinationURL = destinationURL
+        self.onProgress = onProgress
+        self.continuation = continuation
+    }
+
+    func urlSession(
+        _ session: URLSession,
+        task: URLSessionTask,
+        willPerformHTTPRedirection response: HTTPURLResponse,
+        newRequest request: URLRequest,
+        completionHandler: @escaping @Sendable (URLRequest?) -> Void
+    ) {
+        guard let nextURL = request.url, TeleporterURLSession.isAllowedURL(nextURL) else {
+            lock.lock()
+            recordedError = APKDownloadError.insecureURL(request.url?.absoluteString ?? "")
+            lock.unlock()
+            completionHandler(nil)
+            task.cancel()
+            return
+        }
+
+        var sanitized = request
+        if let originalHost = task.originalRequest?.url?.host?.lowercased(),
+           let nextHost = nextURL.host?.lowercased(),
+           originalHost != nextHost {
+            sanitized.setValue(nil, forHTTPHeaderField: "Authorization")
+        }
+        completionHandler(sanitized)
+    }
+
+    func urlSession(
+        _ session: URLSession,
+        dataTask: URLSessionDataTask,
+        didReceive response: URLResponse,
+        completionHandler: @escaping @Sendable (URLSession.ResponseDisposition) -> Void
+    ) {
         guard let http = response as? HTTPURLResponse else {
-            throw APKDownloadError.httpError(url: url.absoluteString, statusCode: -1)
+            lock.lock()
+            recordedError = APKDownloadError.httpError(url: url.absoluteString, statusCode: -1)
+            lock.unlock()
+            completionHandler(.cancel)
+            return
         }
         guard (200...299).contains(http.statusCode) else {
-            throw APKDownloadError.httpError(url: url.absoluteString, statusCode: http.statusCode)
+            lock.lock()
+            recordedError = APKDownloadError.httpError(url: url.absoluteString, statusCode: http.statusCode)
+            lock.unlock()
+            completionHandler(.cancel)
+            return
         }
 
-        let expectedLength: Int64? = http.expectedContentLength > 0 ? http.expectedContentLength : nil
-
-        let parent = destinationURL.deletingLastPathComponent()
-        try FileManager.default.createDirectory(at: parent, withIntermediateDirectories: true)
-        FileManager.default.createFile(atPath: destinationURL.path, contents: nil)
-
-        let handle: FileHandle
         do {
-            handle = try FileHandle(forWritingTo: destinationURL)
+            let parent = destinationURL.deletingLastPathComponent()
+            try FileManager.default.createDirectory(at: parent, withIntermediateDirectories: true)
+            FileManager.default.createFile(atPath: destinationURL.path, contents: nil)
+            let handle = try FileHandle(forWritingTo: destinationURL)
+            lock.lock()
+            fileHandle = handle
+            expectedLength = http.expectedContentLength > 0 ? http.expectedContentLength : nil
+            lock.unlock()
+            completionHandler(.allow)
         } catch {
-            throw APKDownloadError.fileSystemError(error.localizedDescription)
+            lock.lock()
+            recordedError = APKDownloadError.fileSystemError(error.localizedDescription)
+            lock.unlock()
+            completionHandler(.cancel)
         }
-        defer { try? handle.close() }
+    }
 
-        var hasher = SHA256()
-        var buffer = Data()
-        buffer.reserveCapacity(65_536)
-        var totalWritten: Int64 = 0
-        var lastReported: Int64 = 0
+    func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
+        guard !data.isEmpty else { return }
 
-        for try await byte in asyncBytes {
-            buffer.append(byte)
-            if buffer.count >= 65_536 {
-                try handle.write(contentsOf: buffer)
-                hasher.update(data: buffer)
-                totalWritten += Int64(buffer.count)
-                buffer.removeAll(keepingCapacity: true)
+        var progressToEmit: APKDownloadProgress?
+        var shouldCancel = false
+
+        lock.lock()
+        if recordedError == nil, let handle = fileHandle {
+            do {
+                try handle.write(contentsOf: data)
+                hasher.update(data: data)
+                totalWritten += Int64(data.count)
                 if totalWritten - lastReported >= 65_536 {
                     lastReported = totalWritten
-                    onProgress(APKDownloadProgress(bytesWritten: totalWritten, totalBytes: expectedLength))
+                    progressToEmit = APKDownloadProgress(bytesWritten: totalWritten, totalBytes: expectedLength)
                 }
+            } catch {
+                recordedError = APKDownloadError.fileSystemError(error.localizedDescription)
+                shouldCancel = true
             }
         }
+        lock.unlock()
 
-        if !buffer.isEmpty {
-            try handle.write(contentsOf: buffer)
-            hasher.update(data: buffer)
-            totalWritten += Int64(buffer.count)
+        if let progressToEmit {
+            onProgress(progressToEmit)
         }
+        if shouldCancel {
+            dataTask.cancel()
+        }
+    }
 
-        guard totalWritten > 0 else {
+    func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+        lock.lock()
+        let cont = continuation
+        continuation = nil
+        let handle = fileHandle
+        fileHandle = nil
+        let explicitError = recordedError
+        let written = totalWritten
+        let expected = expectedLength
+        let digest = (explicitError == nil && error == nil && written > 0)
+            ? hasher.finalize().map { String(format: "%02x", $0) }.joined()
+            : nil
+        lock.unlock()
+
+        try? handle?.close()
+        guard let cont else { return }
+
+        if let explicitError {
             try? FileManager.default.removeItem(at: destinationURL)
-            throw APKDownloadError.emptyDownload
+            cont.resume(throwing: explicitError)
+            return
+        }
+        if let error {
+            try? FileManager.default.removeItem(at: destinationURL)
+            let nsErr = error as NSError
+            if nsErr.domain == NSURLErrorDomain && nsErr.code == NSURLErrorCancelled {
+                cont.resume(throwing: CancellationError())
+            } else {
+                cont.resume(throwing: error)
+            }
+            return
+        }
+        guard written > 0, let digest else {
+            try? FileManager.default.removeItem(at: destinationURL)
+            cont.resume(throwing: APKDownloadError.emptyDownload)
+            return
         }
 
-        onProgress(APKDownloadProgress(bytesWritten: totalWritten, totalBytes: expectedLength ?? totalWritten))
-        return hasher.finalize().map { String(format: "%02x", $0) }.joined()
+        onProgress(APKDownloadProgress(bytesWritten: written, totalBytes: expected ?? written))
+        cont.resume(returning: digest)
     }
 }
 
@@ -126,6 +267,9 @@ public actor APKDownloadManager {
         expectedSha256: String? = nil,
         onProgress: @escaping @Sendable (APKDownloadProgress) -> Void = { _ in }
     ) async throws -> URL {
+        guard TeleporterURLSession.isAllowedURL(url) else {
+            throw APKDownloadError.insecureURL(url.absoluteString)
+        }
         try FileManager.default.createDirectory(at: cacheDirectory, withIntermediateDirectories: true)
 
         let normalizedExpected = expectedSha256?

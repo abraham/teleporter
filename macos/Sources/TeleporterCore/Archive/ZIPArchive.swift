@@ -5,6 +5,7 @@ public enum ZIPArchiveError: Error, Equatable, Sendable {
     case invalidArchive(String)
     case entryNotFound(String)
     case duplicateEntry(String)
+    case entryTooLarge(name: String, size: Int, maxAllowed: Int)
     case unsupportedCompressionMethod(UInt16)
     case decompressionFailed(Int32)
     case crcMismatch(expected: UInt32, actual: UInt32)
@@ -13,6 +14,9 @@ public enum ZIPArchiveError: Error, Equatable, Sendable {
 
 /// Read-only, bounds-checked ZIP archive reader used for F-Droid signed JARs and Android APKs.
 public struct ZIPArchive: Sendable {
+    /// Default cap on a single extracted entry's uncompressed size (128 MiB) to prevent ZIP bomb OOMs.
+    public static let defaultMaxUncompressedSize = 128 * 1024 * 1024
+
     public struct Entry: Equatable, Sendable {
         public let name: String
         public let compressionMethod: UInt16
@@ -34,9 +38,16 @@ public struct ZIPArchive: Sendable {
         let eocdOffset = try Self.findEOCDOffset(in: data)
         self.endOfCentralDirectoryOffset = eocdOffset
 
-        let totalEntries = Int(Self.readUInt16(data, at: eocdOffset + 10))
-        let cdSize = Int(Self.readUInt32(data, at: eocdOffset + 12))
-        let cdOffset = Int(Self.readUInt32(data, at: eocdOffset + 16))
+        let totalEntriesRaw = Self.readUInt16(data, at: eocdOffset + 10)
+        let cdSizeRaw = Self.readUInt32(data, at: eocdOffset + 12)
+        let cdOffsetRaw = Self.readUInt32(data, at: eocdOffset + 16)
+        guard totalEntriesRaw != 0xFFFF, cdSizeRaw != 0xFFFF_FFFF, cdOffsetRaw != 0xFFFF_FFFF else {
+            throw ZIPArchiveError.invalidArchive("ZIP64 archives are not supported")
+        }
+
+        let totalEntries = Int(totalEntriesRaw)
+        let cdSize = Int(cdSizeRaw)
+        let cdOffset = Int(cdOffsetRaw)
 
         guard cdOffset >= 0, cdSize >= 0, cdOffset + cdSize <= eocdOffset else {
             throw ZIPArchiveError.invalidArchive("Central directory bounds exceed archive size")
@@ -105,14 +116,28 @@ public struct ZIPArchive: Sendable {
         entriesByName[name]
     }
 
-    public func extractData(named name: String) throws -> Data {
+    public func extractData(
+        named name: String,
+        maxUncompressedSize: Int = ZIPArchive.defaultMaxUncompressedSize
+    ) throws -> Data {
         guard let entry = entriesByName[name] else {
             throw ZIPArchiveError.entryNotFound(name)
         }
-        return try extractData(for: entry)
+        return try extractData(for: entry, maxUncompressedSize: maxUncompressedSize)
     }
 
-    public func extractData(for entry: Entry) throws -> Data {
+    public func extractData(
+        for entry: Entry,
+        maxUncompressedSize: Int = ZIPArchive.defaultMaxUncompressedSize
+    ) throws -> Data {
+        guard entry.uncompressedSize >= 0, entry.uncompressedSize <= maxUncompressedSize else {
+            throw ZIPArchiveError.entryTooLarge(
+                name: entry.name,
+                size: entry.uncompressedSize,
+                maxAllowed: maxUncompressedSize
+            )
+        }
+
         let offset = entry.localHeaderOffset
         guard offset >= 0, offset + 30 <= centralDirectoryOffset else {
             throw ZIPArchiveError.invalidArchive("Local file header out of bounds")
@@ -135,9 +160,20 @@ public struct ZIPArchive: Sendable {
 
         switch entry.compressionMethod {
         case 0:
+            guard compressed.count <= maxUncompressedSize else {
+                throw ZIPArchiveError.entryTooLarge(
+                    name: entry.name,
+                    size: compressed.count,
+                    maxAllowed: maxUncompressedSize
+                )
+            }
             uncompressed = compressed
         case 8:
-            uncompressed = try Self.inflateRawDeflate(compressed, expectedSize: entry.uncompressedSize)
+            uncompressed = try Self.inflateRawDeflate(
+                compressed,
+                maxSize: maxUncompressedSize,
+                entryName: entry.name
+            )
         default:
             throw ZIPArchiveError.unsupportedCompressionMethod(entry.compressionMethod)
         }
@@ -170,11 +206,7 @@ public struct ZIPArchive: Sendable {
         throw ZIPArchiveError.invalidArchive("End of central directory record not found")
     }
 
-    private static func inflateRawDeflate(_ input: Data, expectedSize: Int) throws -> Data {
-        if expectedSize == 0 {
-            return Data()
-        }
-
+    private static func inflateRawDeflate(_ input: Data, maxSize: Int, entryName: String) throws -> Data {
         var stream = z_stream()
         let initStatus = inflateInit2_(&stream, -MAX_WBITS, ZLIB_VERSION, Int32(MemoryLayout<z_stream>.size))
         guard initStatus == Z_OK else {
@@ -182,26 +214,57 @@ public struct ZIPArchive: Sendable {
         }
         defer { inflateEnd(&stream) }
 
-        var output = Data(count: expectedSize)
-        let status: Int32 = input.withUnsafeBytes { rawInput in
-            output.withUnsafeMutableBytes { rawOutput in
-                guard let inPtr = rawInput.bindMemory(to: Bytef.self).baseAddress,
-                      let outPtr = rawOutput.bindMemory(to: Bytef.self).baseAddress else {
-                    return Z_BUF_ERROR
+        var output = Data()
+        let chunkSize = 65_536
+        var chunkBuffer = [UInt8](repeating: 0, count: chunkSize)
+
+        return try input.withUnsafeBytes { rawInput in
+            guard let inBase = rawInput.bindMemory(to: Bytef.self).baseAddress else {
+                throw ZIPArchiveError.decompressionFailed(Z_DATA_ERROR)
+            }
+
+            var inOffset = 0
+            while true {
+                let remainingIn = input.count - inOffset
+                let sliceIn = min(remainingIn, Int(UInt32.max))
+                stream.next_in = UnsafeMutablePointer(mutating: inBase.advanced(by: inOffset))
+                stream.avail_in = uInt(sliceIn)
+
+                var status: Int32 = Z_OK
+                repeat {
+                    let produced: Int = chunkBuffer.withUnsafeMutableBufferPointer { buf in
+                        stream.next_out = buf.baseAddress
+                        stream.avail_out = uInt(chunkSize)
+                        status = inflate(&stream, Z_NO_FLUSH)
+                        return chunkSize - Int(stream.avail_out)
+                    }
+
+                    if produced > 0 {
+                        if output.count + produced > maxSize {
+                            throw ZIPArchiveError.entryTooLarge(
+                                name: entryName,
+                                size: output.count + produced,
+                                maxAllowed: maxSize
+                            )
+                        }
+                        output.append(chunkBuffer, count: produced)
+                    }
+
+                    if status == Z_STREAM_END {
+                        return output
+                    }
+                    if status != Z_OK && status != Z_BUF_ERROR {
+                        throw ZIPArchiveError.decompressionFailed(status)
+                    }
+                } while stream.avail_out == 0
+
+                let consumed = sliceIn - Int(stream.avail_in)
+                inOffset += consumed
+                if status == Z_BUF_ERROR || inOffset >= input.count {
+                    throw ZIPArchiveError.decompressionFailed(status == Z_OK ? Z_DATA_ERROR : status)
                 }
-                stream.next_in = UnsafeMutablePointer(mutating: inPtr)
-                stream.avail_in = uInt(input.count)
-                stream.next_out = outPtr
-                stream.avail_out = uInt(expectedSize)
-                return inflate(&stream, Z_FINISH)
             }
         }
-
-        guard status == Z_STREAM_END else {
-            throw ZIPArchiveError.decompressionFailed(status)
-        }
-        output.count = Int(stream.total_out)
-        return output
     }
 
     private static func computeCRC32(_ data: Data) -> UInt32 {
