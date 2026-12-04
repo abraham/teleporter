@@ -25,9 +25,48 @@ public struct CompanionPingResult: Equatable, Sendable {
     }
 }
 
+public struct SyncConflict: Equatable, Sendable {
+    public let domain: String
+    public let key: String
+    public let winner: String
+
+    public init(domain: String, key: String, winner: String) {
+        self.domain = domain
+        self.key = key
+        self.winner = winner
+    }
+}
+
+public struct SyncMergeResult: Equatable, Sendable {
+    public let merged: SyncConfig
+    public let conflicts: [SyncConflict]
+
+    public init(merged: SyncConfig, conflicts: [SyncConflict]) {
+        self.merged = merged
+        self.conflicts = conflicts
+    }
+}
+
 public struct SyncReconcileResult: Equatable, Sendable {
     public let mergedConfig: SyncConfig
     public let appliedUpdatedAt: String
+    public let didChangeLocal: Bool
+    public let didPushRemote: Bool
+    public let conflicts: [SyncConflict]
+
+    public init(
+        mergedConfig: SyncConfig,
+        appliedUpdatedAt: String,
+        didChangeLocal: Bool = true,
+        didPushRemote: Bool = true,
+        conflicts: [SyncConflict] = []
+    ) {
+        self.mergedConfig = mergedConfig
+        self.appliedUpdatedAt = appliedUpdatedAt
+        self.didChangeLocal = didChangeLocal
+        self.didPushRemote = didPushRemote
+        self.conflicts = conflicts
+    }
 }
 
 /// Parses `adb shell content call` stdout (`Result: Bundle[{k1=v1, k2=v2}]`) and handles base64url encoding.
@@ -79,58 +118,219 @@ public enum ADBContentBundleParser {
     }
 }
 
-/// Deterministic merge between Mac (`local`) and Android Companion (`remote`) `SyncConfig` snapshots.
-public enum SyncConfigReconciler {
-    public static func merge(local: SyncConfig, remote: SyncConfig, now: Date = Date()) -> SyncConfig {
-        let localWinsOnConflict = local.updatedAt >= remote.updatedAt
+/// Parses and formats ISO-8601 UTC timestamps across both fractional-second and whole-second representations.
+public enum SyncTimestampParser {
+    public static func parse(_ iso: String) -> Date? {
+        let withFractional = ISO8601DateFormatter()
+        withFractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        if let parsed = withFractional.date(from: iso) {
+            return parsed
+        }
+        let standard = ISO8601DateFormatter()
+        standard.formatOptions = [.withInternetDateTime]
+        return standard.date(from: iso)
+    }
 
-        // Merge F-Droid repos by ID (preserve additions from both sides; newer updatedAt wins on conflict).
-        var fdroidById: [String: FDroidRepoConfig] = [:]
-        for r in (localWinsOnConflict ? remote.fdroidRepos : local.fdroidRepos) {
-            fdroidById[r.id] = r
-        }
-        for r in (localWinsOnConflict ? local.fdroidRepos : remote.fdroidRepos) {
-            fdroidById[r.id] = r
-        }
-        let mergedFDroid = fdroidById.values.sorted {
+    public static func format(_ date: Date) -> String {
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return formatter.string(from: date)
+    }
+}
+
+/// Deterministic 3-way merge between Mac (`local`) and Android Companion (`remote`) `SyncConfig` snapshots.
+///
+/// When a `base` snapshot from the last successful sync with the device is supplied, deletions and edits
+/// made on only one side are preserved accurately without resurrecting deleted repos or un-ignored apps.
+/// True concurrent conflicts on the same entry resolve via parsed `updatedAt` timestamps (with higher
+/// `lastInstalledVersionCode` / non-nil pins preserved on Git apps).
+public enum SyncConfigReconciler {
+    public static func merge(
+        local: SyncConfig,
+        remote: SyncConfig,
+        base: SyncConfig? = nil,
+        now: Date = Date()
+    ) -> SyncConfig {
+        mergeDetailed(local: local, remote: remote, base: base, now: now).merged
+    }
+
+    public static func mergeDetailed(
+        local: SyncConfig,
+        remote: SyncConfig,
+        base: SyncConfig? = nil,
+        now: Date = Date()
+    ) -> SyncMergeResult {
+        let localDate = SyncTimestampParser.parse(local.updatedAt) ?? .distantPast
+        let remoteDate = SyncTimestampParser.parse(remote.updatedAt) ?? .distantPast
+        let localWinsOnConflict = localDate >= remoteDate
+        let winnerLabel = localWinsOnConflict ? "local" : "remote"
+        var conflicts: [SyncConflict] = []
+
+        // 1. F-Droid repositories (keyed by id)
+        let mergedFDroidMap = mergeKeyed(
+            base: base.map { Dictionary(uniqueKeysWithValues: $0.fdroidRepos.map { ($0.id, $0.normalizedForComparison()) }) },
+            local: Dictionary(uniqueKeysWithValues: local.fdroidRepos.map { ($0.id, $0.normalizedForComparison()) }),
+            remote: Dictionary(uniqueKeysWithValues: remote.fdroidRepos.map { ($0.id, $0.normalizedForComparison()) }),
+            localWinsOnConflict: localWinsOnConflict,
+            domain: "fdroidRepos",
+            winnerLabel: winnerLabel,
+            conflicts: &conflicts,
+            combineBothPresent: { preferred, _ in preferred }
+        )
+        let mergedFDroid = mergedFDroidMap.values.sorted {
             if $0.priority != $1.priority { return $0.priority < $1.priority }
             return $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending
         }
 
-        // Merge Git release apps by ID, keeping the higher lastInstalledVersionCode / Mac install pins.
-        var gitById: [String: GitReleaseAppConfig] = [:]
-        for g in (localWinsOnConflict ? remote.gitReleaseApps : local.gitReleaseApps) {
-            gitById[g.id] = g
-        }
-        for g in (localWinsOnConflict ? local.gitReleaseApps : remote.gitReleaseApps) {
-            if let existing = gitById[g.id] {
-                gitById[g.id] = mergeGitApp(preferred: g, other: existing)
-            } else {
-                gitById[g.id] = g
+        // 2. Tracked Git release apps (keyed by id)
+        let mergedGitMap = mergeKeyed(
+            base: base.map { Dictionary(uniqueKeysWithValues: $0.gitReleaseApps.map { ($0.id, $0.normalizedForComparison()) }) },
+            local: Dictionary(uniqueKeysWithValues: local.gitReleaseApps.map { ($0.id, $0.normalizedForComparison()) }),
+            remote: Dictionary(uniqueKeysWithValues: remote.gitReleaseApps.map { ($0.id, $0.normalizedForComparison()) }),
+            localWinsOnConflict: localWinsOnConflict,
+            domain: "gitReleaseApps",
+            winnerLabel: winnerLabel,
+            conflicts: &conflicts,
+            combineBothPresent: { preferred, other in
+                mergeGitApp(preferred: preferred, other: other)
             }
-        }
-        let mergedGit = gitById.values.sorted {
+        )
+        let mergedGit = mergedGitMap.values.sorted {
             $0.displayName.localizedCaseInsensitiveCompare($1.displayName) == .orderedAscending
         }
 
-        let mergedIgnored = Array(Set(local.ignoredPackages).union(remote.ignoredPackages)).sorted()
-
-        var mergedPins = localWinsOnConflict ? remote.pinnedPackageSources : local.pinnedPackageSources
-        for (pkg, src) in (localWinsOnConflict ? local.pinnedPackageSources : remote.pinnedPackageSources) {
-            mergedPins[pkg] = src
+        // 3. Ignored packages (set)
+        let mergedIgnored: [String]
+        if let base {
+            let baseSet = Set(base.ignoredPackages)
+            let localSet = Set(local.ignoredPackages)
+            let remoteSet = Set(remote.ignoredPackages)
+            let allPkgs = baseSet.union(localSet).union(remoteSet)
+            var kept: [String] = []
+            for pkg in allPkgs {
+                let inB = baseSet.contains(pkg)
+                let inL = localSet.contains(pkg)
+                let inR = remoteSet.contains(pkg)
+                let localChanged = (inL != inB)
+                let remoteChanged = (inR != inB)
+                let include: Bool
+                if localChanged && !remoteChanged {
+                    include = inL
+                } else if !localChanged && remoteChanged {
+                    include = inR
+                } else if !localChanged && !remoteChanged {
+                    include = inB
+                } else if inL == inR {
+                    include = inL
+                } else {
+                    conflicts.append(SyncConflict(domain: "ignoredPackages", key: pkg, winner: winnerLabel))
+                    include = localWinsOnConflict ? inL : inR
+                }
+                if include {
+                    kept.append(pkg)
+                }
+            }
+            mergedIgnored = kept.sorted()
+        } else {
+            mergedIgnored = Array(Set(local.ignoredPackages).union(remote.ignoredPackages)).sorted()
         }
 
-        let formatter = ISO8601DateFormatter()
-        formatter.formatOptions = [.withInternetDateTime]
+        // 4. Pinned package sources (keyed by packageName)
+        let mergedPins = mergeKeyed(
+            base: base?.pinnedPackageSources,
+            local: local.pinnedPackageSources,
+            remote: remote.pinnedPackageSources,
+            localWinsOnConflict: localWinsOnConflict,
+            domain: "pinnedPackageSources",
+            winnerLabel: winnerLabel,
+            conflicts: &conflicts,
+            combineBothPresent: { preferred, _ in preferred }
+        )
 
-        return SyncConfig(
+        // Ensure merged timestamp is monotonically >= both inputs even with minor clock skew.
+        let effectiveDate = max(now, max(localDate, remoteDate))
+
+        let merged = SyncConfig(
             schemaVersion: 1,
-            updatedAt: formatter.string(from: now),
+            updatedAt: SyncTimestampParser.format(effectiveDate),
             fdroidRepos: mergedFDroid,
             gitReleaseApps: mergedGit,
             ignoredPackages: mergedIgnored,
             pinnedPackageSources: mergedPins
         )
+        return SyncMergeResult(merged: merged, conflicts: conflicts)
+    }
+
+    private static func mergeKeyed<Value: Equatable>(
+        base: [String: Value]?,
+        local: [String: Value],
+        remote: [String: Value],
+        localWinsOnConflict: Bool,
+        domain: String,
+        winnerLabel: String,
+        conflicts: inout [SyncConflict],
+        combineBothPresent: (_ preferred: Value, _ other: Value) -> Value
+    ) -> [String: Value] {
+        guard let base else {
+            // First-ever sync without a baseline: preserve additions from both sides.
+            var merged: [String: Value] = [:]
+            let allKeys = Set(local.keys).union(remote.keys)
+            for key in allKeys {
+                switch (local[key], remote[key]) {
+                case let (.some(l), .none):
+                    merged[key] = l
+                case let (.none, .some(r)):
+                    merged[key] = r
+                case let (.some(l), .some(r)):
+                    if l == r {
+                        merged[key] = l
+                    } else {
+                        conflicts.append(SyncConflict(domain: domain, key: key, winner: winnerLabel))
+                        merged[key] = localWinsOnConflict
+                            ? combineBothPresent(l, r)
+                            : combineBothPresent(r, l)
+                    }
+                case (.none, .none):
+                    break
+                }
+            }
+            return merged
+        }
+
+        var merged: [String: Value] = [:]
+        let allKeys = Set(base.keys).union(local.keys).union(remote.keys)
+        for key in allKeys {
+            let b = base[key]
+            let l = local[key]
+            let r = remote[key]
+            let localChanged = (l != b)
+            let remoteChanged = (r != b)
+
+            if !localChanged && !remoteChanged {
+                if let b { merged[key] = b }
+            } else if localChanged && !remoteChanged {
+                if let l { merged[key] = l }
+            } else if !localChanged && remoteChanged {
+                if let r { merged[key] = r }
+            } else if l == r {
+                if let l { merged[key] = l }
+            } else {
+                conflicts.append(SyncConflict(domain: domain, key: key, winner: winnerLabel))
+                switch (l, r) {
+                case let (.some(lv), .some(rv)):
+                    merged[key] = localWinsOnConflict
+                        ? combineBothPresent(lv, rv)
+                        : combineBothPresent(rv, lv)
+                case let (.some(lv), .none):
+                    if localWinsOnConflict { merged[key] = lv }
+                case let (.none, .some(rv)):
+                    if !localWinsOnConflict { merged[key] = rv }
+                case (.none, .none):
+                    break
+                }
+            }
+        }
+        return merged
     }
 
     private static func mergeGitApp(
@@ -257,14 +457,66 @@ public struct CompanionSyncClient: Sendable {
         }
     }
 
-    /// Pulls Companion's config, reconciles it with Mac's `CatalogStore`, saves locally, and pushes back.
-    public func reconcileAndSync(serial: String, store: CatalogStore) async throws -> SyncReconcileResult {
+    /// Pulls Companion's config, performs a deletion-safe 3-way merge against Mac's `CatalogStore`
+    /// and the device's last-synced baseline, persists changes locally, pushes when needed, and
+    /// updates the saved per-device sync baseline.
+    public func reconcileAndSync(
+        serial: String,
+        store: CatalogStore,
+        now: Date = Date()
+    ) async throws -> SyncReconcileResult {
+        let base = try store.lastSyncedConfig(forDeviceSerial: serial)
         let local = try store.exportSyncConfig()
         let remote = try await pullConfig(serial: serial)
-        let merged = SyncConfigReconciler.merge(local: local, remote: remote)
+
+        if local.hasSameContent(as: remote) {
+            let localDate = SyncTimestampParser.parse(local.updatedAt) ?? .distantPast
+            let remoteDate = SyncTimestampParser.parse(remote.updatedAt) ?? .distantPast
+            let canonicalTimestamp = (localDate >= remoteDate) ? local.updatedAt : remote.updatedAt
+            let syncedSnapshot = SyncConfig(
+                schemaVersion: 1,
+                updatedAt: canonicalTimestamp,
+                fdroidRepos: local.fdroidRepos,
+                gitReleaseApps: local.gitReleaseApps,
+                ignoredPackages: local.ignoredPackages,
+                pinnedPackageSources: local.pinnedPackageSources
+            )
+            try store.saveLastSyncedConfig(syncedSnapshot, forDeviceSerial: serial)
+            return SyncReconcileResult(
+                mergedConfig: syncedSnapshot,
+                appliedUpdatedAt: canonicalTimestamp,
+                didChangeLocal: false,
+                didPushRemote: false,
+                conflicts: []
+            )
+        }
+
+        let mergeResult = SyncConfigReconciler.mergeDetailed(
+            local: local,
+            remote: remote,
+            base: base,
+            now: now
+        )
+        let merged = mergeResult.merged
+        let didChangeLocal = !merged.hasSameContent(as: local)
+        let didPushRemote = !merged.hasSameContent(as: remote)
+
         try store.importSyncConfig(merged)
-        let appliedAt = try await pushConfig(serial: serial, config: merged)
-        return SyncReconcileResult(mergedConfig: merged, appliedUpdatedAt: appliedAt)
+        let appliedAt: String
+        if didPushRemote || remote.updatedAt != merged.updatedAt {
+            appliedAt = try await pushConfig(serial: serial, config: merged)
+        } else {
+            appliedAt = remote.updatedAt
+        }
+        try store.saveLastSyncedConfig(merged, forDeviceSerial: serial)
+
+        return SyncReconcileResult(
+            mergedConfig: merged,
+            appliedUpdatedAt: appliedAt,
+            didChangeLocal: didChangeLocal,
+            didPushRemote: didPushRemote,
+            conflicts: mergeResult.conflicts
+        )
     }
 
     private func call(serial: String, method: String, arg: String?) async throws -> [String: String] {

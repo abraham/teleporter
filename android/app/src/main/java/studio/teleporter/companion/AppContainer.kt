@@ -17,6 +17,7 @@ import studio.teleporter.companion.data.scanner.PackageScanner
 import studio.teleporter.companion.notifications.UpdateNotificationManager
 import studio.teleporter.companion.receiver.PackageChangeAction
 import studio.teleporter.companion.receiver.PackageChangeDecision
+import studio.teleporter.companion.receiver.PendingUpdateReconciler
 import studio.teleporter.companion.worker.FDroidSnapshotCache
 import studio.teleporter.companion.worker.UpdateCheckEngine
 import studio.teleporter.companion.worker.UpdateWorkScheduler
@@ -24,8 +25,12 @@ import studio.teleporter.companion.worker.UpdateWorkScheduler
 class AppContainer(context: Context) {
     private val appContext = context.applicationContext
     val database: CompanionDatabase = CompanionDatabase.open(appContext)
-    val repository: CompanionRepository = CompanionRepository(database.dao())
     val preferences: CompanionPreferences = CompanionPreferences(appContext)
+    val repository: CompanionRepository = CompanionRepository(
+        dao = database.dao(),
+        readConfigUpdatedAt = preferences::readConfigUpdatedAt,
+        recordConfigUpdatedAt = preferences::recordConfigUpdatedAt,
+    )
     val tokenStore: KeystoreTokenStore = KeystoreTokenStore(appContext)
     val workScheduler: UpdateWorkScheduler = UpdateWorkScheduler(appContext)
     val packageScanner: PackageScanner = PackageScanner(appContext)
@@ -44,6 +49,31 @@ class AppContainer(context: Context) {
         val scanned = packageScanner.scanInstalledApps()
         _installedApps.value = scanned
         return scanned
+    }
+
+    /**
+     * Scans installed packages (or reuses [scannedApps]), clears any pending updates that were
+     * installed or removed, and updates or cancels the active update notification.
+     */
+    suspend fun reconcilePendingUpdates(
+        scannedApps: List<InstalledAppInfo>? = null,
+    ): List<InstalledAppInfo> {
+        val apps = scannedApps ?: refreshInstalledApps()
+        val dao = database.dao()
+        val pending = dao.getAvailableUpdates()
+        val gitApps = dao.getGitReleaseApps()
+        val toClear = PendingUpdateReconciler.packagesToClear(
+            pendingUpdates = pending,
+            installedApps = apps,
+            gitApps = gitApps,
+        )
+        if (toClear.isNotEmpty()) {
+            toClear.forEach { pkg -> repository.onPackageUpdatedOrRemoved(pkg) }
+            notificationManager.refreshAfterPackageChange(dao.getAvailableUpdates())
+        } else if (pending.isEmpty() && preferences.readNotificationHistory().lastNotifiedDigest != null) {
+            notificationManager.cancel()
+        }
+        return apps
     }
 
     suspend fun handlePackageChange(packageName: String, action: PackageChangeAction) {

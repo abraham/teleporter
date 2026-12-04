@@ -27,16 +27,9 @@
             </intent-filter>
         </activity>
 
-        <receiver
-            android:name=".receiver.PackageChangeReceiver"
-            android:exported="false">
-            <intent-filter>
-                <action android:name="android.intent.action.PACKAGE_ADDED" />
-                <action android:name="android.intent.action.PACKAGE_REPLACED" />
-                <action android:name="android.intent.action.PACKAGE_REMOVED" />
-                <data android:scheme="package" />
-            </intent-filter>
-        </receiver>
+        <!-- PackageChangeReceiver is registered dynamically in TeleporterApplication (Android 8+ blocks
+             manifest-declared ACTION_PACKAGE_ADDED/REPLACED/REMOVED implicit broadcasts) and supplemented
+             by SyncContentProvider + Activity resume reconciliation. -->
 
         <receiver
             android:name=".notifications.NotificationActionReceiver"

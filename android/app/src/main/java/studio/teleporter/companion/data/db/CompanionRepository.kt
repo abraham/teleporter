@@ -7,6 +7,8 @@ import studio.teleporter.companion.sync.SyncConfig
 
 class CompanionRepository(
     private val dao: CompanionDao,
+    private val readConfigUpdatedAt: () -> String? = { null },
+    private val recordConfigUpdatedAt: (String) -> Unit = {},
 ) {
     val fdroidRepos: Flow<List<FDroidRepoEntity>> = dao.observeFDroidRepos()
     val gitReleaseApps: Flow<List<GitReleaseAppEntity>> = dao.observeGitReleaseApps()
@@ -22,19 +24,23 @@ class CompanionRepository(
     suspend fun setFDroidRepoEnabled(id: String, enabled: Boolean) {
         val existing = dao.getFDroidRepos().firstOrNull { it.id == id } ?: return
         dao.upsertFDroidRepos(listOf(existing.copy(enabled = enabled)))
+        recordConfigUpdatedAt(Instant.now().toString())
     }
 
     suspend fun upsertGitReleaseApp(app: GitReleaseAppEntity) {
         dao.upsertGitReleaseApps(listOf(app))
+        recordConfigUpdatedAt(Instant.now().toString())
     }
 
     suspend fun setGitReleaseAppEnabled(id: String, enabled: Boolean) {
         val existing = dao.getGitReleaseApps().firstOrNull { it.id == id } ?: return
         dao.upsertGitReleaseApps(listOf(existing.copy(enabled = enabled)))
+        recordConfigUpdatedAt(Instant.now().toString())
     }
 
     suspend fun deleteGitReleaseApp(id: String) {
         dao.deleteGitReleaseApp(id)
+        recordConfigUpdatedAt(Instant.now().toString())
     }
 
     suspend fun setIgnored(packageName: String, ignored: Boolean) {
@@ -44,20 +50,22 @@ class CompanionRepository(
         } else {
             dao.deleteIgnoredPackage(packageName)
         }
+        recordConfigUpdatedAt(Instant.now().toString())
     }
 
     suspend fun onPackageUpdatedOrRemoved(packageName: String) {
         dao.deleteAvailableUpdate(packageName)
     }
 
-    suspend fun exportSyncConfig(updatedAt: String = Instant.now().toString()): SyncConfig {
+    suspend fun exportSyncConfig(updatedAt: String? = null): SyncConfig {
         val repos = dao.getFDroidRepos().map { it.toConfig() }
         val gitApps = dao.getGitReleaseApps().map { it.toConfig() }
         val ignored = dao.getIgnoredPackages()
         val pinned = dao.getPinnedSources().associate { it.packageName to it.sourceId }
+        val resolvedUpdatedAt = updatedAt ?: readConfigUpdatedAt() ?: EPOCH_TIMESTAMP
         return SyncConfig(
             schemaVersion = 1,
-            updatedAt = updatedAt,
+            updatedAt = resolvedUpdatedAt,
             fdroidRepos = repos,
             gitReleaseApps = gitApps,
             ignoredPackages = ignored,
@@ -100,9 +108,13 @@ class CompanionRepository(
                 config.pinnedPackageSources.map { (pkg, src) -> PinnedSourceEntity(pkg, src) }
             )
         }
+
+        recordConfigUpdatedAt(config.updatedAt)
     }
 
     companion object {
+        const val EPOCH_TIMESTAMP = "1970-01-01T00:00:00Z"
+
         val OFFICIAL_FDROID_REPO = FDroidRepoConfig(
             id = "fdroid-official",
             name = "F-Droid",

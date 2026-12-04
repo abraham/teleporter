@@ -44,7 +44,34 @@ public struct CatalogStore: Sendable {
 
     // MARK: - F-Droid Repositories & Catalog
 
-    public func upsertFDroidRepo(_ config: FDroidRepoConfig) throws {
+    public static let epochTimestamp = "1970-01-01T00:00:00Z"
+    private static let configUpdatedAtKey = "config_updated_at"
+    private static let lastSyncedConfigPrefix = "last_synced_config::"
+
+    /// Inserts a default F-Droid repository only when none exist yet, without bumping `config_updated_at`
+    /// so an untouched fresh install does not override an already-configured companion device.
+    public func seedFDroidRepoIfEmpty(_ config: FDroidRepoConfig) throws {
+        try database.writer.write { db in
+            let count = try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM fdroid_repos") ?? 0
+            guard count == 0 else { return }
+            try db.execute(
+                sql: """
+                INSERT INTO fdroid_repos (id, name, url, fingerprint_sha256, enabled, priority)
+                VALUES (?, ?, ?, ?, ?, ?)
+                """,
+                arguments: [
+                    config.id,
+                    config.name,
+                    config.url,
+                    JARVerifier.normalizeFingerprint(config.fingerprintSha256),
+                    config.enabled,
+                    config.priority,
+                ]
+            )
+        }
+    }
+
+    public func upsertFDroidRepo(_ config: FDroidRepoConfig, updatedAt: Date = Date()) throws {
         try database.writer.write { db in
             try db.execute(
                 sql: """
@@ -66,6 +93,7 @@ public struct CatalogStore: Sendable {
                     config.priority,
                 ]
             )
+            try Self.setConfigUpdatedAt(Self.iso8601String(from: updatedAt), in: db)
         }
     }
 
@@ -92,9 +120,10 @@ public struct CatalogStore: Sendable {
         }
     }
 
-    public func deleteFDroidRepo(id: String) throws {
+    public func deleteFDroidRepo(id: String, updatedAt: Date = Date()) throws {
         try database.writer.write { db in
             try db.execute(sql: "DELETE FROM fdroid_repos WHERE id = ?", arguments: [id])
+            try Self.setConfigUpdatedAt(Self.iso8601String(from: updatedAt), in: db)
         }
     }
 
@@ -375,7 +404,7 @@ public struct CatalogStore: Sendable {
 
     // MARK: - Tracked Git Release Apps
 
-    public func upsertGitReleaseApp(_ config: GitReleaseAppConfig) throws {
+    public func upsertGitReleaseApp(_ config: GitReleaseAppConfig, updatedAt: Date = Date()) throws {
         try database.writer.write { db in
             try db.execute(
                 sql: """
@@ -418,6 +447,7 @@ public struct CatalogStore: Sendable {
                     config.enabled,
                 ]
             )
+            try Self.setConfigUpdatedAt(Self.iso8601String(from: updatedAt), in: db)
         }
     }
 
@@ -438,9 +468,10 @@ public struct CatalogStore: Sendable {
         }
     }
 
-    public func deleteGitReleaseApp(id: String) throws {
+    public func deleteGitReleaseApp(id: String, updatedAt: Date = Date()) throws {
         try database.writer.write { db in
             try db.execute(sql: "DELETE FROM git_release_apps WHERE id = ?", arguments: [id])
+            try Self.setConfigUpdatedAt(Self.iso8601String(from: updatedAt), in: db)
         }
     }
 
@@ -505,7 +536,8 @@ public struct CatalogStore: Sendable {
         signerSha256: String,
         tag: String,
         releaseId: String,
-        versionCode: Int
+        versionCode: Int,
+        updatedAt: Date = Date()
     ) throws {
         try database.writer.write { db in
             try db.execute(
@@ -527,12 +559,13 @@ public struct CatalogStore: Sendable {
                     id,
                 ]
             )
+            try Self.setConfigUpdatedAt(Self.iso8601String(from: updatedAt), in: db)
         }
     }
 
     // MARK: - Ignores, Source Pinning & SyncConfig Export/Import
 
-    public func setIgnored(_ ignored: Bool, packageName: String) throws {
+    public func setIgnored(_ ignored: Bool, packageName: String, updatedAt: Date = Date()) throws {
         try database.writer.write { db in
             if ignored {
                 try db.execute(
@@ -545,6 +578,7 @@ public struct CatalogStore: Sendable {
                     arguments: [packageName]
                 )
             }
+            try Self.setConfigUpdatedAt(Self.iso8601String(from: updatedAt), in: db)
         }
     }
 
@@ -554,7 +588,7 @@ public struct CatalogStore: Sendable {
         }
     }
 
-    public func pinSource(_ sourceId: String?, forPackage packageName: String) throws {
+    public func pinSource(_ sourceId: String?, forPackage packageName: String, updatedAt: Date = Date()) throws {
         try database.writer.write { db in
             if let sourceId {
                 try db.execute(
@@ -571,6 +605,7 @@ public struct CatalogStore: Sendable {
                     arguments: [packageName]
                 )
             }
+            try Self.setConfigUpdatedAt(Self.iso8601String(from: updatedAt), in: db)
         }
     }
 
@@ -587,14 +622,56 @@ public struct CatalogStore: Sendable {
         }
     }
 
-    public func exportSyncConfig(updatedAt: Date = Date()) throws -> SyncConfig {
+    public func configUpdatedAt() throws -> String? {
+        try database.writer.read { db in
+            try String.fetchOne(
+                db,
+                sql: "SELECT value FROM sync_metadata WHERE key = ?",
+                arguments: [Self.configUpdatedAtKey]
+            )
+        }
+    }
+
+    public func lastSyncedConfig(forDeviceSerial serial: String) throws -> SyncConfig? {
+        let raw: String? = try database.writer.read { db in
+            try String.fetchOne(
+                db,
+                sql: "SELECT value FROM sync_metadata WHERE key = ?",
+                arguments: [Self.lastSyncedConfigPrefix + serial]
+            )
+        }
+        guard let raw, let data = raw.data(using: .utf8) else { return nil }
+        return try? JSONDecoder().decode(SyncConfig.self, from: data)
+    }
+
+    public func saveLastSyncedConfig(_ config: SyncConfig, forDeviceSerial serial: String) throws {
+        let data = try JSONEncoder().encode(config)
+        guard let jsonString = String(data: data, encoding: .utf8) else { return }
+        try database.writer.write { db in
+            try db.execute(
+                sql: """
+                INSERT INTO sync_metadata (key, value) VALUES (?, ?)
+                ON CONFLICT(key) DO UPDATE SET value = excluded.value
+                """,
+                arguments: [Self.lastSyncedConfigPrefix + serial, jsonString]
+            )
+        }
+    }
+
+    public func exportSyncConfig(updatedAt: Date? = nil) throws -> SyncConfig {
         let fdroidRepos = try listFDroidRepos().map(\.config)
         let gitApps = try listGitReleaseApps().map(\.config)
         let ignored = try listIgnoredPackages()
         let pins = try listPinnedPackageSources()
+        let resolvedUpdatedAt: String
+        if let updatedAt {
+            resolvedUpdatedAt = Self.iso8601String(from: updatedAt)
+        } else {
+            resolvedUpdatedAt = try configUpdatedAt() ?? Self.epochTimestamp
+        }
         return SyncConfig(
             schemaVersion: 1,
-            updatedAt: Self.iso8601String(from: updatedAt),
+            updatedAt: resolvedUpdatedAt,
             fdroidRepos: fdroidRepos,
             gitReleaseApps: gitApps,
             ignoredPackages: ignored,
@@ -695,10 +772,22 @@ public struct CatalogStore: Sendable {
                     arguments: [pkg, sourceId]
                 )
             }
+
+            try Self.setConfigUpdatedAt(config.updatedAt, in: db)
         }
     }
 
     // MARK: - Helpers
+
+    private static func setConfigUpdatedAt(_ isoTimestamp: String, in db: Database) throws {
+        try db.execute(
+            sql: """
+            INSERT INTO sync_metadata (key, value) VALUES (?, ?)
+            ON CONFLICT(key) DO UPDATE SET value = excluded.value
+            """,
+            arguments: [configUpdatedAtKey, isoTimestamp]
+        )
+    }
 
     /// Converts free-form user input into a safe FTS5 prefix query (`"tok1"* "tok2"*`).
     static func buildFTS5MatchQuery(from raw: String) -> String? {
@@ -714,7 +803,7 @@ public struct CatalogStore: Sendable {
 
     private static func iso8601String(from date: Date) -> String {
         let formatter = ISO8601DateFormatter()
-        formatter.formatOptions = [.withInternetDateTime]
+        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
         return formatter.string(from: date)
     }
 
