@@ -103,6 +103,7 @@ struct SidebarView: View {
 
     private func badgeCount(for section: SidebarSection) -> Int? {
         switch section {
+        case .updates: return state.updateReport.eligibleUpdates.count
         case .gitRepos: return state.gitApps.count
         case .installed: return state.installedPackages.count
         default: return nil

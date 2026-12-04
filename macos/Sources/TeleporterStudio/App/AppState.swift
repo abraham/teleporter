@@ -95,6 +95,9 @@ final class AppState {
     var isRefreshingGitRepos = false
     var showingAddGitRepoSheet = false
 
+    // Updates diff report
+    var updateReport: UpdateDiffReport = UpdateDiffReport()
+
     // Status / Feedback
     var statusMessage: String?
     var errorMessage: String?
@@ -222,9 +225,22 @@ final class AppState {
             let (resolvedProps, resolvedPkgs) = try await (props, pkgs)
             self.deviceProperties = resolvedProps
             self.installedPackages = Dictionary(uniqueKeysWithValues: resolvedPkgs.map { ($0.packageName, $0) })
+            recomputeUpdateReport()
         } catch {
             self.errorMessage = "Failed to inspect device: \(error.localizedDescription)"
         }
+    }
+
+    func recomputeUpdateReport() {
+        guard !installedPackages.isEmpty else {
+            updateReport = UpdateDiffReport()
+            return
+        }
+        let engine = UpdateDiffEngine(catalogStore: store)
+        updateReport = (try? engine.computeReport(
+            installedPackages: installedPackages,
+            deviceProperties: deviceProperties
+        )) ?? UpdateDiffReport()
     }
 
     func reloadAllFromStore() {
@@ -233,6 +249,7 @@ final class AppState {
             categories = try store.listCategories(repoId: selectedFDroidRepoId)
             gitApps = try store.listGitReleaseApps()
             reloadCatalogApps()
+            recomputeUpdateReport()
         } catch {
             errorMessage = "Database error: \(error.localizedDescription)"
         }

@@ -268,6 +268,22 @@ public struct CatalogStore: Sendable {
         }
     }
 
+    public func fdroidApp(packageName: String, repoId: String) throws -> StoredFDroidApp? {
+        try database.writer.read { db in
+            try Row.fetchOne(
+                db,
+                sql: """
+                SELECT repo_id, package_name, name, summary, description,
+                       license, categories_json, source_code, icon_path,
+                       added, last_updated
+                FROM fdroid_apps
+                WHERE repo_id = ? AND package_name = ?
+                """,
+                arguments: [repoId, packageName]
+            ).map(Self.decodeStoredApp)
+        }
+    }
+
     public func versions(
         forPackage packageName: String,
         repoId: String? = nil

@@ -1,0 +1,273 @@
+import Foundation
+import Testing
+@testable import TeleporterCore
+
+@Suite("Unified Installed vs. Source Update Diff Engine")
+struct UpdateDiffEngineTests {
+    private let pixel17 = AndroidDeviceProperties(
+        manufacturer: "Google",
+        model: "Pixel 11 Pro XL",
+        device: "kodiak",
+        androidRelease: "17",
+        sdkInt: 37,
+        supportedABIs: ["arm64-v8a"],
+        supported32BitABIs: []
+    )
+
+    @Test("VersionComparator orders numeric SemVer, prefixes, and prereleases accurately")
+    func versionComparatorSemantics() throws {
+        let v1_2 = try #require(VersionComparator.parse("v1.2.0"))
+        let v1_10 = try #require(VersionComparator.parse("v1.10.0"))
+        let v1_2_beta1 = try #require(VersionComparator.parse("1.2.0-beta.1"))
+        let v1_2_beta2 = try #require(VersionComparator.parse("1.2.0-beta.2"))
+        let releasePrefix = try #require(VersionComparator.parse("release-2.0.1"))
+
+        #expect(v1_2 < v1_10)
+        #expect(v1_2_beta1 < v1_2_beta2)
+        #expect(v1_2_beta2 < v1_2)
+        #expect(v1_10 < releasePrefix)
+        #expect(VersionComparator.parse("nightly-build") == nil)
+        #expect(VersionComparator.normalizeTag("v1.2.3") == "1.2.3")
+        #expect(VersionComparator.normalizeTag("V1.2.3") == "1.2.3")
+    }
+
+    @Test("UpdateDiffEngine computes unified F-Droid and GitHub updates, respects ABI/SDK/signer rules, ignores, and flags signature mismatches")
+    func unifiedDiffReport() throws {
+        let db = try AppDatabase.inMemory()
+        let store = CatalogStore(database: db)
+
+        let signerFDroid = String(repeating: "A", count: 64)
+        let signerPlay = String(repeating: "B", count: 64)
+        let signerGit = String(repeating: "C", count: 64)
+        let signerGitPast = String(repeating: "D", count: 64)
+
+        // 1. Seed F-Droid repo with:
+        //    - org.fdroid.eligible: installed v1 (signerFDroid) -> v2 arm64 (signerFDroid) => ELIGIBLE UPDATE
+        //    - org.fdroid.playcollision: installed v1 (signerPlay) -> v2 (signerFDroid) => SIGNATURE MISMATCH WARNING (NOT eligible!)
+        //    - org.fdroid.only32bit: installed v1 (signerFDroid) -> v2 armeabi-v7a only => NOT eligible on 64-bit-only Pixel!
+        //    - org.fdroid.ignored: installed v1 -> v2 => IGNORED
+        let repo = FDroidRepoConfig(
+            id: "fdroid-official",
+            name: "F-Droid",
+            url: "https://f-droid.org/repo",
+            fingerprintSha256: String(repeating: "1", count: 64)
+        )
+        try store.upsertFDroidRepo(repo)
+
+        func makeVer(_ pkg: String, code: Int64, name: String, signer: String, abis: [String], minSdk: Int = 29) -> FDroidPackageVersion {
+            let abiTag = abis.isEmpty ? "uni" : abis.joined(separator: "-")
+            return FDroidPackageVersion(
+                packageName: pkg, versionCode: code, versionName: name,
+                apkPath: "/\(pkg)_\(code)_\(abiTag).apk", sha256: "\(pkg)-\(code)-\(abiTag)", size: 1000,
+                minSdkVersion: minSdk, targetSdkVersion: 36, maxSdkVersion: nil,
+                signerSha256s: [signer], nativeCode: abis, added: nil, whatsNew: "Changelog \(name)"
+            )
+        }
+
+        let fdroidIndex = FDroidRepositoryIndex(
+            format: .v2,
+            name: "F-Droid",
+            description: "",
+            address: repo.url,
+            timestamp: 1000,
+            apps: [
+                "org.fdroid.eligible": FDroidApp(
+                    packageName: "org.fdroid.eligible", name: "Eligible App",
+                    summary: "", description: "",
+                    versions: [
+                        makeVer("org.fdroid.eligible", code: 2, name: "2.0", signer: signerFDroid, abis: ["arm64-v8a"]),
+                        makeVer("org.fdroid.eligible", code: 2, name: "2.0", signer: signerFDroid, abis: ["armeabi-v7a"]),
+                    ]
+                ),
+                "org.fdroid.playcollision": FDroidApp(
+                    packageName: "org.fdroid.playcollision", name: "Play Collision App",
+                    summary: "", description: "",
+                    versions: [
+                        makeVer("org.fdroid.playcollision", code: 5, name: "5.0", signer: signerFDroid, abis: []),
+                    ]
+                ),
+                "org.fdroid.only32bit": FDroidApp(
+                    packageName: "org.fdroid.only32bit", name: "32-bit Only App",
+                    summary: "", description: "",
+                    versions: [
+                        makeVer("org.fdroid.only32bit", code: 2, name: "2.0", signer: signerFDroid, abis: ["armeabi-v7a"]),
+                    ]
+                ),
+                "org.fdroid.ignored": FDroidApp(
+                    packageName: "org.fdroid.ignored", name: "Ignored App",
+                    summary: "", description: "",
+                    versions: [
+                        makeVer("org.fdroid.ignored", code: 2, name: "2.0", signer: signerFDroid, abis: []),
+                    ]
+                ),
+                "org.fdroid.uptodate": FDroidApp(
+                    packageName: "org.fdroid.uptodate", name: "Up To Date App",
+                    summary: "", description: "",
+                    versions: [
+                        makeVer("org.fdroid.uptodate", code: 3, name: "3.0", signer: signerFDroid, abis: []),
+                    ]
+                ),
+            ]
+        )
+        try store.saveFDroidIndex(fdroidIndex, for: repo.id, rawIndexV2Data: nil)
+        try store.setIgnored(true, packageName: "org.fdroid.ignored")
+
+        // 2. Seed GitHub Release apps:
+        //    - org.git.eligible: installed v1.2.0 (rotated past signer -> matches signerGit!) -> v1.10.0 arm64 => ELIGIBLE UPDATE
+        //    - org.git.uptodate: installed v2.0.0 -> latest release is v2.0.0 (even with new release ID) => UP TO DATE (SemVer guard)
+        //    - org.git.mismatch: installed signerPlay != pinned signerGit => SIGNATURE MISMATCH WARNING
+        let dlURL = URL(string: "https://example.com/app.apk")!
+        let gitEligibleCfg = GitReleaseAppConfig(
+            id: "gh-eligible", provider: .github, displayName: "Git Eligible",
+            repoUrl: "https://github.com/o/eligible", owner: "o", repo: "eligible",
+            includePrereleases: false,
+            pinnedPackageName: "org.git.eligible",
+            pinnedSignerSha256: signerGit,
+            lastInstalledTag: "v1.2.0",
+            lastInstalledReleaseId: "100",
+            lastInstalledVersionCode: 12
+        )
+        try store.upsertGitReleaseApp(gitEligibleCfg)
+        try store.updateGitReleaseCache(
+            id: gitEligibleCfg.id,
+            etag: "\"e1\"",
+            release: GitRelease(
+                id: "101", tagName: "v1.10.0", name: "v1.10.0", body: "Big release",
+                isDraft: false, isPrerelease: false, publishedAt: nil, htmlURL: nil,
+                assets: [
+                    GitReleaseAsset(id: "a1", name: "app-v1.10.0-armeabi-v7a.apk", size: 100, downloadURL: dlURL),
+                    GitReleaseAsset(id: "a2", name: "app-v1.10.0-arm64-v8a.apk", size: 100, downloadURL: dlURL),
+                ]
+            )
+        )
+
+        let gitUpToDateCfg = GitReleaseAppConfig(
+            id: "gh-uptodate", provider: .github, displayName: "Git UpToDate",
+            repoUrl: "https://github.com/o/uptodate", owner: "o", repo: "uptodate",
+            includePrereleases: false,
+            pinnedPackageName: "org.git.uptodate",
+            pinnedSignerSha256: signerGit,
+            lastInstalledTag: "v2.0.0",
+            lastInstalledReleaseId: "200",
+            lastInstalledVersionCode: 20
+        )
+        try store.upsertGitReleaseApp(gitUpToDateCfg)
+        try store.updateGitReleaseCache(
+            id: gitUpToDateCfg.id,
+            etag: "\"e2\"",
+            release: GitRelease(
+                id: "201", tagName: "v2.0.0", name: "v2.0.0", body: "",
+                isDraft: false, isPrerelease: false, publishedAt: nil, htmlURL: nil,
+                assets: [GitReleaseAsset(id: "a3", name: "app-universal.apk", size: 100, downloadURL: dlURL)]
+            )
+        )
+
+        let gitMismatchCfg = GitReleaseAppConfig(
+            id: "gh-mismatch", provider: .github, displayName: "Git Mismatch",
+            repoUrl: "https://github.com/o/mismatch", owner: "o", repo: "mismatch",
+            includePrereleases: false,
+            pinnedPackageName: "org.git.mismatch",
+            pinnedSignerSha256: signerGit
+        )
+        try store.upsertGitReleaseApp(gitMismatchCfg)
+        try store.updateGitReleaseCache(
+            id: gitMismatchCfg.id,
+            etag: "\"e3\"",
+            release: GitRelease(
+                id: "301", tagName: "v3.0.0", name: "v3.0.0", body: "",
+                isDraft: false, isPrerelease: false, publishedAt: nil, htmlURL: nil,
+                assets: [GitReleaseAsset(id: "a4", name: "app-arm64-v8a.apk", size: 100, downloadURL: dlURL)]
+            )
+        )
+
+        let installed: [String: InstalledPackageInfo] = [
+            "org.fdroid.eligible": InstalledPackageInfo(packageName: "org.fdroid.eligible", versionCode: 1, versionName: "1.0", signerSha256s: [signerFDroid]),
+            "org.fdroid.playcollision": InstalledPackageInfo(packageName: "org.fdroid.playcollision", versionCode: 4, versionName: "4.0", installerPackageName: "com.android.vending", signerSha256s: [signerPlay]),
+            "org.fdroid.only32bit": InstalledPackageInfo(packageName: "org.fdroid.only32bit", versionCode: 1, versionName: "1.0", signerSha256s: [signerFDroid]),
+            "org.fdroid.ignored": InstalledPackageInfo(packageName: "org.fdroid.ignored", versionCode: 1, versionName: "1.0", signerSha256s: [signerFDroid]),
+            "org.fdroid.uptodate": InstalledPackageInfo(packageName: "org.fdroid.uptodate", versionCode: 3, versionName: "3.0", signerSha256s: [signerFDroid]),
+            "org.git.eligible": InstalledPackageInfo(packageName: "org.git.eligible", versionCode: 12, versionName: "1.2.0", signerSha256s: [signerGitPast], pastSignerSha256s: [signerGit]),
+            "org.git.uptodate": InstalledPackageInfo(packageName: "org.git.uptodate", versionCode: 20, versionName: "2.0.0", signerSha256s: [signerGit]),
+            "org.git.mismatch": InstalledPackageInfo(packageName: "org.git.mismatch", versionCode: 2, versionName: "2.0.0", installerPackageName: "com.android.vending", signerSha256s: [signerPlay]),
+        ]
+
+        let engine = UpdateDiffEngine(catalogStore: store)
+        let report = try engine.computeReport(installedPackages: installed, deviceProperties: pixel17)
+
+        // Exactly 2 eligible updates: org.fdroid.eligible (arm64) + org.git.eligible (arm64 v1.10.0)
+        #expect(report.eligibleUpdates.map(\.packageName) == ["org.fdroid.eligible", "org.git.eligible"])
+        if case let .fdroid(_, _, version) = report.eligibleUpdates[0].source {
+            #expect(version.nativeCode == ["arm64-v8a"])
+            #expect(version.versionCode == 2)
+        } else {
+            Issue.record("Expected F-Droid source for org.fdroid.eligible")
+        }
+        if case let .gitRelease(_, release, asset) = report.eligibleUpdates[1].source {
+            #expect(release.tagName == "v1.10.0")
+            #expect(asset.name == "app-v1.10.0-arm64-v8a.apk")
+        } else {
+            Issue.record("Expected Git release source for org.git.eligible")
+        }
+
+        // Exactly 2 signature mismatch warnings (excluded from eligibleUpdates!)
+        #expect(report.signatureMismatches.map(\.packageName) == ["org.git.mismatch", "org.fdroid.playcollision"])
+        #expect(report.ignoredCount == 1)
+        #expect(report.upToDateCount == 2) // org.fdroid.uptodate + org.git.uptodate
+    }
+
+    @Test("UpdateDiffEngine respects explicit pinnedPackageSources across F-Droid and GitHub")
+    func pinnedSourceOverridesPriority() throws {
+        let db = try AppDatabase.inMemory()
+        let store = CatalogStore(database: db)
+
+        let signer = String(repeating: "A", count: 64)
+        let repo = FDroidRepoConfig(
+            id: "fdroid-official", name: "F-Droid", url: "https://f-droid.org/repo",
+            fingerprintSha256: String(repeating: "1", count: 64)
+        )
+        try store.upsertFDroidRepo(repo)
+        let fdroidIndex = FDroidRepositoryIndex(
+            format: .v2, name: "F-Droid", description: "", address: repo.url, timestamp: 100,
+            apps: [
+                "org.dual.app": FDroidApp(
+                    packageName: "org.dual.app", name: "Dual App", summary: "", description: "",
+                    versions: [
+                        FDroidPackageVersion(
+                            packageName: "org.dual.app", versionCode: 10, versionName: "2.0",
+                            apkPath: "/dual.apk", sha256: "abc", size: 100,
+                            minSdkVersion: 29, targetSdkVersion: 36, maxSdkVersion: nil,
+                            signerSha256s: [signer], nativeCode: [], added: nil, whatsNew: nil
+                        ),
+                    ]
+                ),
+            ]
+        )
+        try store.saveFDroidIndex(fdroidIndex, for: repo.id, rawIndexV2Data: nil)
+
+        let gitCfg = GitReleaseAppConfig(
+            id: "gh-dual", provider: .github, displayName: "Dual App",
+            repoUrl: "https://github.com/o/dual", owner: "o", repo: "dual",
+            pinnedPackageName: "org.dual.app", pinnedSignerSha256: signer,
+            lastInstalledTag: "v1.0.0", lastInstalledReleaseId: "1"
+        )
+        try store.upsertGitReleaseApp(gitCfg)
+        try store.updateGitReleaseCache(
+            id: gitCfg.id, etag: nil,
+            release: GitRelease(
+                id: "2", tagName: "v3.0.0", name: "v3.0.0", body: "",
+                isDraft: false, isPrerelease: false, publishedAt: nil, htmlURL: nil,
+                assets: [GitReleaseAsset(id: "1", name: "dual-arm64-v8a.apk", size: 100, downloadURL: URL(string: "https://example.com/d.apk")!)]
+            )
+        )
+
+        // Pin explicitly to F-Droid -> must pick F-Droid v2.0 instead of GitHub v3.0.0.
+        try store.pinSource("fdroid-official", forPackage: "org.dual.app")
+
+        let installed = [
+            "org.dual.app": InstalledPackageInfo(packageName: "org.dual.app", versionCode: 5, versionName: "1.0.0", signerSha256s: [signer]),
+        ]
+        let report = try UpdateDiffEngine(catalogStore: store).computeReport(installedPackages: installed, deviceProperties: pixel17)
+        #expect(report.eligibleUpdates.count == 1)
+        #expect(report.eligibleUpdates[0].source.sourceId == "fdroid-official")
+    }
+}
