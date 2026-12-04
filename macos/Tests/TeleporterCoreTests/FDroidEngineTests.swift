@@ -1,0 +1,478 @@
+import Foundation
+import Testing
+import zlib
+@testable import TeleporterCore
+
+private struct FixtureManifest: Decodable {
+    struct FDroidMeta: Decodable {
+        let previousTimestamp: Int64
+        let currentTimestamp: Int64
+        let indexV2Sha256: String
+        let diffSha256: String
+    }
+
+    struct APKMeta: Decodable {
+        let versionCode: Int64
+        let versionName: String
+        let sha256: String
+        let size: Int64
+        let signerSha256: String
+    }
+
+    let packageName: String
+    let repoCertSha256: String
+    let signerASha256: String
+    let fdroid: FDroidMeta
+    let apks: [String: APKMeta]
+}
+
+private final class MockHTTPTransport: HTTPTransport, @unchecked Sendable {
+    private let routes: [String: HTTPResponse]
+    private(set) var requestedPaths: [String] = []
+
+    init(routes: [String: HTTPResponse]) {
+        self.routes = routes
+    }
+
+    func get(url: URL, headers: [String: String]) async throws -> HTTPResponse {
+        let path = url.path
+        requestedPaths.append(path)
+        if let response = routes[path] {
+            return response
+        }
+        return HTTPResponse(statusCode: 404)
+    }
+}
+
+@Suite("F-Droid Repository Engine")
+struct FDroidEngineTests {
+    private static var fixturesDir: URL {
+        URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .appendingPathComponent("shared/fixtures")
+    }
+
+    private func loadManifest() throws -> FixtureManifest {
+        let data = try Data(contentsOf: Self.fixturesDir.appendingPathComponent("fixtures-manifest.json"))
+        return try JSONDecoder().decode(FixtureManifest.self, from: data)
+    }
+
+    private func loadFixture(_ relativePath: String) throws -> Data {
+        try Data(contentsOf: Self.fixturesDir.appendingPathComponent(relativePath))
+    }
+
+    @Test("JARVerifier verifies real signed entry.jar and rejects wrong fingerprint")
+    func verifyEntryJarAndFingerprint() throws {
+        let manifest = try loadManifest()
+        let entryJar = try loadFixture("fdroid/entry.jar")
+
+        // Verify with colon-separated lowercase fingerprint formatting.
+        let formattedFingerprint = stride(from: 0, to: manifest.repoCertSha256.count, by: 2)
+            .map { idx -> String in
+                let start = manifest.repoCertSha256.index(manifest.repoCertSha256.startIndex, offsetBy: idx)
+                let end = manifest.repoCertSha256.index(start, offsetBy: 2)
+                return String(manifest.repoCertSha256[start..<end]).lowercased()
+            }
+            .joined(separator: ":")
+
+        let verified = try JARVerifier.verifyAndExtract(
+            jarData: entryJar,
+            entryName: "entry.json",
+            expectedFingerprintSha256: formattedFingerprint
+        )
+        #expect(verified.signerFingerprintSha256 == manifest.repoCertSha256)
+
+        let entry = try JSONDecoder().decode(FDroidEntry.self, from: verified.data)
+        #expect(entry.timestamp == manifest.fdroid.currentTimestamp)
+        #expect(entry.index.sha256 == manifest.fdroid.indexV2Sha256)
+
+        let wrongFingerprint = String(repeating: "0", count: 64)
+        #expect(throws: JARVerificationError.fingerprintMismatch(expected: wrongFingerprint, actual: manifest.repoCertSha256)) {
+            _ = try JARVerifier.verifyAndExtract(
+                jarData: entryJar,
+                entryName: "entry.json",
+                expectedFingerprintSha256: wrongFingerprint
+            )
+        }
+    }
+
+    @Test("JARVerifier rejects tampered entry.json and tampered .SF signature file")
+    func rejectTamperedJarEntries() throws {
+        let manifest = try loadManifest()
+        let entryJar = try loadFixture("fdroid/entry.jar")
+
+        // 1. Repack JAR with modified entry.json (valid ZIP CRC, invalid MANIFEST digest).
+        let tamperedEntryJar = try repackZIP(entryJar) { name, bytes in
+            if name == "entry.json" {
+                var mutated = bytes
+                mutated.append(0x20) // trailing space changes SHA-256 while remaining valid JSON
+                return mutated
+            }
+            return bytes
+        }
+        do {
+            _ = try JARVerifier.verifyAndExtract(
+                jarData: tamperedEntryJar,
+                entryName: "entry.json",
+                expectedFingerprintSha256: manifest.repoCertSha256
+            )
+            Issue.record("Expected entryDigestMismatch")
+        } catch let error as JARVerificationError {
+            guard case .entryDigestMismatch = error else {
+                Issue.record("Expected entryDigestMismatch, got \(error)")
+                return
+            }
+        }
+
+        // 2. Repack JAR with modified META-INF/MANIFEST.MF (valid ZIP CRC, breaks .SF manifest digest).
+        let tamperedManifestJar = try repackZIP(entryJar) { name, bytes in
+            if name == "META-INF/MANIFEST.MF" {
+                var mutated = bytes
+                mutated.append(0x0A)
+                return mutated
+            }
+            return bytes
+        }
+        do {
+            _ = try JARVerifier.verifyAndExtract(
+                jarData: tamperedManifestJar,
+                entryName: "entry.json",
+                expectedFingerprintSha256: manifest.repoCertSha256
+            )
+            Issue.record("Expected manifestDigestMismatch")
+        } catch let error as JARVerificationError {
+            guard case .manifestDigestMismatch = error else {
+                Issue.record("Expected manifestDigestMismatch, got \(error)")
+                return
+            }
+        }
+
+        // 3. Repack JAR with modified META-INF/*.SF (valid ZIP CRC, breaks CMS RSA signature).
+        let tamperedSFJar = try repackZIP(entryJar) { name, bytes in
+            if name.uppercased().hasSuffix(".SF") {
+                var mutated = bytes
+                mutated.append(0x0A)
+                return mutated
+            }
+            return bytes
+        }
+        do {
+            _ = try JARVerifier.verifyAndExtract(
+                jarData: tamperedSFJar,
+                entryName: "entry.json",
+                expectedFingerprintSha256: manifest.repoCertSha256
+            )
+            Issue.record("Expected signatureInvalid")
+        } catch let error as JARVerificationError {
+            guard case .signatureInvalid = error else {
+                Issue.record("Expected signatureInvalid, got \(error)")
+                return
+            }
+        }
+    }
+
+    @Test("RFC 7396 JSON Merge Patch merges objects, replaces arrays, and deletes nulls")
+    func jsonMergePatchSemantics() throws {
+        let target = Data(#"{"a":"b","c":{"d":"e","f":"g"},"arr":[1,2]}"#.utf8)
+        let patch = Data(#"{"a":"z","c":{"f":null,"h":42},"arr":[3]}"#.utf8)
+
+        let mergedData = try JSONMergePatch.apply(target: target, patch: patch)
+        let obj = try #require(JSONSerialization.jsonObject(with: mergedData) as? [String: Any])
+        #expect(obj["a"] as? String == "z")
+        let nested = try #require(obj["c"] as? [String: Any])
+        #expect(nested["d"] as? String == "e")
+        #expect(nested["f"] == nil)
+        #expect(nested["h"] as? Int == 42)
+        #expect(obj["arr"] as? [Int] == [3])
+    }
+
+    @Test("FDroidRepoClient performs full Index v2 sync and verifies SHA-256")
+    func fullIndexV2Sync() async throws {
+        let manifest = try loadManifest()
+        let entryJar = try loadFixture("fdroid/entry.jar")
+        let indexV2 = try loadFixture("fdroid/index-v2.json")
+
+        let transport = MockHTTPTransport(routes: [
+            "/fdroid/repo/entry.jar": HTTPResponse(statusCode: 200, body: entryJar),
+            "/fdroid/repo/index-v2.json": HTTPResponse(statusCode: 200, body: indexV2),
+        ])
+        let client = FDroidRepoClient(transport: transport)
+        let repo = FDroidRepoConfig(
+            id: "fixture",
+            name: "Fixture Repo",
+            url: "https://fixtures.teleporter.studio/fdroid/repo",
+            fingerprintSha256: manifest.repoCertSha256
+        )
+
+        let result = try await client.sync(repo: repo)
+        guard case let .updated(index, rawData, usedDiff) = result else {
+            Issue.record("Expected .updated result")
+            return
+        }
+
+        #expect(!usedDiff)
+        #expect(rawData == indexV2)
+        #expect(index.format == .v2)
+        #expect(index.timestamp == manifest.fdroid.currentTimestamp)
+
+        let app = try #require(index.apps[manifest.packageName])
+        #expect(app.name == "Fixture App")
+        #expect(app.versions.count == 2)
+        #expect(app.versions[0].versionCode == 2)
+        #expect(app.versions[0].versionName == "1.1.0")
+        #expect(app.versions[0].signerSha256s == [manifest.signerASha256])
+        #expect(app.versions[0].nativeCode == ["arm64-v8a"])
+        #expect(app.versions[0].minSdkVersion == 29)
+        #expect(app.versions[1].versionCode == 1)
+    }
+
+    @Test("FDroidRepoClient rejects tampered index-v2.json checksum")
+    func rejectTamperedIndexV2Checksum() async throws {
+        let manifest = try loadManifest()
+        let entryJar = try loadFixture("fdroid/entry.jar")
+        var tamperedIndex = try loadFixture("fdroid/index-v2.json")
+        // Flip one character while keeping exact byte length so SHA-256 check catches it.
+        if let idx = tamperedIndex.firstIndex(of: UInt8(ascii: "F")) {
+            tamperedIndex[idx] = UInt8(ascii: "G")
+        }
+
+        let transport = MockHTTPTransport(routes: [
+            "/fdroid/repo/entry.jar": HTTPResponse(statusCode: 200, body: entryJar),
+            "/fdroid/repo/index-v2.json": HTTPResponse(statusCode: 200, body: tamperedIndex),
+        ])
+        let client = FDroidRepoClient(transport: transport)
+        let repo = FDroidRepoConfig(
+            id: "fixture",
+            name: "Fixture Repo",
+            url: "https://fixtures.teleporter.studio/fdroid/repo",
+            fingerprintSha256: manifest.repoCertSha256
+        )
+
+        do {
+            _ = try await client.sync(repo: repo)
+            Issue.record("Expected checksumMismatch error")
+        } catch let error as FDroidError {
+            if case .checksumMismatch = error {
+                // Expected
+            } else {
+                Issue.record("Unexpected FDroidError: \(error)")
+            }
+        }
+    }
+
+    @Test("FDroidRepoClient applies incremental JSON Merge Patch diff when available")
+    func incrementalDiffSync() async throws {
+        let manifest = try loadManifest()
+        let entryJar = try loadFixture("fdroid/entry.jar")
+        let fullIndexV2 = try loadFixture("fdroid/index-v2.json")
+        let diffPath = "fdroid/diff/\(manifest.fdroid.previousTimestamp).json"
+        let diffData = try loadFixture(diffPath)
+
+        // Construct the previous cached index-v2 state (timestamp = previousTimestamp, only v1 present).
+        let v2Sha = try #require(manifest.apks["v2"]?.sha256)
+        let revertPatch = Data("""
+        {
+          "repo": { "timestamp": \(manifest.fdroid.previousTimestamp) },
+          "packages": {
+            "\(manifest.packageName)": {
+              "metadata": { "lastUpdated": \(manifest.fdroid.previousTimestamp) },
+              "versions": { "\(v2Sha)": null }
+            }
+          }
+        }
+        """.utf8)
+        let previousRawIndex = try JSONMergePatch.apply(target: fullIndexV2, patch: revertPatch)
+        let previousParsed = try FDroidIndexV2Parser.parse(data: previousRawIndex)
+        #expect(previousParsed.apps[manifest.packageName]?.versions.count == 1)
+
+        let transport = MockHTTPTransport(routes: [
+            "/fdroid/repo/entry.jar": HTTPResponse(statusCode: 200, body: entryJar),
+            "/fdroid/repo/diff/\(manifest.fdroid.previousTimestamp).json": HTTPResponse(statusCode: 200, body: diffData),
+        ])
+        let client = FDroidRepoClient(transport: transport)
+        let repo = FDroidRepoConfig(
+            id: "fixture",
+            name: "Fixture Repo",
+            url: "https://fixtures.teleporter.studio/fdroid/repo",
+            fingerprintSha256: manifest.repoCertSha256
+        )
+
+        let result = try await client.sync(
+            repo: repo,
+            previousState: FDroidSyncState(
+                timestamp: manifest.fdroid.previousTimestamp,
+                rawIndexV2Data: previousRawIndex
+            )
+        )
+
+        guard case let .updated(index, _, usedDiff) = result else {
+            Issue.record("Expected .updated via diff")
+            return
+        }
+        #expect(usedDiff)
+        #expect(index.timestamp == manifest.fdroid.currentTimestamp)
+        #expect(index.apps[manifest.packageName]?.versions.count == 2)
+        #expect(index.apps[manifest.packageName]?.versions.first?.versionCode == 2)
+        #expect(!transport.requestedPaths.contains("/fdroid/repo/index-v2.json"))
+    }
+
+    @Test("FDroidRepoClient enforces timestamp rollback protection and returns notModified when unchanged")
+    func rollbackProtectionAndNotModified() async throws {
+        let manifest = try loadManifest()
+        let entryJar = try loadFixture("fdroid/entry.jar")
+
+        let transport = MockHTTPTransport(routes: [
+            "/fdroid/repo/entry.jar": HTTPResponse(statusCode: 200, body: entryJar),
+        ])
+        let client = FDroidRepoClient(transport: transport)
+        let repo = FDroidRepoConfig(
+            id: "fixture",
+            name: "Fixture Repo",
+            url: "https://fixtures.teleporter.studio/fdroid/repo",
+            fingerprintSha256: manifest.repoCertSha256
+        )
+
+        // Same timestamp -> .notModified without requesting index-v2.json
+        let unchanged = try await client.sync(
+            repo: repo,
+            previousState: FDroidSyncState(timestamp: manifest.fdroid.currentTimestamp)
+        )
+        #expect(unchanged == .notModified(timestamp: manifest.fdroid.currentTimestamp))
+        #expect(transport.requestedPaths == ["/fdroid/repo/entry.jar"])
+
+        // Older timestamp than cached -> .timestampRollback
+        let newerTimestamp = manifest.fdroid.currentTimestamp + 1_000
+        await #expect(throws: FDroidError.timestampRollback(previous: newerTimestamp, received: manifest.fdroid.currentTimestamp)) {
+            _ = try await client.sync(
+                repo: repo,
+                previousState: FDroidSyncState(timestamp: newerTimestamp)
+            )
+        }
+    }
+
+    @Test("FDroidRepoClient falls back to signed index-v1.jar when entry.jar returns 404")
+    func indexV1FallbackAndRollback() async throws {
+        let manifest = try loadManifest()
+        let indexV1Jar = try loadFixture("fdroid/index-v1.jar")
+
+        let transport = MockHTTPTransport(routes: [
+            "/fdroid/repo/index-v1.jar": HTTPResponse(statusCode: 200, body: indexV1Jar),
+        ])
+        let client = FDroidRepoClient(transport: transport)
+        let repo = FDroidRepoConfig(
+            id: "fixture-v1",
+            name: "Fixture Repo v1",
+            url: "https://fixtures.teleporter.studio/fdroid/repo",
+            fingerprintSha256: manifest.repoCertSha256
+        )
+
+        let result = try await client.sync(repo: repo)
+        guard case let .updated(index, rawIndexV2, usedDiff) = result else {
+            Issue.record("Expected .updated from index-v1 fallback")
+            return
+        }
+
+        #expect(index.format == .v1)
+        #expect(rawIndexV2 == nil)
+        #expect(!usedDiff)
+        #expect(index.timestamp == manifest.fdroid.currentTimestamp)
+
+        let app = try #require(index.apps[manifest.packageName])
+        #expect(app.versions.count == 1)
+        #expect(app.versions[0].versionCode == 2)
+        #expect(app.versions[0].apkPath == "/sample-app-v2.apk")
+        #expect(app.versions[0].signerSha256s == [manifest.signerASha256])
+
+        // Rollback protection also applies to v1 fallback.
+        let newerTimestamp = manifest.fdroid.currentTimestamp + 500
+        await #expect(throws: FDroidError.timestampRollback(previous: newerTimestamp, received: manifest.fdroid.currentTimestamp)) {
+            _ = try await client.sync(
+                repo: repo,
+                previousState: FDroidSyncState(timestamp: newerTimestamp)
+            )
+        }
+    }
+
+    /// Rebuilds a minimal stored (method 0) ZIP archive from an existing archive while mutating selected entry bytes,
+    /// keeping valid ZIP CRCs so tests exercise JAR cryptographic verification rather than ZIP corruption.
+    private func repackZIP(_ zipData: Data, transform: (String, Data) -> Data) throws -> Data {
+        let archive = try ZIPArchive(data: zipData)
+        var out = Data()
+        var centralDirectory = Data()
+
+        for entry in archive.entries {
+            let content = transform(entry.name, try archive.extractData(for: entry))
+            let nameBytes = Data(entry.name.utf8)
+            let crc: UInt32 = content.withUnsafeBytes { raw in
+                guard let ptr = raw.bindMemory(to: Bytef.self).baseAddress else { return 0 }
+                return UInt32(zlib.crc32(0, ptr, uInt(content.count)))
+            }
+            let localOffset = UInt32(out.count)
+
+            // Local file header
+            appendUInt32(&out, 0x0403_4b50)
+            appendUInt16(&out, 20) // version needed
+            appendUInt16(&out, 0)  // flags
+            appendUInt16(&out, 0)  // stored
+            appendUInt16(&out, 0)  // mod time
+            appendUInt16(&out, 0)  // mod date
+            appendUInt32(&out, crc)
+            appendUInt32(&out, UInt32(content.count))
+            appendUInt32(&out, UInt32(content.count))
+            appendUInt16(&out, UInt16(nameBytes.count))
+            appendUInt16(&out, 0)  // extra len
+            out.append(nameBytes)
+            out.append(content)
+
+            // Central directory header
+            appendUInt32(&centralDirectory, 0x0201_4b50)
+            appendUInt16(&centralDirectory, 20)
+            appendUInt16(&centralDirectory, 20)
+            appendUInt16(&centralDirectory, 0)
+            appendUInt16(&centralDirectory, 0)
+            appendUInt16(&centralDirectory, 0)
+            appendUInt16(&centralDirectory, 0)
+            appendUInt32(&centralDirectory, crc)
+            appendUInt32(&centralDirectory, UInt32(content.count))
+            appendUInt32(&centralDirectory, UInt32(content.count))
+            appendUInt16(&centralDirectory, UInt16(nameBytes.count))
+            appendUInt16(&centralDirectory, 0)
+            appendUInt16(&centralDirectory, 0)
+            appendUInt16(&centralDirectory, 0)
+            appendUInt16(&centralDirectory, 0)
+            appendUInt32(&centralDirectory, 0)
+            appendUInt32(&centralDirectory, localOffset)
+            centralDirectory.append(nameBytes)
+        }
+
+        let cdOffset = UInt32(out.count)
+        out.append(centralDirectory)
+
+        // End of central directory
+        appendUInt32(&out, 0x0605_4b50)
+        appendUInt16(&out, 0)
+        appendUInt16(&out, 0)
+        appendUInt16(&out, UInt16(archive.entries.count))
+        appendUInt16(&out, UInt16(archive.entries.count))
+        appendUInt32(&out, UInt32(centralDirectory.count))
+        appendUInt32(&out, cdOffset)
+        appendUInt16(&out, 0)
+
+        return out
+    }
+
+    private func appendUInt16(_ data: inout Data, _ value: UInt16) {
+        data.append(UInt8(value & 0xFF))
+        data.append(UInt8((value >> 8) & 0xFF))
+    }
+
+    private func appendUInt32(_ data: inout Data, _ value: UInt32) {
+        data.append(UInt8(value & 0xFF))
+        data.append(UInt8((value >> 8) & 0xFF))
+        data.append(UInt8((value >> 16) & 0xFF))
+        data.append(UInt8((value >> 24) & 0xFF))
+    }
+}
