@@ -54,3 +54,7 @@ gradle -p android testDebugUnitTest assembleDebug
 # Validate shared protocol schema & signed fixtures
 python3 scripts/validate-fixtures.py
 ```
+
+## License
+
+MIT — see [LICENSE](./LICENSE).
