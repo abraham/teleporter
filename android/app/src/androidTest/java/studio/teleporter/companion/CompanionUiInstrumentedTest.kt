@@ -111,6 +111,13 @@ class CompanionUiInstrumentedTest {
         assertFalse(addedCalled)
         composeRule.onNodeWithText("Cancel").performClick()
 
+        // Non-github.com URLs are blocked in v1 and show a clear message.
+        composeRule.onNodeWithText("Add Repo").performClick()
+        composeRule.onNodeWithText("owner/repo or https://…").performTextInput("https://gitlab.com/org/app")
+        composeRule.onNodeWithText("Add").performClick()
+        assertFalse(addedCalled)
+        composeRule.onNodeWithText("Cancel").performClick()
+
         // Delete prompts for confirmation before invoking callback.
         composeRule.onNodeWithContentDescription("Remove Demo App").performClick()
         assertEquals(null, deletedId)
@@ -121,7 +128,13 @@ class CompanionUiInstrumentedTest {
 
     @Test
     fun settingsScreenTogglesWholeSwitchRowAndUpdatesIntervalChip() {
-        var settingsState by mutableStateOf(CompanionSettings(wifiOnly = true, checkIntervalHours = 24L))
+        var settingsState by mutableStateOf(
+            CompanionSettings(
+                wifiOnly = true,
+                checkIntervalHours = 24L,
+                lastMacSyncEpochMillis = null,
+            ),
+        )
 
         composeRule.setContent {
             TeleporterTheme {
@@ -140,6 +153,8 @@ class CompanionUiInstrumentedTest {
                 )
             }
         }
+
+        composeRule.onNodeWithText("Mac sync: Not synced yet (connect via USB to Teleporter Studio)").assertIsDisplayed()
 
         composeRule.onNodeWithText("Wi-Fi / Unmetered Only").performClick()
         assertFalse(settingsState.wifiOnly)

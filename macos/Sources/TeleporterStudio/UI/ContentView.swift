@@ -147,11 +147,21 @@ struct ContentView: View {
                     description: Text("Select an update to read release notes, or click Update All to install every eligible update over USB.")
                 )
             }
-        case .installed, .sourcesSettings:
+        case .installed:
+            if let pkg = state.selectedInstalledPackage {
+                InstalledAppDetailView(state: state, pkg: pkg)
+            } else {
+                ContentUnavailableView(
+                    "Select an Installed App",
+                    systemImage: "iphone",
+                    description: Text("Choose an app from your connected device to view its source, signing certificate, or update ignore setting.")
+                )
+            }
+        case .sourcesSettings:
             ContentUnavailableView(
                 state.selectedSection.rawValue,
                 systemImage: state.selectedSection.systemImage,
-                description: Text("Select an app from F-Droid Catalog or GitHub / Git Repos to inspect details.")
+                description: Text("Manage F-Droid repositories, ignored packages, GitHub credentials, and ADB settings.")
             )
         }
     }

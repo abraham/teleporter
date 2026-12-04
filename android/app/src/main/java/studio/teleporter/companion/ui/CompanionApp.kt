@@ -208,7 +208,10 @@ fun CompanionApp(container: AppContainer) {
                     },
                     onLinkGitRepo = { installed, input ->
                         val parsed = GitRepoUrlParser.parse(input)
-                            ?: return@MonitoredAppsScreen "Invalid Git repository URL."
+                            ?: return@MonitoredAppsScreen "Invalid GitHub repository URL."
+                        if (!parsed.isSupportedInV1) {
+                            return@MonitoredAppsScreen GitRepoUrlParser.UNSUPPORTED_NON_GITHUB_MESSAGE
+                        }
                         val entity = GitReleaseAppEntity(
                             id = parsed.id,
                             provider = parsed.provider.name.lowercase(),
@@ -259,7 +262,10 @@ fun CompanionApp(container: AppContainer) {
                     },
                     onAddGitRepo = { input, displayName, regex, includePre ->
                         val parsed = GitRepoUrlParser.parse(input)
-                            ?: return@SourcesScreen "Invalid Git repository URL."
+                            ?: return@SourcesScreen "Invalid GitHub repository URL."
+                        if (!parsed.isSupportedInV1) {
+                            return@SourcesScreen GitRepoUrlParser.UNSUPPORTED_NON_GITHUB_MESSAGE
+                        }
                         ApkAssetMatcher.validateFilterRegex(regex)?.let { return@SourcesScreen it }
                         val entity = GitReleaseAppEntity(
                             id = parsed.id,

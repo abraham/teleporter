@@ -121,6 +121,14 @@ struct CatalogStoreTests {
         #expect(versions.count == 1)
         #expect(versions[0].versionCode == 53)
 
+        // Batch F-Droid match lookup for installed packages returns repo metadata and signers.
+        let matches = try store.fdroidMatches(forPackages: ["com.darkempire78.opencalculator", "org.unknown.pkg"])
+        #expect(matches.count == 1)
+        let calcMatch = try #require(matches["com.darkempire78.opencalculator"])
+        #expect(calcMatch.repo.id == "fdroid-official")
+        #expect(calcMatch.app.name == "OpenCalc")
+        #expect(calcMatch.signerSha256s == [String(repeating: "B", count: 64)])
+
         // Disabling repo hides it from search without deleting cached data.
         var disabled = repo
         disabled.enabled = false

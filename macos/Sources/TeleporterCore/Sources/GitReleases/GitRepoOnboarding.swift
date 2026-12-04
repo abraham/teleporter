@@ -3,6 +3,16 @@ import Foundation
 public enum GitRepoOnboardingError: Error, Equatable, Sendable {
     case invalidExpectedFingerprint(String)
     case unsupportedProvider(GitProviderKind)
+    case unsupportedHost(String)
+
+    public var userFriendlyMessage: String {
+        switch self {
+        case .invalidExpectedFingerprint:
+            return "Expected signing certificate fingerprint must be a 64-character SHA-256 hex string."
+        case .unsupportedProvider, .unsupportedHost:
+            return "Only github.com repositories are supported in v1. GitLab, Gitea/Codeberg, and GitHub Enterprise are planned for a future release."
+        }
+    }
 }
 
 public enum TOFUVerificationError: Error, Equatable, Sendable {
@@ -84,6 +94,9 @@ public struct GitRepoOnboardingService: Sendable {
         let ref = try GitRepoReference.parse(input)
         guard ref.provider == .github else {
             throw GitRepoOnboardingError.unsupportedProvider(ref.provider)
+        }
+        guard ref.host == "github.com" else {
+            throw GitRepoOnboardingError.unsupportedHost(ref.host)
         }
 
         // Validate regex syntax up front before making network calls.

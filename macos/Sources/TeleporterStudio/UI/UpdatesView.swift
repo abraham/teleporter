@@ -25,11 +25,12 @@ struct UpdatesListView: View {
                 }
             } else if state.updateReport.eligibleUpdates.isEmpty
                         && state.updateReport.signatureMismatches.isEmpty
+                        && state.ignoredPackages.isEmpty
                         && (state.batchProgress == nil || state.batchProgress?.items.isEmpty == true) {
                 ContentUnavailableView {
                     Label("All Apps Are Up to Date", systemImage: "checkmark.circle")
                 } description: {
-                    Text("\(state.updateReport.upToDateCount) managed app(s) up to date • \(state.updateReport.ignoredCount) ignored.")
+                    Text("\(state.updateReport.upToDateCount) managed app(s) up to date.")
                 } actions: {
                     Button("Refresh All Sources") {
                         Task { await state.refreshAllSourcesAndDevice() }
@@ -56,12 +57,43 @@ struct UpdatesListView: View {
                                 .tag(update.id)
                             }
                         }
+                    } else {
+                        Section("Status") {
+                            Label(
+                                "\(state.updateReport.upToDateCount) managed app(s) up to date",
+                                systemImage: "checkmark.circle.fill"
+                            )
+                            .foregroundStyle(.green)
+                        }
                     }
 
                     if !state.updateReport.signatureMismatches.isEmpty {
                         Section("Signature Mismatches (Excluded from Update All)") {
                             ForEach(state.updateReport.signatureMismatches) { warning in
                                 SignatureMismatchRowView(warning: warning)
+                            }
+                        }
+                    }
+
+                    if !state.ignoredPackages.isEmpty {
+                        Section("Ignored Apps (\(state.ignoredPackages.count))") {
+                            ForEach(state.ignoredPackages.sorted(), id: \.self) { pkg in
+                                HStack {
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(state.displayName(forPackage: pkg))
+                                            .font(.subheadline.weight(.medium))
+                                        if state.displayName(forPackage: pkg) != pkg {
+                                            Text(pkg)
+                                                .font(.caption2.monospaced())
+                                                .foregroundStyle(.secondary)
+                                        }
+                                    }
+                                    Spacer()
+                                    Button("Resume Updates") {
+                                        state.setIgnored(false, for: pkg)
+                                    }
+                                    .controlSize(.small)
+                                }
                             }
                         }
                     }

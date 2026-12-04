@@ -117,6 +117,15 @@ struct GitRepoOnboardingTests {
                 supportedABIs: ["arm64-v8a"]
             )
         }
+
+        // Non-github.com GitHub Enterprise host is also gated in v1.
+        await #expect(throws: GitRepoOnboardingError.unsupportedHost("enterprise.github.com")) {
+            _ = try await service.preview(
+                input: "https://enterprise.github.com/org/app",
+                includePrereleases: false,
+                supportedABIs: ["arm64-v8a"]
+            )
+        }
     }
 
     @Test("TOFUVerifier requires confirmation on unpinned first install, verifies matching pre-pinned certs, and blocks signer changes")

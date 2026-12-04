@@ -46,6 +46,8 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
+import java.text.DateFormat
+import java.util.Date
 import studio.teleporter.companion.R
 import studio.teleporter.companion.data.db.CompanionSettings
 import studio.teleporter.companion.data.scanner.AdvancedProtectionStatus
@@ -66,6 +68,7 @@ fun SettingsScreen(
     onRequestNotifications: () -> Unit,
 ) {
     val focusManager = LocalFocusManager.current
+    val dateFormat = remember { DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT) }
     var tokenInput by remember { mutableStateOf("") }
 
     Column(
@@ -248,6 +251,16 @@ fun SettingsScreen(
                     text = "Package: studio.teleporter.companion",
                     style = MaterialTheme.typography.bodySmall,
                     fontFamily = FontFamily.Monospace,
+                )
+                val syncStatusText = remember(settings.lastMacSyncEpochMillis, dateFormat) {
+                    settings.lastMacSyncEpochMillis?.let {
+                        "Last synced with Mac: ${dateFormat.format(Date(it))}"
+                    } ?: "Mac sync: Not synced yet (connect via USB to Teleporter Studio)"
+                }
+                Text(
+                    text = syncStatusText,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 Text(
                     text = "Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT}) • ABIs: ${Build.SUPPORTED_ABIS.joinToString(", ")}",

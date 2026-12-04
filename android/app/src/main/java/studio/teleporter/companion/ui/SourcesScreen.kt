@@ -157,7 +157,7 @@ fun SourcesScreen(
         if (gitApps.isEmpty()) {
             item {
                 Text(
-                    text = "Add a GitHub/GitLab/Codeberg repository here or sync tracked repos from Teleporter Studio on your Mac.",
+                    text = "Add a github.com repository here or sync tracked repos from Teleporter Studio on your Mac.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -281,7 +281,9 @@ private fun AddGitSourceDialog(
         val validatedRegexError = ApkAssetMatcher.validateFilterRegex(trimmedRegex)
         regexError = validatedRegexError
         if (parsedRepo == null) {
-            errorText = "Enter owner/repo or a valid https:// Git URL."
+            errorText = "Enter owner/repo or a valid https://github.com/owner/repo URL."
+        } else if (!parsedRepo.isSupportedInV1) {
+            errorText = GitRepoUrlParser.UNSUPPORTED_NON_GITHUB_MESSAGE
         } else if (validatedRegexError == null) {
             errorText = onConfirm(repoInput, displayName, trimmedRegex, includePrereleases)
         }
@@ -289,7 +291,7 @@ private fun AddGitSourceDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Add Git Repository") },
+        title = { Text("Add GitHub Repository") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedTextField(
