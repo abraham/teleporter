@@ -1,6 +1,7 @@
 package studio.teleporter.companion.data.db
 
 import android.content.Context
+import java.time.Instant
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -82,6 +83,12 @@ class CompanionPreferences(context: Context) {
         _settings.value = readCurrent()
     }
 
+    fun readConfigUpdatedAt(): String? = prefs.getString(KEY_CONFIG_UPDATED_AT, null)
+
+    fun recordConfigUpdatedAt(isoTimestamp: String = Instant.now().toString()) {
+        prefs.edit().putString(KEY_CONFIG_UPDATED_AT, isoTimestamp).apply()
+    }
+
     fun recordGitHubRateLimit(remaining: Int?, limit: Int?) {
         if (remaining == null && limit == null) return
         val editor = prefs.edit()
@@ -142,6 +149,7 @@ class CompanionPreferences(context: Context) {
         private const val KEY_WEEKLY_REMINDER = "weekly_reminder_enabled"
         private const val KEY_LAST_CHECK = "last_check_epoch_millis"
         private const val KEY_LAST_MAC_SYNC = "last_mac_sync_epoch_millis"
+        private const val KEY_CONFIG_UPDATED_AT = "config_updated_at"
         private const val KEY_NOTIFIED_DIGEST = "last_notified_digest"
         private const val KEY_NOTIFIED_AT = "last_notified_epoch_millis"
         private const val KEY_GH_RATE_REMAINING = "gh_rate_remaining"

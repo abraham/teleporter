@@ -165,6 +165,13 @@ public final class AppDatabase: Sendable {
             }
         }
 
+        migrator.registerMigration("v2_sync_metadata") { db in
+            try db.create(table: "sync_metadata") { t in
+                t.primaryKey("key", .text)
+                t.column("value", .text).notNull()
+            }
+        }
+
         return migrator
     }
 }

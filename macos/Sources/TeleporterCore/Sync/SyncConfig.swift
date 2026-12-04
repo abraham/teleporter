@@ -25,6 +25,54 @@ public struct SyncConfig: Codable, Equatable, Sendable {
         self.ignoredPackages = ignoredPackages
         self.pinnedPackageSources = pinnedPackageSources
     }
+
+    /// Compares synced configuration content ignoring `updatedAt` and collection ordering.
+    public func hasSameContent(as other: SyncConfig) -> Bool {
+        let lhsFDroid = Dictionary(uniqueKeysWithValues: fdroidRepos.map { ($0.id, $0.normalizedForComparison()) })
+        let rhsFDroid = Dictionary(uniqueKeysWithValues: other.fdroidRepos.map { ($0.id, $0.normalizedForComparison()) })
+        guard lhsFDroid == rhsFDroid else { return false }
+
+        let lhsGit = Dictionary(uniqueKeysWithValues: gitReleaseApps.map { ($0.id, $0.normalizedForComparison()) })
+        let rhsGit = Dictionary(uniqueKeysWithValues: other.gitReleaseApps.map { ($0.id, $0.normalizedForComparison()) })
+        guard lhsGit == rhsGit else { return false }
+
+        return Set(ignoredPackages) == Set(other.ignoredPackages)
+            && pinnedPackageSources == other.pinnedPackageSources
+    }
+}
+
+public extension FDroidRepoConfig {
+    func normalizedForComparison() -> FDroidRepoConfig {
+        FDroidRepoConfig(
+            id: id,
+            name: name,
+            url: url,
+            fingerprintSha256: JARVerifier.normalizeFingerprint(fingerprintSha256),
+            enabled: enabled,
+            priority: priority
+        )
+    }
+}
+
+public extension GitReleaseAppConfig {
+    func normalizedForComparison() -> GitReleaseAppConfig {
+        GitReleaseAppConfig(
+            id: id,
+            provider: provider,
+            displayName: displayName,
+            repoUrl: repoUrl,
+            owner: owner,
+            repo: repo,
+            assetFilterRegex: assetFilterRegex,
+            includePrereleases: includePrereleases,
+            pinnedPackageName: pinnedPackageName,
+            pinnedSignerSha256: pinnedSignerSha256.map(JARVerifier.normalizeFingerprint),
+            lastInstalledTag: lastInstalledTag,
+            lastInstalledReleaseId: lastInstalledReleaseId,
+            lastInstalledVersionCode: lastInstalledVersionCode,
+            enabled: enabled
+        )
+    }
 }
 
 public struct FDroidRepoConfig: Codable, Equatable, Identifiable, Sendable {

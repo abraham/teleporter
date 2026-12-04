@@ -62,6 +62,10 @@ class SyncContentProvider : ContentProvider() {
                     val config = SyncProtocolCodec.decodeConfig(arg)
                     runBlocking {
                         container.repository.importSyncConfig(config)
+                        container.reconcilePendingUpdates()
+                        container.notificationManager.refreshAfterPackageChange(
+                            container.database.dao().getAvailableUpdates()
+                        )
                     }
                     container.preferences.recordLastMacSync()
                     Bundle().apply {
@@ -73,7 +77,7 @@ class SyncContentProvider : ContentProvider() {
 
             SyncProtocolCodec.METHOD_GET_INSTALLED_PACKAGES -> {
                 runCatching {
-                    val apps = container.refreshInstalledApps()
+                    val apps = runBlocking { container.reconcilePendingUpdates() }
                     Bundle().apply {
                         putBoolean("ok", true)
                         putString("packagesBase64", SyncProtocolCodec.encodeInstalledPackages(apps))

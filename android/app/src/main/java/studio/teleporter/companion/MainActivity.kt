@@ -4,6 +4,9 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import studio.teleporter.companion.ui.CompanionApp
 import studio.teleporter.companion.ui.theme.TeleporterTheme
 
@@ -16,6 +19,14 @@ class MainActivity : ComponentActivity() {
             TeleporterTheme {
                 CompanionApp(container = container)
             }
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        val container = (application as TeleporterApplication).container
+        lifecycleScope.launch(Dispatchers.IO) {
+            container.reconcilePendingUpdates()
         }
     }
 }

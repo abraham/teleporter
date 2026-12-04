@@ -6,11 +6,13 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import studio.teleporter.companion.data.db.AvailableUpdateEntity
+import studio.teleporter.companion.data.db.GitReleaseAppEntity
 import studio.teleporter.companion.data.scanner.InstalledAppInfo
 import studio.teleporter.companion.data.scanner.PackageScanner
 import studio.teleporter.companion.data.scanner.SigningCertExtractor
 import studio.teleporter.companion.receiver.PackageChangeAction
 import studio.teleporter.companion.receiver.PackageChangeDecision
+import studio.teleporter.companion.receiver.PendingUpdateReconciler
 
 class PackageScannerTest {
     @Test
@@ -91,5 +93,91 @@ class PackageScannerTest {
         val gitPending = fdroidPending.copy(availableVersionCode = null)
         assertFalse(PackageChangeDecision.shouldClearPendingUpdate(PackageChangeAction.REPLACED, gitPending, 10L))
         assertTrue(PackageChangeDecision.shouldClearPendingUpdate(PackageChangeAction.REPLACED, gitPending, 11L))
+    }
+
+    @Test
+    fun pendingUpdateReconcilerClearsUpdatedUninstalledAndTagMatchedPackages() {
+        val pending = listOf(
+            AvailableUpdateEntity(
+                packageName = "org.fdroid.updated",
+                appName = "FDroid Updated",
+                sourceId = "fdroid-official",
+                sourceLabel = "F-Droid",
+                installedVersionName = "1.0",
+                installedVersionCode = 10,
+                availableVersionLabel = "2.0",
+                availableVersionCode = 20,
+                detectedAt = 1000L,
+            ),
+            AvailableUpdateEntity(
+                packageName = "org.fdroid.stillold",
+                appName = "FDroid Still Old",
+                sourceId = "fdroid-official",
+                sourceLabel = "F-Droid",
+                installedVersionName = "1.0",
+                installedVersionCode = 10,
+                availableVersionLabel = "2.0",
+                availableVersionCode = 20,
+                detectedAt = 1000L,
+            ),
+            AvailableUpdateEntity(
+                packageName = "org.removed.app",
+                appName = "Removed App",
+                sourceId = "fdroid-official",
+                sourceLabel = "F-Droid",
+                installedVersionName = "1.0",
+                installedVersionCode = 1,
+                availableVersionLabel = "2.0",
+                availableVersionCode = 2,
+                detectedAt = 1000L,
+            ),
+            AvailableUpdateEntity(
+                packageName = "org.git.bumped",
+                appName = "Git Bumped",
+                sourceId = "gh-bumped",
+                sourceLabel = "GitHub",
+                installedVersionName = "1.0.0",
+                installedVersionCode = 100,
+                availableVersionLabel = "v1.1.0",
+                availableVersionCode = null,
+                detectedAt = 1000L,
+            ),
+            AvailableUpdateEntity(
+                packageName = "org.git.tagmatched",
+                appName = "Git Tag Matched",
+                sourceId = "gh-tag",
+                sourceLabel = "GitHub",
+                installedVersionName = "1.0.0",
+                installedVersionCode = 100,
+                availableVersionLabel = "v1.2.0",
+                availableVersionCode = null,
+                detectedAt = 1000L,
+            ),
+        )
+
+        val installed = listOf(
+            InstalledAppInfo("org.fdroid.updated", "FDroid Updated", 20L, "2.0"),
+            InstalledAppInfo("org.fdroid.stillold", "FDroid Still Old", 10L, "1.0"),
+            InstalledAppInfo("org.git.bumped", "Git Bumped", 101L, "1.1.0"),
+            InstalledAppInfo("org.git.tagmatched", "Git Tag Matched", 100L, "1.2.0"),
+        )
+        val gitApps = listOf(
+            GitReleaseAppEntity(
+                id = "gh-tag",
+                provider = "github",
+                displayName = "Git Tag Matched",
+                repoUrl = "https://github.com/o/tag",
+                owner = "o",
+                repo = "tag",
+                pinnedPackageName = "org.git.tagmatched",
+                lastInstalledTag = "1.2.0",
+            ),
+        )
+
+        val toClear = PendingUpdateReconciler.packagesToClear(pending, installed, gitApps)
+        assertEquals(
+            listOf("org.fdroid.updated", "org.removed.app", "org.git.bumped", "org.git.tagmatched"),
+            toClear,
+        )
     }
 }

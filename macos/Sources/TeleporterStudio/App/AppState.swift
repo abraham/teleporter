@@ -230,6 +230,8 @@ final class AppState {
     private var deviceRefreshTask: Task<Void, Never>?
     private var catalogSearchTask: Task<Void, Never>?
     private var adbPathDebounceTask: Task<Void, Never>?
+    private var autoSyncTask: Task<Void, Never>?
+    private var needsFollowUpAutoSync = false
 
     var selectedDevice: ADBDevice? {
         guard let serial = selectedDeviceSerial else { return connectedDevices.first }
@@ -295,6 +297,9 @@ final class AppState {
         catalogSearchTask = nil
         adbPathDebounceTask?.cancel()
         adbPathDebounceTask = nil
+        autoSyncTask?.cancel()
+        autoSyncTask = nil
+        needsFollowUpAutoSync = false
         batchCancellation?.cancel()
 
         pendingTOFURequest?.resolve(false)
@@ -424,7 +429,8 @@ final class AppState {
             self.deviceProperties = resolvedProps
             self.companionPing = resolvedPing
 
-            // Prefer fast Companion getInstalledPackages (<100 ms); fall back to ADB dumpsys package.
+            // Prefer fast Companion getInstalledPackages (<100 ms), which also reconciles Companion's
+            // pending updates and notifications; fall back to ADB dumpsys package if unavailable.
             let resolvedPkgs: [InstalledPackageInfo]
             if resolvedPing != nil,
                let companionPkgs = try? await syncClient.getInstalledPackages(serial: device.serial),
@@ -435,6 +441,11 @@ final class AppState {
             }
             guard !Task.isCancelled else { return }
             self.installedPackages = Dictionary(uniqueKeysWithValues: resolvedPkgs.map { ($0.packageName, $0) })
+
+            if resolvedPing != nil {
+                await syncWithCompanion(silent: true)
+            }
+            guard !Task.isCancelled else { return }
             recomputeUpdateReport()
             await refreshCompanionAvailability()
         } catch is CancellationError {
@@ -523,24 +534,61 @@ final class AppState {
         }
     }
 
-    func syncWithCompanion() async {
+    func syncWithCompanion(silent: Bool = false) async {
         guard let device = selectedDevice, device.state.isReady else {
-            showingUSBOnboarding = true
+            if !silent {
+                showingUSBOnboarding = true
+            }
             return
         }
-        guard !isSyncingCompanion else { return }
+        if silent && companionPing == nil {
+            return
+        }
+        if isSyncingCompanion {
+            if silent {
+                needsFollowUpAutoSync = true
+            }
+            return
+        }
+
         isSyncingCompanion = true
-        errorMessage = nil
-        defer { isSyncingCompanion = false }
+        if !silent {
+            errorMessage = nil
+        }
+        defer {
+            isSyncingCompanion = false
+            if needsFollowUpAutoSync {
+                needsFollowUpAutoSync = false
+                scheduleAutomaticCompanionSync()
+            }
+        }
 
         let overridePath = adbOverridePath.isEmpty ? nil : adbOverridePath
         let syncClient = CompanionSyncClient(executor: ADBProcessRunner(overrideADBPath: overridePath))
         do {
             let result = try await syncClient.reconcileAndSync(serial: device.serial, store: store)
-            reloadAllFromStore()
-            statusMessage = "Synced \(result.mergedConfig.fdroidRepos.count) F-Droid repo(s) & \(result.mergedConfig.gitReleaseApps.count) Git repo(s) with Teleporter Companion."
+            if result.didChangeLocal || !silent {
+                reloadAllFromStore()
+            }
+            if !silent {
+                statusMessage = "Synced \(result.mergedConfig.fdroidRepos.count) F-Droid repo(s) & \(result.mergedConfig.gitReleaseApps.count) Git repo(s) with Teleporter Companion."
+            }
         } catch {
-            errorMessage = "Companion sync failed: \(error)"
+            if silent {
+                Self.logger.warning("Automatic Companion sync failed: \(String(describing: error), privacy: .public)")
+            } else {
+                errorMessage = "Companion sync failed: \(error)"
+            }
+        }
+    }
+
+    private func scheduleAutomaticCompanionSync() {
+        guard selectedDevice?.state.isReady == true, companionPing != nil else { return }
+        autoSyncTask?.cancel()
+        autoSyncTask = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(250))
+            guard !Task.isCancelled, let self else { return }
+            await self.syncWithCompanion(silent: true)
         }
     }
 
@@ -622,6 +670,7 @@ final class AppState {
         do {
             try store.upsertFDroidRepo(config)
             reloadAllFromStore()
+            scheduleAutomaticCompanionSync()
         } catch {
             errorMessage = "Failed to update F-Droid repository: \(error.localizedDescription)"
         }
@@ -647,6 +696,7 @@ final class AppState {
         )
         try store.upsertFDroidRepo(config)
         reloadAllFromStore()
+        scheduleAutomaticCompanionSync()
     }
 
     func deleteFDroidRepo(id: String) {
@@ -656,6 +706,7 @@ final class AppState {
                 selectedFDroidRepoId = nil
             }
             reloadAllFromStore()
+            scheduleAutomaticCompanionSync()
         } catch {
             errorMessage = "Failed to remove F-Droid repository: \(error.localizedDescription)"
         }
@@ -733,6 +784,7 @@ final class AppState {
         } else {
             statusMessage = "Added \(config.displayName)."
         }
+        scheduleAutomaticCompanionSync()
     }
 
     func recordGitInstallPin(
@@ -751,6 +803,7 @@ final class AppState {
                 versionCode: Int(apk.manifest.versionCode)
             )
             reloadAllFromStore()
+            scheduleAutomaticCompanionSync()
         } catch {
             errorMessage = "Failed to save TOFU pin: \(error.localizedDescription)"
         }
@@ -763,6 +816,7 @@ final class AppState {
                 selectedGitAppId = nil
             }
             reloadAllFromStore()
+            scheduleAutomaticCompanionSync()
         } catch {
             errorMessage = "Failed to delete repository: \(error.localizedDescription)"
         }
@@ -776,6 +830,7 @@ final class AppState {
         do {
             try store.upsertGitReleaseApp(existing)
             reloadAllFromStore()
+            scheduleAutomaticCompanionSync()
         } catch {
             errorMessage = "Failed to update repo settings: \(error.localizedDescription)"
         }
@@ -852,6 +907,7 @@ final class AppState {
             try store.setIgnored(true, packageName: packageName)
             recomputeUpdateReport()
             statusMessage = "Ignored updates for \(packageName)."
+            scheduleAutomaticCompanionSync()
         } catch {
             errorMessage = "Failed to ignore \(packageName): \(error.localizedDescription)"
         }
@@ -1140,9 +1196,7 @@ final class AppState {
 
     private func seedDefaultsIfNeeded() {
         do {
-            if try store.listFDroidRepos().isEmpty {
-                try store.upsertFDroidRepo(Self.officialFDroidRepo)
-            }
+            try store.seedFDroidRepoIfEmpty(Self.officialFDroidRepo)
         } catch {
             errorMessage = "Failed to seed official F-Droid repo: \(error.localizedDescription)"
         }

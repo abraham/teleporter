@@ -24,13 +24,19 @@ class CompanionRepositoryInstrumentedTest {
     private lateinit var database: CompanionDatabase
     private lateinit var dao: CompanionDao
     private lateinit var repository: CompanionRepository
+    private var trackedUpdatedAt: String? = null
 
     @Before
     fun setUp() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         database = CompanionDatabase.inMemory(context)
         dao = database.dao()
-        repository = CompanionRepository(dao)
+        trackedUpdatedAt = null
+        repository = CompanionRepository(
+            dao = dao,
+            readConfigUpdatedAt = { trackedUpdatedAt },
+            recordConfigUpdatedAt = { trackedUpdatedAt = it },
+        )
     }
 
     @After
@@ -46,6 +52,7 @@ class CompanionRepositoryInstrumentedTest {
         val seeded = dao.getFDroidRepos()
         assertEquals(1, seeded.size)
         assertEquals(CompanionRepository.OFFICIAL_FDROID_REPO.id, seeded.first().id)
+        assertEquals(CompanionRepository.EPOCH_TIMESTAMP, repository.exportSyncConfig().updatedAt)
 
         dao.updateFDroidSyncState(seeded.first().id, timestamp = 1_700_000_000_000L, syncedAt = 1_700_000_100_000L)
         dao.replaceAvailableUpdates(
@@ -115,7 +122,7 @@ class CompanionRepositoryInstrumentedTest {
         val updatesAfter = dao.getAvailableUpdates()
         assertEquals(listOf("org.example.kept"), updatesAfter.map { it.packageName })
 
-        val exported = repository.exportSyncConfig(updatedAt = incoming.updatedAt)
+        val exported = repository.exportSyncConfig()
         assertEquals(incoming.copy(
             fdroidRepos = incoming.fdroidRepos.map { it.copy(fingerprintSha256 = it.fingerprintSha256.uppercase()) }
         ), exported)
