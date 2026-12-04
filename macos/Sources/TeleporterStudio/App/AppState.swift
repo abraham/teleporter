@@ -273,31 +273,73 @@ final class AppState {
         }
     }
 
-    func addGitRepo(
+    func previewGitRepo(
         input: String,
-        displayName: String,
-        assetFilterRegex: String,
-        includePrereleases: Bool
-    ) async throws {
-        let ref = try GitRepoReference.parse(input)
-        let id = "\(ref.provider.rawValue)-\(ref.owner.lowercased())-\(ref.repo.lowercased())"
-        let trimmedName = displayName.trimmingCharacters(in: .whitespacesAndNewlines)
-        let trimmedRegex = assetFilterRegex.trimmingCharacters(in: .whitespacesAndNewlines)
+        includePrereleases: Bool,
+        assetFilterRegex: String?
+    ) async throws -> GitRepoPreview {
+        let provider = GitHubReleaseProvider(tokenStore: tokenStore)
+        let service = GitRepoOnboardingService(githubProvider: provider)
+        return try await service.preview(
+            input: input,
+            includePrereleases: includePrereleases,
+            supportedABIs: activeSupportedABIs,
+            assetFilterRegex: assetFilterRegex
+        )
+    }
 
-        let config = GitReleaseAppConfig(
-            id: id,
-            provider: ref.provider,
-            displayName: trimmedName.isEmpty ? ref.repo : trimmedName,
-            repoUrl: ref.canonicalURL.absoluteString,
-            owner: ref.owner,
-            repo: ref.repo,
-            assetFilterRegex: trimmedRegex.isEmpty ? nil : trimmedRegex,
-            includePrereleases: includePrereleases
+    func commitGitRepo(
+        from preview: GitRepoPreview,
+        displayName: String,
+        selectedAssetId: String?,
+        assetFilterRegex: String,
+        includePrereleases: Bool,
+        expectedCertFingerprint: String
+    ) throws {
+        let provider = GitHubReleaseProvider(tokenStore: tokenStore)
+        let service = GitRepoOnboardingService(githubProvider: provider)
+        let config = try service.buildConfig(
+            from: preview,
+            displayName: displayName,
+            assetFilterRegex: assetFilterRegex,
+            includePrereleases: includePrereleases,
+            expectedCertFingerprint: expectedCertFingerprint
         )
         try store.upsertGitReleaseApp(config)
+        // Seed the already-fetched release + ETag so we don't make a duplicate GitHub API call.
+        try store.updateGitReleaseCache(id: config.id, etag: preview.etag, release: preview.latestRelease)
+        if let selectedAssetId {
+            selectedGitAssetIdByApp[config.id] = selectedAssetId
+        }
         reloadAllFromStore()
-        selectedGitAppId = id
-        await refreshGitRepo(id: id)
+        selectedSection = .gitRepos
+        selectedGitAppId = config.id
+        if let tag = preview.latestRelease?.tagName {
+            statusMessage = "Added \(config.displayName) (\(tag))."
+        } else {
+            statusMessage = "Added \(config.displayName)."
+        }
+    }
+
+    func recordGitInstallPin(
+        appId: String,
+        apk: APKInspectionResult,
+        release: GitRelease
+    ) {
+        guard let signer = apk.primarySignerSha256 else { return }
+        do {
+            try store.updateGitInstallPin(
+                id: appId,
+                packageName: apk.manifest.packageName,
+                signerSha256: signer,
+                tag: release.tagName,
+                releaseId: release.id,
+                versionCode: Int(apk.manifest.versionCode)
+            )
+            reloadAllFromStore()
+        } catch {
+            errorMessage = "Failed to save TOFU pin: \(error.localizedDescription)"
+        }
     }
 
     func deleteGitRepo(id: String) {

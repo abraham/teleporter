@@ -332,7 +332,9 @@ struct GitAppDetailView: View {
                 }
                 if let signer = app.config.pinnedSignerSha256 {
                     LabeledContent("Pinned Signer SHA-256") {
-                        Text(signer).font(.caption2.monospaced()).textSelection(.enabled)
+                        Text(FingerprintValidator.formatColonSeparated(signer))
+                            .font(.caption2.monospaced())
+                            .textSelection(.enabled)
                     }
                 }
                 if let tag = app.config.lastInstalledTag {
@@ -374,57 +376,341 @@ struct AddGitRepoSheet: View {
     @LocalState private var repoInput = ""
     @LocalState private var displayName = ""
     @LocalState private var assetFilterRegex = ""
+    @LocalState private var expectedFingerprint = ""
     @LocalState private var includePrereleases = false
-    @LocalState private var validationError: String?
-    @LocalState private var isSubmitting = false
+
+    @LocalState private var preview: GitRepoPreview?
+    @LocalState private var selectedAssetId: String?
+    @LocalState private var isInspecting = false
+    @LocalState private var errorText: String?
+
+    private var filteredCandidates: (ranked: [RankedAPKAsset], regexError: String?) {
+        guard let release = preview?.latestRelease else { return ([], nil) }
+        do {
+            let ranked = try APKAssetResolver.rankedCandidates(
+                from: release.assets,
+                supportedABIs: state.activeSupportedABIs,
+                assetFilterRegex: assetFilterRegex.trimmingCharacters(in: .whitespaces).isEmpty ? nil : assetFilterRegex
+            )
+            return (ranked, nil)
+        } catch let err as GitReleaseError {
+            return ([], "\(err)")
+        } catch {
+            return ([], error.localizedDescription)
+        }
+    }
+
+    private var selectedAsset: GitReleaseAsset? {
+        let ranked = filteredCandidates.ranked
+        if let id = selectedAssetId, let match = ranked.first(where: { $0.asset.id == id }) {
+            return match.asset
+        }
+        return ranked.first?.asset
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             Text("Add GitHub / Git Repository")
                 .font(.title3.bold())
 
-            Form {
-                TextField("Repository (owner/repo or https://github.com/…)", text: $repoInput)
-                TextField("Display Name (optional)", text: $displayName)
-                TextField("APK Asset Filter Regex (optional)", text: $assetFilterRegex)
-                Toggle("Include Pre-releases", isOn: $includePrereleases)
-            }
-            .formStyle(.grouped)
+            // Step 1: Repository input + live Inspect button
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 8) {
+                    TextField("owner/repo or https://github.com/owner/repo", text: $repoInput)
+                        .textFieldStyle(.roundedBorder)
+                        .onSubmit { Task { await inspectRepo() } }
 
-            if let validationError {
-                Text(validationError)
+                    Button {
+                        Task { await inspectRepo() }
+                    } label: {
+                        if isInspecting {
+                            ProgressView().controlSize(.small)
+                        } else {
+                            Text("Inspect Releases")
+                        }
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(repoInput.trimmingCharacters(in: .whitespaces).isEmpty || isInspecting)
+                }
+
+                HStack {
+                    Toggle("Include Pre-releases", isOn: $includePrereleases)
+                        .toggleStyle(.checkbox)
+                    Spacer()
+                    Text("Target ABIs: \(state.activeSupportedABIs.joined(separator: ", "))")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+
+            if let errorText {
+                Label(errorText, systemImage: "exclamationmark.triangle.fill")
                     .font(.caption)
                     .foregroundStyle(.red)
             }
+
+            // Step 2: Detected APK assets + optional regex & expected cert fingerprint
+            if let preview {
+                Divider()
+
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 14) {
+                        previewHeader(preview)
+                        detectedAssetsSection(preview)
+                        advancedOptionsSection(preview)
+                    }
+                }
+                .frame(maxHeight: 340)
+            }
+
+            Divider()
 
             HStack {
                 Spacer()
                 Button("Cancel") { dismiss() }
                     .keyboardShortcut(.cancelAction)
-                Button("Add & Fetch Release") {
-                    Task {
-                        isSubmitting = true
-                        validationError = nil
-                        do {
-                            try await state.addGitRepo(
-                                input: repoInput,
-                                displayName: displayName,
-                                assetFilterRegex: assetFilterRegex,
-                                includePrereleases: includePrereleases
-                            )
-                            dismiss()
-                        } catch {
-                            validationError = "\(error)"
-                        }
-                        isSubmitting = false
-                    }
+
+                Button("Add Repository") {
+                    saveRepository()
                 }
                 .buttonStyle(.borderedProminent)
                 .keyboardShortcut(.defaultAction)
-                .disabled(repoInput.trimmingCharacters(in: .whitespaces).isEmpty || isSubmitting)
+                .disabled(preview == nil || filteredCandidates.regexError != nil)
             }
         }
         .padding(20)
-        .frame(width: 480)
+        .frame(width: 560)
+    }
+
+    @ViewBuilder
+    private func previewHeader(_ preview: GitRepoPreview) -> some View {
+        HStack {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("\(preview.reference.owner)/\(preview.reference.repo)")
+                    .font(.headline.monospaced())
+                if let release = preview.latestRelease {
+                    HStack(spacing: 6) {
+                        Text("Latest release: \(release.tagName)")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        if release.isPrerelease {
+                            Text("Pre-release")
+                                .font(.caption2.weight(.semibold))
+                                .foregroundStyle(.orange)
+                        }
+                    }
+                } else {
+                    Text("No releases found yet.")
+                        .font(.caption)
+                        .foregroundStyle(.orange)
+                }
+            }
+            Spacer()
+            if preview.skippedIncompatibleCount > 0 {
+                Text("\(preview.skippedIncompatibleCount) incompatible ABI asset(s) hidden")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func detectedAssetsSection(_ preview: GitRepoPreview) -> some View {
+        let eval = filteredCandidates
+
+        GroupBox("Auto-Detected APK Assets") {
+            VStack(alignment: .leading, spacing: 6) {
+                if let regexErr = eval.regexError {
+                    Text("Invalid regex: \(regexErr)")
+                        .font(.caption)
+                        .foregroundStyle(.red)
+                } else if eval.ranked.isEmpty {
+                    Text("No compatible .apk assets found for \(state.activeSupportedABIs.joined(separator: ", ")).")
+                        .font(.caption)
+                        .foregroundStyle(.orange)
+                } else {
+                    ForEach(eval.ranked, id: \.asset.id) { candidate in
+                        let isChosen = selectedAsset?.id == candidate.asset.id
+                        Button {
+                            selectedAssetId = candidate.asset.id
+                        } label: {
+                            HStack(spacing: 8) {
+                                Image(systemName: isChosen ? "checkmark.circle.fill" : "circle")
+                                    .foregroundStyle(isChosen ? Color.accentColor : .secondary)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(candidate.asset.name)
+                                        .font(.caption.monospaced())
+                                        .foregroundStyle(.primary)
+                                    HStack(spacing: 8) {
+                                        Text(candidate.detectedABI.rawValue)
+                                            .font(.caption2.monospaced())
+                                            .foregroundStyle(.secondary)
+                                        Text(ByteCountFormatter.string(fromByteCount: candidate.asset.size, countStyle: .file))
+                                            .font(.caption2)
+                                            .foregroundStyle(.secondary)
+                                        if candidate.asset.sha256Digest != nil {
+                                            Label("SHA-256", systemImage: "checkmark.seal")
+                                                .font(.caption2)
+                                                .foregroundStyle(.green)
+                                        }
+                                    }
+                                }
+                                Spacer()
+                            }
+                            .padding(6)
+                            .background(
+                                isChosen ? Color.accentColor.opacity(0.10) : Color.secondary.opacity(0.05),
+                                in: RoundedRectangle(cornerRadius: 6)
+                            )
+                        }
+                        .buttonStyle(.plain)
+                    }
+
+                    if let chosen = selectedAsset,
+                       let suggested = GitRepoOnboardingService.suggestedRegex(for: chosen, among: preview.allAPKAssets),
+                       assetFilterRegex != suggested {
+                        HStack {
+                            Text("Multi-APK release detected.")
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                            Button("Use suggested regex: \(suggested)") {
+                                assetFilterRegex = suggested
+                            }
+                            .font(.caption2.monospaced())
+                            .buttonStyle(.link)
+                        }
+                        .padding(.top, 2)
+                    }
+                }
+            }
+            .padding(4)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
+    @ViewBuilder
+    private func advancedOptionsSection(_ preview: GitRepoPreview) -> some View {
+        GroupBox("Options & Certificate Pinning") {
+            VStack(alignment: .leading, spacing: 10) {
+                TextField("Display Name (defaults to \(preview.reference.repo))", text: $displayName)
+                    .textFieldStyle(.roundedBorder)
+
+                TextField("Optional APK Asset Regex (e.g. .*-arm64-v8a\\.apk$)", text: $assetFilterRegex)
+                    .textFieldStyle(.roundedBorder)
+                    .font(.caption.monospaced())
+
+                VStack(alignment: .leading, spacing: 4) {
+                    TextField("Optional Expected Signing Cert SHA-256 (64 hex chars)", text: $expectedFingerprint)
+                        .textFieldStyle(.roundedBorder)
+                        .font(.caption.monospaced())
+                    Text("Leave blank to inspect and pin the APK's signing certificate on first install (TOFU).")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .padding(4)
+        }
+    }
+
+    private func inspectRepo() async {
+        isInspecting = true
+        errorText = nil
+        defer { isInspecting = false }
+
+        do {
+            let result = try await state.previewGitRepo(
+                input: repoInput,
+                includePrereleases: includePrereleases,
+                assetFilterRegex: assetFilterRegex.isEmpty ? nil : assetFilterRegex
+            )
+            preview = result
+            if displayName.trimmingCharacters(in: .whitespaces).isEmpty {
+                displayName = result.reference.repo
+            }
+            selectedAssetId = result.recommendedAsset?.id
+        } catch {
+            preview = nil
+            errorText = "\(error)"
+        }
+    }
+
+    private func saveRepository() {
+        guard let preview else { return }
+        errorText = nil
+        do {
+            try state.commitGitRepo(
+                from: preview,
+                displayName: displayName,
+                selectedAssetId: selectedAsset?.id,
+                assetFilterRegex: assetFilterRegex,
+                includePrereleases: includePrereleases,
+                expectedCertFingerprint: expectedFingerprint
+            )
+            dismiss()
+        } catch let err as GitRepoOnboardingError {
+            switch err {
+            case .invalidExpectedFingerprint:
+                errorText = "Expected signing certificate fingerprint must be a 64-character SHA-256 hex string."
+            case let .unsupportedProvider(kind):
+                errorText = "Provider \(kind.rawValue) is not yet supported in v1."
+            }
+        } catch {
+            errorText = "\(error)"
+        }
+    }
+}
+
+/// Displayed before first-time installation of an unpinned GitHub release APK so the user can
+/// verify and approve the inspected package ID & signing certificate SHA-256 (TOFU).
+struct TOFUConfirmationSheet: View {
+    let displayName: String
+    let packageName: String
+    let versionName: String
+    let versionCode: Int64
+    let signerSha256: String
+    let signingSchemeVersion: Int
+    let onApprove: () -> Void
+    let onCancel: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Label("Verify & Pin APK Signing Certificate", systemImage: "checkmark.shield")
+                .font(.title3.bold())
+
+            Text("First-time install of \(displayName). Teleporter inspected the downloaded APK locally (Scheme v\(signingSchemeVersion)) and will pin this signing key for all future updates:")
+                .font(.callout)
+                .foregroundStyle(.secondary)
+
+            GroupBox {
+                VStack(alignment: .leading, spacing: 8) {
+                    LabeledContent("Package ID") {
+                        Text(packageName).font(.caption.monospaced()).textSelection(.enabled)
+                    }
+                    LabeledContent("Version") {
+                        Text("v\(versionName) (code \(versionCode))").font(.caption.monospaced())
+                    }
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("Signing Certificate SHA-256:")
+                            .font(.caption.weight(.semibold))
+                        Text(FingerprintValidator.formatColonSeparated(signerSha256))
+                            .font(.caption2.monospaced())
+                            .textSelection(.enabled)
+                    }
+                }
+                .padding(6)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+
+            HStack {
+                Spacer()
+                Button("Cancel", action: onCancel)
+                    .keyboardShortcut(.cancelAction)
+                Button("Trust, Pin & Install", action: onApprove)
+                    .buttonStyle(.borderedProminent)
+                    .keyboardShortcut(.defaultAction)
+            }
+        }
+        .padding(20)
+        .frame(width: 520)
     }
 }
