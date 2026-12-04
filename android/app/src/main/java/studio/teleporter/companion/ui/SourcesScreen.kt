@@ -2,11 +2,10 @@ package studio.teleporter.companion.ui
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
@@ -47,6 +46,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import java.text.DateFormat
 import java.util.Date
@@ -54,6 +54,7 @@ import studio.teleporter.companion.data.db.FDroidRepoEntity
 import studio.teleporter.companion.data.db.GitReleaseAppEntity
 import studio.teleporter.companion.data.gitreleases.ApkAssetMatcher
 import studio.teleporter.companion.data.gitreleases.GitRepoUrlParser
+import studio.teleporter.companion.ui.theme.TeleporterTheme
 
 @Composable
 fun SourcesScreen(
@@ -64,6 +65,7 @@ fun SourcesScreen(
     onDeleteGitApp: (GitReleaseAppEntity) -> Unit,
     onAddGitRepo: (input: String, displayName: String, regex: String?, includePrereleases: Boolean) -> String?,
 ) {
+    val dateFormat = remember { DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT) }
     var showingAddDialog by rememberSaveable { mutableStateOf(false) }
     var pendingDeleteGitAppId by rememberSaveable { mutableStateOf<String?>(null) }
     val pendingDeleteGitApp = remember(gitApps, pendingDeleteGitAppId) {
@@ -71,13 +73,11 @@ fun SourcesScreen(
     }
 
     LazyColumn(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(horizontal = 16.dp),
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         item {
-            Spacer(modifier = Modifier.height(4.dp))
             Text(
                 text = "F-Droid Repositories",
                 style = MaterialTheme.typography.titleSmall,
@@ -124,7 +124,7 @@ fun SourcesScreen(
                     )
                     repo.lastSyncedAt?.let { ts ->
                         Text(
-                            text = "Last checked: ${DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT).format(Date(ts))}",
+                            text = "Last checked: ${dateFormat.format(Date(ts))}",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -134,9 +134,10 @@ fun SourcesScreen(
         }
 
         item {
-            Spacer(modifier = Modifier.height(4.dp))
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 4.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -218,8 +219,6 @@ fun SourcesScreen(
                 }
             }
         }
-
-        item { Spacer(modifier = Modifier.height(16.dp)) }
     }
 
     if (showingAddDialog) {
@@ -386,4 +385,37 @@ private fun AddGitSourceDialog(
             TextButton(onClick = onDismiss) { Text("Cancel") }
         },
     )
+}
+
+@Preview(showBackground = true)
+@Composable
+private fun SourcesScreenPreview() {
+    TeleporterTheme {
+        SourcesScreen(
+            fdroidRepos = listOf(
+                FDroidRepoEntity(
+                    id = "fdroid-official",
+                    name = "F-Droid",
+                    url = "https://f-droid.org/repo",
+                    fingerprintSha256 = "43238D512C1E5EB2D6569F4A3AFBF5523418B82E0A3ED1552770ABB9A9C9CCAB",
+                    lastSyncedAt = 1_700_000_000_000L,
+                ),
+            ),
+            gitApps = listOf(
+                GitReleaseAppEntity(
+                    id = "github-example-app",
+                    provider = "github",
+                    displayName = "Example App",
+                    repoUrl = "https://github.com/example/app",
+                    owner = "example",
+                    repo = "app",
+                    latestReleaseTag = "v1.2.0",
+                ),
+            ),
+            onToggleFDroidRepo = { _, _ -> },
+            onToggleGitApp = { _, _ -> },
+            onDeleteGitApp = {},
+            onAddGitRepo = { _, _, _, _ -> null },
+        )
+    }
 }

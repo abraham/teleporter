@@ -46,9 +46,11 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import studio.teleporter.companion.data.db.CompanionSettings
 import studio.teleporter.companion.data.scanner.AdvancedProtectionStatus
+import studio.teleporter.companion.ui.theme.TeleporterTheme
 
 @Composable
 fun SettingsScreen(
@@ -287,5 +289,28 @@ private fun SettingSwitchRow(
             )
         }
         Switch(checked = checked, onCheckedChange = null)
+    }
+}
+
+@Preview(showBackground = true)
+@Composable
+private fun SettingsScreenPreview() {
+    TeleporterTheme {
+        SettingsScreen(
+            settings = CompanionSettings(
+                githubRateLimitRemaining = 4980,
+                githubRateLimitTotal = 5000,
+            ),
+            advancedProtectionStatus = AdvancedProtectionStatus.ENABLED,
+            hasGitHubToken = true,
+            notificationsGranted = true,
+            companionVersionLabel = "v0.1.1 (101)",
+            onIntervalChange = {},
+            onWifiOnlyChange = {},
+            onWeeklyReminderChange = {},
+            onSaveGitHubToken = {},
+            onClearGitHubToken = {},
+            onRequestNotifications = {},
+        )
     }
 }

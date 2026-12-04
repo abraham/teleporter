@@ -2,11 +2,10 @@ package studio.teleporter.companion.ui
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
@@ -30,6 +29,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -41,10 +41,12 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import java.text.DateFormat
 import java.util.Date
 import studio.teleporter.companion.data.db.AvailableUpdateEntity
+import studio.teleporter.companion.ui.theme.TeleporterTheme
 
 @Composable
 fun UpdatesScreen(
@@ -58,15 +60,15 @@ fun UpdatesScreen(
     onDismissIssues: () -> Unit,
     onIgnorePackage: (String) -> Unit,
 ) {
+    val dateFormat = remember { DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT) }
+
     LazyColumn(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(horizontal = 16.dp),
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         if (!notificationsGranted) {
             item {
-                Spacer(modifier = Modifier.height(4.dp))
                 Card(
                     modifier = Modifier.fillMaxWidth(),
                     colors = CardDefaults.cardColors(
@@ -104,7 +106,6 @@ fun UpdatesScreen(
         }
 
         item {
-            if (notificationsGranted) Spacer(modifier = Modifier.height(4.dp))
             Card(modifier = Modifier.fillMaxWidth()) {
                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
@@ -119,9 +120,11 @@ fun UpdatesScreen(
                             liveRegion = LiveRegionMode.Polite
                         },
                     )
-                    val lastCheckText = lastCheckEpochMillis?.let {
-                        "Last checked: ${DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT).format(Date(it))}"
-                    } ?: "Not checked yet"
+                    val lastCheckText = remember(lastCheckEpochMillis, dateFormat) {
+                        lastCheckEpochMillis?.let {
+                            "Last checked: ${dateFormat.format(Date(it))}"
+                        } ?: "Not checked yet"
+                    }
                     Text(
                         text = lastCheckText,
                         style = MaterialTheme.typography.bodySmall,
@@ -203,8 +206,6 @@ fun UpdatesScreen(
                 onIgnore = { onIgnorePackage(item.packageName) },
             )
         }
-
-        item { Spacer(modifier = Modifier.height(16.dp)) }
     }
 }
 
@@ -278,5 +279,36 @@ private fun UpdateItemCard(
                 }
             }
         }
+    }
+}
+
+@Preview(showBackground = true)
+@Composable
+private fun UpdatesScreenPreview() {
+    TeleporterTheme {
+        UpdatesScreen(
+            updates = listOf(
+                AvailableUpdateEntity(
+                    packageName = "org.example.notes",
+                    appName = "Notes",
+                    sourceId = "fdroid-official",
+                    sourceLabel = "F-Droid",
+                    installedVersionName = "1.4.0",
+                    installedVersionCode = 140,
+                    availableVersionLabel = "1.5.0",
+                    availableVersionCode = 150,
+                    releaseNotes = "Improved sync reliability and dark theme contrast.",
+                    detectedAt = 1_700_000_000_000L,
+                ),
+            ),
+            lastCheckEpochMillis = 1_700_000_000_000L,
+            lastCheckIssues = emptyList(),
+            isCheckingNow = false,
+            notificationsGranted = true,
+            onRequestNotifications = {},
+            onCheckNow = {},
+            onDismissIssues = {},
+            onIgnorePackage = {},
+        )
     }
 }

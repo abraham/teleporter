@@ -3,11 +3,10 @@ package studio.teleporter.companion.ui
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
@@ -51,10 +50,12 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import studio.teleporter.companion.data.db.GitReleaseAppEntity
 import studio.teleporter.companion.data.gitreleases.GitRepoUrlParser
 import studio.teleporter.companion.data.scanner.InstalledAppInfo
+import studio.teleporter.companion.ui.theme.TeleporterTheme
 
 @Composable
 fun MonitoredAppsScreen(
@@ -94,13 +95,11 @@ fun MonitoredAppsScreen(
     }
 
     LazyColumn(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(horizontal = 16.dp),
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         item {
-            Spacer(modifier = Modifier.height(4.dp))
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -200,8 +199,6 @@ fun MonitoredAppsScreen(
                 }
             }
         }
-
-        item { Spacer(modifier = Modifier.height(16.dp)) }
     }
 
     linkingApp?.let { target ->
@@ -378,4 +375,27 @@ private fun LinkGitRepoDialog(
             TextButton(onClick = onDismiss) { Text("Cancel") }
         },
     )
+}
+
+@Preview(showBackground = true)
+@Composable
+private fun MonitoredAppsScreenPreview() {
+    TeleporterTheme {
+        MonitoredAppsScreen(
+            installedApps = listOf(
+                InstalledAppInfo(
+                    packageName = "org.example.notes",
+                    appName = "Notes",
+                    versionCode = 140,
+                    versionName = "1.4.0",
+                    initiatingPackageName = InstalledAppInfo.SHELL_PACKAGE,
+                ),
+            ),
+            gitApps = emptyList(),
+            ignoredPackages = emptySet(),
+            onRefresh = {},
+            onToggleIgnored = { _, _ -> },
+            onLinkGitRepo = { _, _ -> null },
+        )
+    }
 }
