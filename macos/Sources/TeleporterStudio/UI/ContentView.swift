@@ -90,12 +90,8 @@ struct ContentView: View {
     private var contentColumn: some View {
         switch state.selectedSection {
         case .updates:
-            ContentUnavailableView(
-                "Updates",
-                systemImage: "arrow.down.circle",
-                description: Text("Connect an Android phone and sync F-Droid or GitHub repos. Batch Update All will be wired in Phase 3.")
-            )
-            .navigationTitle("Updates")
+            UpdatesListView(state: state)
+                .navigationTitle("Updates")
         case .fdroidCatalog:
             FDroidCatalogListView(state: state)
                 .navigationTitle("F-Droid Catalog")
@@ -134,7 +130,17 @@ struct ContentView: View {
                     description: Text("Choose a tracked GitHub repository to view Markdown release notes and pick a compatible APK asset.")
                 )
             }
-        case .updates, .installed, .sourcesSettings:
+        case .updates:
+            if let update = state.selectedUpdate {
+                UpdateDetailView(state: state, update: update)
+            } else {
+                ContentUnavailableView(
+                    "Updates",
+                    systemImage: "arrow.down.circle",
+                    description: Text("Select an update to read release notes, or click Update All to install every eligible update over USB.")
+                )
+            }
+        case .installed, .sourcesSettings:
             ContentUnavailableView(
                 state.selectedSection.rawValue,
                 systemImage: state.selectedSection.systemImage,

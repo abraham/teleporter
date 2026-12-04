@@ -95,8 +95,19 @@ final class AppState {
     var isRefreshingGitRepos = false
     var showingAddGitRepoSheet = false
 
-    // Updates diff report
+    // Updates diff report & Update All batch queue
     var updateReport: UpdateDiffReport = UpdateDiffReport()
+    var selectedUpdateId: String? = nil
+    var batchProgress: BatchUpdateProgress? = nil
+    private var batchCancellation: BatchUpdateCancellation?
+
+    var selectedUpdate: AvailableUpdate? {
+        guard let id = selectedUpdateId else { return nil }
+        if let match = updateReport.eligibleUpdates.first(where: { $0.id == id }) {
+            return match
+        }
+        return batchProgress?.items.first(where: { $0.update.id == id })?.update
+    }
 
     // Status / Feedback
     var statusMessage: String?
@@ -526,6 +537,93 @@ final class AppState {
         _ = try? await runner.run(arguments: ["kill-server"])
         _ = try? await runner.run(arguments: ["start-server"])
         startMonitoringDevices()
+    }
+
+    func refreshAllSourcesAndDevice() async {
+        await syncFDroidRepos()
+        await refreshGitRepos()
+        await refreshSelectedDeviceDetails()
+    }
+
+    func ignoreUpdates(for packageName: String) {
+        do {
+            try store.setIgnored(true, packageName: packageName)
+            recomputeUpdateReport()
+            statusMessage = "Ignored updates for \(packageName)."
+        } catch {
+            errorMessage = "Failed to ignore \(packageName): \(error.localizedDescription)"
+        }
+    }
+
+    func updateAllEligible() async {
+        await runBatchUpdates(updateReport.eligibleUpdates)
+    }
+
+    func retryFailedBatchUpdates() async {
+        guard let failed = batchProgress?.failedUpdates, !failed.isEmpty else { return }
+        await runBatchUpdates(failed)
+    }
+
+    func cancelBatchUpdate() {
+        batchCancellation?.cancel()
+        if let current = batchProgress {
+            batchProgress = BatchUpdateProgress(
+                items: current.items,
+                isRunning: current.isRunning,
+                isCancelling: true
+            )
+        }
+    }
+
+    func runBatchUpdates(_ updates: [AvailableUpdate]) async {
+        guard !updates.isEmpty else { return }
+        guard let device = selectedDevice, device.state.isReady else {
+            showingUSBOnboarding = true
+            return
+        }
+        guard batchProgress?.isRunning != true else { return }
+
+        errorMessage = nil
+        statusMessage = "Updating \(updates.count) app(s)…"
+
+        let overridePath = adbOverridePath.isEmpty ? nil : adbOverridePath
+        let client = ADBClient(executor: ADBProcessRunner(overrideADBPath: overridePath), overrideADBPath: overridePath)
+        let queue = BatchUpdateQueue(
+            downloadManager: downloadManager,
+            adbClient: client,
+            catalogStore: store
+        )
+
+        let cancellation = BatchUpdateCancellation()
+        batchCancellation = cancellation
+        let installedSnapshot = installedPackages
+        let propsSnapshot = deviceProperties
+
+        let summary = await queue.run(
+            updates: updates,
+            serial: device.serial,
+            deviceProperties: propsSnapshot,
+            installedPackages: installedSnapshot,
+            cancellation: cancellation,
+            onProgress: { [weak self] progress in
+                Task { @MainActor [weak self] in
+                    self?.batchProgress = progress
+                }
+            }
+        )
+
+        batchCancellation = nil
+        reloadAllFromStore()
+        await refreshSelectedDeviceDetails()
+
+        if summary.failedCount > 0 {
+            errorMessage = "Batch update finished: \(summary.succeededCount) succeeded, \(summary.failedCount) failed."
+            statusMessage = nil
+        } else if summary.cancelledCount > 0 {
+            statusMessage = "Batch update cancelled: \(summary.succeededCount) updated, \(summary.cancelledCount) cancelled."
+        } else {
+            statusMessage = "Updated \(summary.succeededCount) app(s) successfully."
+        }
     }
 
     func performUninstallAndReinstall(packageName: String) async {
