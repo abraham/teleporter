@@ -57,7 +57,7 @@ jobs:
         uses: gradle/actions/setup-gradle@v6.4.1
       - name: Build and test Android Companion
         working-directory: android
-        run: ./gradlew testDebugUnitTest assembleDebug
+        run: ./gradlew testDebugUnitTest lintDebug assembleDebug assembleDebugAndroidTest
 
   ci-required:
     if: ${{ !cancelled() }}
