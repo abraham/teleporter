@@ -46,6 +46,6 @@ Android Binder transactions have a 1 MB buffer ceiling. Because `sync-config.jso
   - Concurrent conflicting edits to the same entry resolve via parsed `updatedAt` timestamps (preserving the higher `lastInstalledVersionCode` / non-nil signing pins on tracked Git apps).
 - **Secrets exclusion:** Optional GitHub Personal Access Tokens (PATs) are **never** included in `sync-config.json` or QR exports; each device stores its own optional token in macOS Keychain or Android Keystore-backed encrypted preferences.
 
-## 4. Offline QR / JSON Fallback
+## 4. Offline QR / JSON Fallback (Post-v1)
 
-Both apps can export and import `sync-config.json` directly (file or chunked QR code) for environments where ADB sync is unavailable.
+Planned for post-v1: exporting and importing `sync-config.json` directly (file or chunked QR code) on both apps for environments where USB ADB sync is unavailable.
