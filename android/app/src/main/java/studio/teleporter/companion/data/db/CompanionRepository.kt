@@ -1,0 +1,97 @@
+package studio.teleporter.companion.data.db
+
+import java.time.Instant
+import kotlinx.coroutines.flow.Flow
+import studio.teleporter.companion.sync.FDroidRepoConfig
+import studio.teleporter.companion.sync.SyncConfig
+
+class CompanionRepository(
+    private val dao: CompanionDao,
+) {
+    val fdroidRepos: Flow<List<FDroidRepoEntity>> = dao.observeFDroidRepos()
+    val gitReleaseApps: Flow<List<GitReleaseAppEntity>> = dao.observeGitReleaseApps()
+    val availableUpdates: Flow<List<AvailableUpdateEntity>> = dao.observeAvailableUpdates()
+    val ignoredPackages: Flow<List<String>> = dao.observeIgnoredPackages()
+
+    suspend fun seedDefaultsIfEmpty() {
+        if (dao.getFDroidRepos().isEmpty()) {
+            dao.upsertFDroidRepos(listOf(FDroidRepoEntity.fromConfig(OFFICIAL_FDROID_REPO)))
+        }
+    }
+
+    suspend fun setIgnored(packageName: String, ignored: Boolean) {
+        if (ignored) {
+            dao.insertIgnoredPackage(IgnoredPackageEntity(packageName))
+            dao.deleteAvailableUpdate(packageName)
+        } else {
+            dao.deleteIgnoredPackage(packageName)
+        }
+    }
+
+    suspend fun onPackageUpdatedOrRemoved(packageName: String) {
+        dao.deleteAvailableUpdate(packageName)
+    }
+
+    suspend fun exportSyncConfig(updatedAt: String = Instant.now().toString()): SyncConfig {
+        val repos = dao.getFDroidRepos().map { it.toConfig() }
+        val gitApps = dao.getGitReleaseApps().map { it.toConfig() }
+        val ignored = dao.getIgnoredPackages()
+        val pinned = dao.getPinnedSources().associate { it.packageName to it.sourceId }
+        return SyncConfig(
+            schemaVersion = 1,
+            updatedAt = updatedAt,
+            fdroidRepos = repos,
+            gitReleaseApps = gitApps,
+            ignoredPackages = ignored,
+            pinnedPackageSources = pinned,
+        )
+    }
+
+    suspend fun importSyncConfig(config: SyncConfig) {
+        val existingRepos = dao.getFDroidRepos().associateBy { it.id }
+        val incomingRepoIds = config.fdroidRepos.map { it.id }.toSet()
+        for (oldId in existingRepos.keys) {
+            if (oldId !in incomingRepoIds) {
+                dao.deleteFDroidRepo(oldId)
+            }
+        }
+        dao.upsertFDroidRepos(
+            config.fdroidRepos.map { FDroidRepoEntity.fromConfig(it, existingRepos[it.id]) }
+        )
+
+        val existingGit = dao.getGitReleaseApps().associateBy { it.id }
+        val incomingGitIds = config.gitReleaseApps.map { it.id }.toSet()
+        for (oldId in existingGit.keys) {
+            if (oldId !in incomingGitIds) {
+                dao.deleteGitReleaseApp(oldId)
+            }
+        }
+        dao.upsertGitReleaseApps(
+            config.gitReleaseApps.map { GitReleaseAppEntity.fromConfig(it, existingGit[it.id]) }
+        )
+
+        dao.clearIgnoredPackages()
+        config.ignoredPackages.forEach { pkg ->
+            dao.insertIgnoredPackage(IgnoredPackageEntity(pkg))
+            dao.deleteAvailableUpdate(pkg)
+        }
+
+        dao.clearPinnedSources()
+        if (config.pinnedPackageSources.isNotEmpty()) {
+            dao.upsertPinnedSources(
+                config.pinnedPackageSources.map { (pkg, src) -> PinnedSourceEntity(pkg, src) }
+            )
+        }
+    }
+
+    companion object {
+        val OFFICIAL_FDROID_REPO = FDroidRepoConfig(
+            id = "fdroid-official",
+            name = "F-Droid",
+            url = "https://f-droid.org/repo",
+            fingerprintSha256 = "43238D512C1E5EB2D6569F4A3AFBF5523418B82E0A3ED1552770ABB9A9C9CCAB",
+            enabled = true,
+            priority = 0,
+        )
+    }
+}

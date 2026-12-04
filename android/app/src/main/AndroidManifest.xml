@@ -10,6 +10,7 @@
     <!-- Explicitly NOT requested: android.permission.REQUEST_INSTALL_PACKAGES -->
 
     <application
+        android:name=".TeleporterApplication"
         android:allowBackup="false"
         android:label="@string/app_name"
         android:supportsRtl="true">
