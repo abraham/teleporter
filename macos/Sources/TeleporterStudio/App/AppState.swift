@@ -37,7 +37,7 @@ struct PendingTOFURequest: Identifiable {
 @Observable
 final class AppState {
     static let appVersion: String = {
-        (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "0.1.0"
+        (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "0.1.1"
     }()
 
     static let officialFDroidRepo = FDroidRepoConfig(

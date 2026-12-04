@@ -86,8 +86,8 @@ fun CompanionApp(container: AppContainer) {
     val companionVersionLabel = remember(context) {
         runCatching {
             val info = context.packageManager.getPackageInfo(context.packageName, 0)
-            "v${info.versionName ?: "0.1.0"} (${info.longVersionCode})"
-        }.getOrDefault("v0.1.0")
+            "v${info.versionName ?: "0.1.1"} (${info.longVersionCode})"
+        }.getOrDefault("v0.1.1")
     }
 
     val updates by container.repository.availableUpdates.collectAsStateWithLifecycle(initialValue = emptyList())
