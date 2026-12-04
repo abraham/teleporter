@@ -94,6 +94,18 @@ struct SourcesSettingsView: View {
                     .padding(6)
                 }
 
+                GroupBox("Teleporter Companion Release Source") {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("Teleporter Studio fetches and updates Teleporter Companion APKs directly from GitHub Releases.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        TextField("owner/repo (e.g. teleporter-studio/teleporter)", text: $state.companionRepoSlug)
+                            .textFieldStyle(.roundedBorder)
+                            .font(.caption.monospaced())
+                    }
+                    .padding(6)
+                }
+
                 GroupBox("ADB Binary (Homebrew)") {
                     VStack(alignment: .leading, spacing: 8) {
                         LabeledContent("Resolved Path") {

@@ -74,17 +74,35 @@ struct SidebarView: View {
                         }
                     }
 
-                    HStack(spacing: 6) {
-                        if state.companionPing != nil {
-                            Button(state.isSyncingCompanion ? "Syncing…" : "Sync Companion") {
-                                Task { await state.syncWithCompanion() }
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack(spacing: 6) {
+                            if state.companionPing != nil {
+                                Button(state.isSyncingCompanion ? "Syncing…" : "Sync Companion") {
+                                    Task { await state.syncWithCompanion() }
+                                }
+                                .controlSize(.mini)
+                                .disabled(state.isSyncingCompanion || state.isInstallingCompanion)
+
+                                if case .updateAvailable = state.companionAvailability {
+                                    Button(state.isInstallingCompanion ? "Updating…" : "Update Companion") {
+                                        Task { await state.installOrUpdateCompanionApp() }
+                                    }
+                                    .controlSize(.mini)
+                                    .buttonStyle(.borderedProminent)
+                                    .disabled(state.isInstallingCompanion)
+                                }
+                            } else {
+                                Button(state.isInstallingCompanion ? "Installing…" : "Install Companion") {
+                                    Task { await state.installOrUpdateCompanionApp() }
+                                }
+                                .controlSize(.mini)
+                                .buttonStyle(.borderedProminent)
+                                .disabled(state.isInstallingCompanion)
                             }
-                            .controlSize(.mini)
-                            .disabled(state.isSyncingCompanion)
-                        } else {
-                            Text("Companion not installed")
-                                .font(.caption2)
-                                .foregroundStyle(.secondary)
+                        }
+
+                        if let stage = state.activeInstallStages[CompanionInstallerService.trackedAppId] {
+                            InstallStageProgressView(stage: stage)
                         }
                     }
                     .padding(.top, 2)

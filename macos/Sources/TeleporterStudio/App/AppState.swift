@@ -55,6 +55,12 @@ final class AppState {
             refreshADBPath()
         }
     }
+    var companionRepoSlug: String = UserDefaults.standard.string(forKey: "companionRepoSlug")
+        ?? "\(CompanionReleaseSource.defaultOwner)/\(CompanionReleaseSource.defaultRepo)" {
+        didSet {
+            UserDefaults.standard.set(companionRepoSlug, forKey: "companionRepoSlug")
+        }
+    }
     var resolvedADBPath: String?
     var connectedDevices: [ADBDevice] = []
     var selectedDeviceSerial: String? {
@@ -66,7 +72,9 @@ final class AppState {
     }
     var deviceProperties: AndroidDeviceProperties?
     var companionPing: CompanionPingResult?
+    var companionAvailability: CompanionAvailability?
     var isSyncingCompanion = false
+    var isInstallingCompanion = false
     var installedPackages: [String: InstalledPackageInfo] = [:]
     var isLoadingDevice = false
 
@@ -254,8 +262,86 @@ final class AppState {
             }
             self.installedPackages = Dictionary(uniqueKeysWithValues: resolvedPkgs.map { ($0.packageName, $0) })
             recomputeUpdateReport()
+            await refreshCompanionAvailability()
         } catch {
             self.errorMessage = "Failed to inspect device: \(error.localizedDescription)"
+        }
+    }
+
+    private func makeCompanionInstallerService() -> CompanionInstallerService {
+        let parts = companionRepoSlug
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .split(separator: "/")
+            .map(String.init)
+        let source = CompanionReleaseSource(
+            owner: parts.count == 2 ? parts[0] : CompanionReleaseSource.defaultOwner,
+            repo: parts.count == 2 ? parts[1] : CompanionReleaseSource.defaultRepo
+        )
+        return CompanionInstallerService(
+            source: source,
+            releaseProvider: GitHubReleaseProvider(tokenStore: tokenStore),
+            installCoordinator: makeInstallCoordinator(),
+            catalogStore: store
+        )
+    }
+
+    func refreshCompanionAvailability() async {
+        guard selectedDevice?.state.isReady == true else {
+            companionAvailability = nil
+            return
+        }
+        let service = makeCompanionInstallerService()
+        let installedCompanion = installedPackages[CompanionSyncClient.companionPackageName]
+        companionAvailability = try? await service.checkAvailability(
+            installed: installedCompanion,
+            supportedABIs: activeSupportedABIs
+        )
+    }
+
+    func installOrUpdateCompanionApp() async {
+        guard let device = selectedDevice, device.state.isReady else {
+            showingUSBOnboarding = true
+            return
+        }
+        guard !isInstallingCompanion else { return }
+        isInstallingCompanion = true
+        errorMessage = nil
+        activeDiagnostic = nil
+        statusMessage = "Installing Teleporter Companion from GitHub Releases…"
+        defer {
+            isInstallingCompanion = false
+            activeInstallStages.removeValue(forKey: CompanionInstallerService.trackedAppId)
+        }
+
+        let service = makeCompanionInstallerService()
+        let installedCompanion = installedPackages[CompanionSyncClient.companionPackageName]
+        do {
+            let inspection = try await service.installOrUpdate(
+                serial: device.serial,
+                deviceProperties: deviceProperties,
+                installed: installedCompanion,
+                onStage: { [weak self] stage in
+                    Task { @MainActor [weak self] in
+                        self?.activeInstallStages[CompanionInstallerService.trackedAppId] = stage
+                    }
+                },
+                confirmTOFU: { [weak self] decision in
+                    guard let self else { return false }
+                    return await self.requestTOFUApproval(displayName: "Teleporter Companion", decision: decision)
+                }
+            )
+            statusMessage = "Installed Teleporter Companion v\(inspection.manifest.versionName ?? ""). Syncing repos…"
+            await refreshSelectedDeviceDetails()
+            if companionPing != nil {
+                await syncWithCompanion()
+            }
+        } catch let err as APKInstallError where err == .tofuRejected {
+            statusMessage = nil
+        } catch {
+            let diagnostic = ErrorDiagnosticMapper.map(error, packageName: CompanionSyncClient.companionPackageName)
+            activeDiagnostic = diagnostic
+            errorMessage = diagnostic.message
+            statusMessage = nil
         }
     }
 
