@@ -1,0 +1,38 @@
+{
+  "packageName": "studio.teleporter.fixtureapp",
+  "repoCertSha256": "250CC631FA024218608B45E0CE3900A52095DC1C0DF7A6529EFBB0B80F4825F6",
+  "signerASha256": "44D51B917C0FDAB86B3D9067938D97EADA437365466440D7DD33AC57E12D6EDA",
+  "signerBSha256": "BDB178EC1DADA28DACB3CF22136B57F329ADA359B0D2F2135147C236478D424E",
+  "fdroid": {
+    "previousTimestamp": 1700000000000,
+    "currentTimestamp": 1700086400000,
+    "indexV2Sha256": "003e5e7a4db73e72e109e26d215ab52a06299d1987f72f675d529ad93b8ab1d4",
+    "diffSha256": "d64a2df9139c4a78b82e58cbe17f71b33921c36ba9746b07b95c60399969cd72"
+  },
+  "apks": {
+    "v1": {
+      "file": "apks/sample-app-v1.apk",
+      "versionCode": 1,
+      "versionName": "1.0.0",
+      "sha256": "9c7940233e47009bebbadfb7113e5555d7fc26d6d96744c6add1aa98a4f3372c",
+      "size": 8530,
+      "signerSha256": "44D51B917C0FDAB86B3D9067938D97EADA437365466440D7DD33AC57E12D6EDA"
+    },
+    "v2": {
+      "file": "apks/sample-app-v2.apk",
+      "versionCode": 2,
+      "versionName": "1.1.0",
+      "sha256": "fef39f3e337df639e2d726ff4c745dd98825a58e48e66557b73ffe532fe3ca6e",
+      "size": 8530,
+      "signerSha256": "44D51B917C0FDAB86B3D9067938D97EADA437365466440D7DD33AC57E12D6EDA"
+    },
+    "v3WrongSigner": {
+      "file": "apks/sample-app-v3-wrong-signer.apk",
+      "versionCode": 3,
+      "versionName": "2.0.0",
+      "sha256": "4c628f772b07e567081263ce8b889b3c2bdedaa22baa3c7ff39d67e7516c7d4c",
+      "size": 8530,
+      "signerSha256": "BDB178EC1DADA28DACB3CF22136B57F329ADA359B0D2F2135147C236478D424E"
+    }
+  }
+}

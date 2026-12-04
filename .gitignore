@@ -1,0 +1,30 @@
+# macOS
+.DS_Store
+.AppleDouble
+.LSOverride
+*.swp
+*.swo
+
+# Swift / Xcode
+macos/.build/
+macos/.swiftpm/
+macos/Package.resolved
+*.xcodeproj/xcuserdata/
+*.xcworkspace/xcuserdata/
+DerivedData/
+
+# Android / Gradle
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties
+android/.idea/
+*.iml
+*.hprof
+
+# Secrets & signing keys (never commit production keys; test fixtures use generated ephemeral keys)
+*.jks
+*.keystore
+*.p12
+*.mobileprovision
+!shared/fixtures/**

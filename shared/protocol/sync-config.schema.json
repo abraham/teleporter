@@ -1,0 +1,191 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://teleporter.studio/schemas/sync-config.schema.json",
+  "title": "Teleporter Sync Configuration",
+  "description": "Shared configuration synced locally over ADB between Teleporter Studio (macOS) and Teleporter Companion (Android).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "updatedAt",
+    "fdroidRepos",
+    "gitReleaseApps",
+    "ignoredPackages",
+    "pinnedPackageSources"
+  ],
+  "properties": {
+    "schemaVersion": {
+      "type": "integer",
+      "const": 1,
+      "description": "Protocol schema version."
+    },
+    "updatedAt": {
+      "type": "string",
+      "format": "date-time",
+      "description": "ISO-8601 UTC timestamp of the latest configuration modification."
+    },
+    "fdroidRepos": {
+      "type": "array",
+      "description": "Configured F-Droid repositories (official and optional custom F-Droid repos).",
+      "items": {
+        "$ref": "#/$defs/fdroidRepo"
+      }
+    },
+    "gitReleaseApps": {
+      "type": "array",
+      "description": "Tracked Git repositories distributing Android APKs via Releases.",
+      "items": {
+        "$ref": "#/$defs/gitReleaseApp"
+      }
+    },
+    "ignoredPackages": {
+      "type": "array",
+      "uniqueItems": true,
+      "description": "Installed package names excluded from update notifications and Update All.",
+      "items": {
+        "$ref": "#/$defs/androidPackageName"
+      }
+    },
+    "pinnedPackageSources": {
+      "type": "object",
+      "description": "Explicit mapping from Android package name to preferred source ID (F-Droid repo ID or Git release app ID).",
+      "propertyNames": {
+        "$ref": "#/$defs/androidPackageName"
+      },
+      "additionalProperties": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 128
+      }
+    }
+  },
+  "$defs": {
+    "androidPackageName": {
+      "type": "string",
+      "pattern": "^[a-zA-Z][a-zA-Z0-9_]*(\\.[a-zA-Z][a-zA-Z0-9_]*)+$"
+    },
+    "sha256Hex": {
+      "type": "string",
+      "pattern": "^[0-9A-Fa-f]{64}$"
+    },
+    "fdroidRepo": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "name",
+        "url",
+        "fingerprintSha256",
+        "enabled",
+        "priority"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "url": {
+          "type": "string",
+          "format": "uri",
+          "pattern": "^https://"
+        },
+        "fingerprintSha256": {
+          "$ref": "#/$defs/sha256Hex"
+        },
+        "enabled": {
+          "type": "boolean"
+        },
+        "priority": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "gitReleaseApp": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "provider",
+        "displayName",
+        "repoUrl",
+        "owner",
+        "repo",
+        "includePrereleases",
+        "enabled"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "provider": {
+          "type": "string",
+          "enum": ["github", "gitlab", "gitea"]
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "repoUrl": {
+          "type": "string",
+          "format": "uri",
+          "pattern": "^https://"
+        },
+        "owner": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "repo": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "assetFilterRegex": {
+          "type": ["string", "null"],
+          "maxLength": 256,
+          "description": "Optional regex applied to release asset filenames to disambiguate multi-APK releases."
+        },
+        "includePrereleases": {
+          "type": "boolean"
+        },
+        "pinnedPackageName": {
+          "oneOf": [
+            { "$ref": "#/$defs/androidPackageName" },
+            { "type": "null" }
+          ]
+        },
+        "pinnedSignerSha256": {
+          "oneOf": [
+            { "$ref": "#/$defs/sha256Hex" },
+            { "type": "null" }
+          ]
+        },
+        "lastInstalledTag": {
+          "type": ["string", "null"],
+          "maxLength": 128
+        },
+        "lastInstalledReleaseId": {
+          "type": ["string", "null"],
+          "maxLength": 128
+        },
+        "lastInstalledVersionCode": {
+          "type": ["integer", "null"],
+          "minimum": 1
+        },
+        "enabled": {
+          "type": "boolean"
+        }
+      }
+    }
+  }
+}

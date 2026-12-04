@@ -1,0 +1,85 @@
+[
+  {
+    "id": 9001003,
+    "tag_name": "v1.2.0-beta.1",
+    "name": "Fixture App v1.2.0-beta.1",
+    "draft": false,
+    "prerelease": true,
+    "published_at": "2026-12-03T12:00:00Z",
+    "html_url": "https://github.com/teleporter-studio/fixture-app/releases/tag/v1.2.0-beta.1",
+    "body": "Beta preview build.",
+    "assets": [
+      {
+        "id": 5010,
+        "name": "fixture-app-v1.2.0-beta.1-arm64-v8a.apk",
+        "content_type": "application/vnd.android.package-archive",
+        "size": 8530,
+        "digest": "sha256:fef39f3e337df639e2d726ff4c745dd98825a58e48e66557b73ffe532fe3ca6e",
+        "browser_download_url": "https://fixtures.teleporter.studio/github/fixture-app-v1.2.0-beta.1-arm64-v8a.apk"
+      }
+    ]
+  },
+  {
+    "id": 9001002,
+    "tag_name": "v1.1.0",
+    "name": "Fixture App v1.1.0",
+    "draft": false,
+    "prerelease": false,
+    "published_at": "2026-12-01T18:00:00Z",
+    "html_url": "https://github.com/teleporter-studio/fixture-app/releases/tag/v1.1.0",
+    "body": "### What's New\n- Performance improvements\n- Bug fixes",
+    "assets": [
+      {
+        "id": 5001,
+        "name": "fixture-app-v1.1.0-arm64-v8a.apk",
+        "content_type": "application/vnd.android.package-archive",
+        "size": 8530,
+        "digest": "sha256:fef39f3e337df639e2d726ff4c745dd98825a58e48e66557b73ffe532fe3ca6e",
+        "browser_download_url": "https://fixtures.teleporter.studio/github/fixture-app-v1.1.0-arm64-v8a.apk"
+      },
+      {
+        "id": 5002,
+        "name": "fixture-app-v1.1.0-armeabi-v7a.apk",
+        "content_type": "application/vnd.android.package-archive",
+        "size": 8530,
+        "digest": "sha256:fef39f3e337df639e2d726ff4c745dd98825a58e48e66557b73ffe532fe3ca6e",
+        "browser_download_url": "https://fixtures.teleporter.studio/github/fixture-app-v1.1.0-armeabi-v7a.apk"
+      },
+      {
+        "id": 5003,
+        "name": "fixture-app-v1.1.0-universal.apk",
+        "content_type": "application/vnd.android.package-archive",
+        "size": 8530,
+        "digest": "sha256:fef39f3e337df639e2d726ff4c745dd98825a58e48e66557b73ffe532fe3ca6e",
+        "browser_download_url": "https://fixtures.teleporter.studio/github/fixture-app-v1.1.0-universal.apk"
+      },
+      {
+        "id": 5004,
+        "name": "fixture-app-v1.1.0-arm64-v8a.apk.sha256",
+        "content_type": "text/plain",
+        "size": 98,
+        "browser_download_url": "https://fixtures.teleporter.studio/github/fixture-app-v1.1.0-arm64-v8a.apk.sha256"
+      }
+    ]
+  },
+  {
+    "id": 9001001,
+    "tag_name": "v1.0.0",
+    "name": "Fixture App v1.0.0",
+    "draft": false,
+    "prerelease": false,
+    "published_at": "2026-11-15T12:00:00Z",
+    "html_url": "https://github.com/teleporter-studio/fixture-app/releases/tag/v1.0.0",
+    "body": "Initial release.",
+    "assets": [
+      {
+        "id": 5000,
+        "name": "fixture-app-v1.0.0-arm64-v8a.apk",
+        "content_type": "application/vnd.android.package-archive",
+        "size": 8530,
+        "digest": "sha256:9c7940233e47009bebbadfb7113e5555d7fc26d6d96744c6add1aa98a4f3372c",
+        "browser_download_url": "https://fixtures.teleporter.studio/github/fixture-app-v1.0.0-arm64-v8a.apk"
+      }
+    ]
+  }
+]

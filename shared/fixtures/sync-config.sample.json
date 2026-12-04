@@ -1,0 +1,38 @@
+{
+  "schemaVersion": 1,
+  "updatedAt": "2026-12-04T12:00:00Z",
+  "fdroidRepos": [
+    {
+      "id": "fdroid-official",
+      "name": "F-Droid",
+      "url": "https://f-droid.org/repo",
+      "fingerprintSha256": "43238D512C1E5EB2D6569F4A3AFBF5523418B82E0A3ED1552770ABB9A9C9CCAB",
+      "enabled": true,
+      "priority": 0
+    }
+  ],
+  "gitReleaseApps": [
+    {
+      "id": "gh-fixture-app",
+      "provider": "github",
+      "displayName": "Fixture App",
+      "repoUrl": "https://github.com/teleporter-studio/fixture-app",
+      "owner": "teleporter-studio",
+      "repo": "fixture-app",
+      "assetFilterRegex": ".*-arm64-v8a\\.apk$",
+      "includePrereleases": false,
+      "pinnedPackageName": "studio.teleporter.fixtureapp",
+      "pinnedSignerSha256": "44D51B917C0FDAB86B3D9067938D97EADA437365466440D7DD33AC57E12D6EDA",
+      "lastInstalledTag": "v1.0.0",
+      "lastInstalledReleaseId": "9001001",
+      "lastInstalledVersionCode": 1,
+      "enabled": true
+    }
+  ],
+  "ignoredPackages": [
+    "com.example.ignored"
+  ],
+  "pinnedPackageSources": {
+    "studio.teleporter.fixtureapp": "gh-fixture-app"
+  }
+}
