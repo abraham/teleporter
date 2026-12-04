@@ -1,0 +1,71 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  merge_group:
+
+permissions:
+  contents: read
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install gh-actions-lock
+        run: gh extension install github/gh-actions-lock --pin v0.5.1
+      - name: Verify GitHub Actions lockfile
+        run: gh actions-lock --verify
+      - name: Validate Homebrew Cask syntax
+        run: ruby -c Casks/teleporter-studio.rb
+      - name: Validate shared protocol schema and fixtures
+        run: python3 scripts/validate-fixtures.py
+
+  macos:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - name: Swift version
+        run: swift --version
+      - name: Build macOS package
+        run: swift build --package-path macos
+      - name: Run macOS unit tests
+        run: swift test --package-path macos
+
+  android:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set up JDK 17
+        uses: actions/setup-java@v6.3.0
+        with:
+          distribution: temurin
+          java-version: "17"
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v6.4.1
+        with:
+          gradle-version: "8.13"
+      - name: Build and test Android Companion
+        working-directory: android
+        run: gradle testDebugUnitTest assembleDebug
+
+  ci-required:
+    if: ${{ !cancelled() }}
+    needs: [lint, macos, android]
+    runs-on: ubuntu-latest
+    permissions: {}
+    steps:
+      - if: ${{ contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') }}
+        run: exit 1
