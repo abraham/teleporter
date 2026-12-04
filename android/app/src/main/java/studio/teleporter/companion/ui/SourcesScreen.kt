@@ -12,6 +12,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Delete
@@ -33,12 +35,17 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusDirection
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import java.text.DateFormat
 import java.util.Date
@@ -226,11 +233,20 @@ private fun AddGitSourceDialog(
     onDismiss: () -> Unit,
     onConfirm: (String, String, String?, Boolean) -> String?,
 ) {
+    val focusManager = LocalFocusManager.current
     var repoInput by remember { mutableStateOf("") }
     var displayName by remember { mutableStateOf("") }
     var regex by remember { mutableStateOf("") }
     var includePrereleases by remember { mutableStateOf(false) }
     var errorText by remember { mutableStateOf<String?>(null) }
+
+    val submit: () -> Unit = {
+        if (GitRepoUrlParser.parse(repoInput) == null) {
+            errorText = "Enter owner/repo or a valid https:// Git URL."
+        } else {
+            errorText = onConfirm(repoInput, displayName, regex.trim().ifEmpty { null }, includePrereleases)
+        }
+    }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -246,18 +262,44 @@ private fun AddGitSourceDialog(
                     label = { Text("owner/repo or https://…") },
                     singleLine = true,
                     isError = errorText != null,
+                    keyboardOptions = KeyboardOptions(
+                        capitalization = KeyboardCapitalization.None,
+                        autoCorrectEnabled = false,
+                        keyboardType = KeyboardType.Uri,
+                        imeAction = ImeAction.Next,
+                    ),
+                    keyboardActions = KeyboardActions(
+                        onNext = { focusManager.moveFocus(FocusDirection.Down) },
+                    ),
                 )
                 OutlinedTextField(
                     value = displayName,
                     onValueChange = { displayName = it },
                     label = { Text("Display Name (optional)") },
                     singleLine = true,
+                    keyboardOptions = KeyboardOptions(
+                        capitalization = KeyboardCapitalization.Words,
+                        keyboardType = KeyboardType.Text,
+                        imeAction = ImeAction.Next,
+                    ),
+                    keyboardActions = KeyboardActions(
+                        onNext = { focusManager.moveFocus(FocusDirection.Down) },
+                    ),
                 )
                 OutlinedTextField(
                     value = regex,
                     onValueChange = { regex = it },
                     label = { Text("Asset Filter Regex (optional)") },
                     singleLine = true,
+                    keyboardOptions = KeyboardOptions(
+                        capitalization = KeyboardCapitalization.None,
+                        autoCorrectEnabled = false,
+                        keyboardType = KeyboardType.Ascii,
+                        imeAction = ImeAction.Done,
+                    ),
+                    keyboardActions = KeyboardActions(
+                        onDone = { submit() },
+                    ),
                 )
                 Row(
                     modifier = Modifier
@@ -285,15 +327,7 @@ private fun AddGitSourceDialog(
             }
         },
         confirmButton = {
-            TextButton(
-                onClick = {
-                    if (GitRepoUrlParser.parse(repoInput) == null) {
-                        errorText = "Enter owner/repo or a valid https:// Git URL."
-                    } else {
-                        errorText = onConfirm(repoInput, displayName, regex.trim().ifEmpty { null }, includePrereleases)
-                    }
-                },
-            ) {
+            TextButton(onClick = submit) {
                 Text("Add")
             }
         },

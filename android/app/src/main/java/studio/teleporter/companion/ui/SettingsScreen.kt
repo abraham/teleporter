@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -34,12 +35,15 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
@@ -60,6 +64,7 @@ fun SettingsScreen(
     onClearGitHubToken: () -> Unit,
     onRequestNotifications: () -> Unit,
 ) {
+    val focusManager = LocalFocusManager.current
     var tokenInput by remember { mutableStateOf("") }
 
     Column(
@@ -186,6 +191,13 @@ fun SettingsScreen(
                         color = MaterialTheme.colorScheme.primary,
                     )
                 }
+                val saveToken: () -> Unit = {
+                    if (tokenInput.trim().isNotEmpty()) {
+                        onSaveGitHubToken(tokenInput)
+                        tokenInput = ""
+                        focusManager.clearFocus()
+                    }
+                }
                 OutlinedTextField(
                     value = tokenInput,
                     onValueChange = { tokenInput = it },
@@ -195,17 +207,19 @@ fun SettingsScreen(
                     singleLine = true,
                     visualTransformation = PasswordVisualTransformation(),
                     keyboardOptions = KeyboardOptions(
-                        keyboardType = KeyboardType.Password,
+                        capitalization = KeyboardCapitalization.None,
                         autoCorrectEnabled = false,
+                        keyboardType = KeyboardType.Password,
+                        imeAction = ImeAction.Done,
+                    ),
+                    keyboardActions = KeyboardActions(
+                        onDone = { saveToken() },
                     ),
                     modifier = Modifier.fillMaxWidth(),
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Button(
-                        onClick = {
-                            onSaveGitHubToken(tokenInput)
-                            tokenInput = ""
-                        },
+                        onClick = saveToken,
                         enabled = tokenInput.trim().isNotEmpty(),
                     ) {
                         Text("Save Token")

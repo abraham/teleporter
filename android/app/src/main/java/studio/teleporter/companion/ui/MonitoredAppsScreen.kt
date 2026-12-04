@@ -13,6 +13,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
@@ -35,6 +37,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -44,6 +47,9 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import studio.teleporter.companion.data.db.GitReleaseAppEntity
 import studio.teleporter.companion.data.gitreleases.GitRepoUrlParser
@@ -58,6 +64,7 @@ fun MonitoredAppsScreen(
     onToggleIgnored: (String, Boolean) -> Unit,
     onLinkGitRepo: (InstalledAppInfo, String) -> String?,
 ) {
+    val focusManager = LocalFocusManager.current
     var filterQuery by remember { mutableStateOf("") }
     var showOtherApps by remember { mutableStateOf(false) }
     var linkingApp by remember { mutableStateOf<InstalledAppInfo?>(null) }
@@ -100,6 +107,15 @@ fun MonitoredAppsScreen(
                     onValueChange = { filterQuery = it },
                     label = { Text("Filter installed apps") },
                     singleLine = true,
+                    keyboardOptions = KeyboardOptions(
+                        capitalization = KeyboardCapitalization.None,
+                        autoCorrectEnabled = false,
+                        keyboardType = KeyboardType.Text,
+                        imeAction = ImeAction.Search,
+                    ),
+                    keyboardActions = KeyboardActions(
+                        onSearch = { focusManager.clearFocus() },
+                    ),
                     modifier = Modifier.weight(1f),
                 )
                 IconButton(onClick = onRefresh) {
@@ -303,6 +319,14 @@ private fun LinkGitRepoDialog(
     var input by remember { mutableStateOf("") }
     var errorText by remember { mutableStateOf<String?>(null) }
 
+    val submit: () -> Unit = {
+        if (GitRepoUrlParser.parse(input) == null) {
+            errorText = "Enter owner/repo or an https:// Git repository URL."
+        } else {
+            errorText = onConfirm(input)
+        }
+    }
+
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Link ${app.appName}") },
@@ -321,6 +345,15 @@ private fun LinkGitRepoDialog(
                     label = { Text("owner/repo or HTTPS URL") },
                     singleLine = true,
                     isError = errorText != null,
+                    keyboardOptions = KeyboardOptions(
+                        capitalization = KeyboardCapitalization.None,
+                        autoCorrectEnabled = false,
+                        keyboardType = KeyboardType.Uri,
+                        imeAction = ImeAction.Done,
+                    ),
+                    keyboardActions = KeyboardActions(
+                        onDone = { submit() },
+                    ),
                 )
                 errorText?.let {
                     Text(
@@ -333,15 +366,7 @@ private fun LinkGitRepoDialog(
             }
         },
         confirmButton = {
-            TextButton(
-                onClick = {
-                    if (GitRepoUrlParser.parse(input) == null) {
-                        errorText = "Enter owner/repo or an https:// Git repository URL."
-                    } else {
-                        errorText = onConfirm(input)
-                    }
-                },
-            ) {
+            TextButton(onClick = submit) {
                 Text("Link")
             }
         },
