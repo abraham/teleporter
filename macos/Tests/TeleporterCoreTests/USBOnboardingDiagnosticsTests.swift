@@ -44,13 +44,17 @@ struct USBOnboardingDiagnosticsTests {
         #expect(ready.guidance.contains("Advanced Protection"))
         let allDone = USBReadinessEvaluator.onboardingSteps(for: ready).allSatisfy(\.isCompleted)
         #expect(allDone)
+
+        let offlineDev = ADBDevice(serial: "SER2", state: .offline, model: "Pixel")
+        #expect(USBReadinessEvaluator.evaluate(adbPath: "/opt/homebrew/bin/adb", devices: [offlineDev], selectedSerial: nil, properties: nil) == .offline(offlineDev))
+        let noPermDev = ADBDevice(serial: "SER3", state: .noPermissions, model: "Pixel")
+        #expect(USBReadinessEvaluator.evaluate(adbPath: "/opt/homebrew/bin/adb", devices: [noPermDev], selectedSerial: nil, properties: nil) == .noPermissions(noPermDev))
     }
 
     @Test("ErrorDiagnosticMapper produces actionable recovery actions for signature mismatch, missing ADB, user restriction, and rate limits")
     func errorDiagnosticMapping() {
         let sigMismatch = ErrorDiagnosticMapper.map(
-            APKInstallError.installedSignerMismatch(installed: ["AAA"], actual: "BBB"),
-            packageName: "com.example.app"
+            APKInstallError.installedSignerMismatch(packageName: "com.example.app", installed: ["AAA"], actual: "BBB")
         )
         #expect(sigMismatch.recoveryAction == .uninstallAndReinstall(packageName: "com.example.app"))
 
@@ -68,11 +72,26 @@ struct USBOnboardingDiagnosticsTests {
         )
         #expect(restricted.recoveryAction == .openUSBSetupGuide)
 
+        let abiDiag = ErrorDiagnosticMapper.map(APKInstallError.abiIncompatible(deviceABIs: ["arm64-v8a"], apkABIs: ["armeabi-v7a"]))
+        #expect(abiDiag.title.contains("Architecture"))
+
+        let checksumDiag = ErrorDiagnosticMapper.map(APKInstallError.downloadFailed(.checksumMismatch(expected: "aaa", actual: "bbb")))
+        #expect(checksumDiag.title.contains("Checksum"))
+
+        let storageDiag = ErrorDiagnosticMapper.map(ADBError.installFailed(code: .insufficientStorage, rawOutput: ""))
+        #expect(storageDiag.title.contains("Storage"))
+
         let rollback = ErrorDiagnosticMapper.map(FDroidError.timestampRollback(previous: 200, received: 100))
         #expect(rollback.title.contains("Rollback"))
+
+        let jarFail = ErrorDiagnosticMapper.map(FDroidError.jarVerificationFailed(.missingManifest))
+        #expect(jarFail.title.contains("Signature"))
 
         let rateLimited = ErrorDiagnosticMapper.map(GitReleaseError.rateLimited(resetAt: Date(timeIntervalSince1970: 1_800_000_000), message: nil))
         #expect(rateLimited.title.contains("Rate Limit"))
         #expect(!rateLimited.recoverySteps.isEmpty)
+
+        let ghUnauth = ErrorDiagnosticMapper.map(GitReleaseError.unauthorized)
+        #expect(ghUnauth.title.contains("Token"))
     }
 }

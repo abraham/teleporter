@@ -199,7 +199,8 @@ public enum ErrorDiagnosticMapper {
 
     private static func mapInstallError(_ error: APKInstallError, packageName: String?) -> ErrorDiagnostic {
         switch error {
-        case .installedSignerMismatch:
+        case let .installedSignerMismatch(discoveredPkg, _, _):
+            let resolvedPkg = discoveredPkg.isEmpty ? packageName : discoveredPkg
             return ErrorDiagnostic(
                 title: "Signing Certificate Mismatch",
                 message: error.userFriendlyMessage,
@@ -207,7 +208,7 @@ public enum ErrorDiagnosticMapper {
                     "Android refuses to update an app signed with a different key (for example, switching from Google Play to F-Droid or GitHub Releases).",
                     "Back up any app data first, then choose Uninstall & Reinstall below if you want to switch to this source.",
                 ],
-                recoveryAction: packageName.map { .uninstallAndReinstall(packageName: $0) }
+                recoveryAction: resolvedPkg.map { .uninstallAndReinstall(packageName: $0) }
             )
         case .signerMismatch:
             return ErrorDiagnostic(

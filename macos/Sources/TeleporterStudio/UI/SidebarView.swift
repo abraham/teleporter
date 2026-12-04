@@ -39,9 +39,19 @@ struct SidebarView: View {
                 Circle()
                     .fill(statusDotColor(for: readiness))
                     .frame(width: 8, height: 8)
-                Text(readiness.headline)
-                    .font(.subheadline.weight(.semibold))
-                    .lineLimit(1)
+                if state.connectedDevices.count > 1 {
+                    Picker("Device", selection: $state.selectedDeviceSerial) {
+                        ForEach(state.connectedDevices) { dev in
+                            Text(dev.displayName).tag(Optional(dev.serial))
+                        }
+                    }
+                    .pickerStyle(.menu)
+                    .labelsHidden()
+                } else {
+                    Text(readiness.headline)
+                        .font(.subheadline.weight(.semibold))
+                        .lineLimit(1)
+                }
             }
 
             if case let .ready(_, props) = readiness {

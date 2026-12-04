@@ -60,6 +60,26 @@ struct ContentView: View {
                 onDismiss: { state.activeDiagnostic = nil }
             )
         }
+        .confirmationDialog(
+            "Uninstall \(state.pendingUninstallPackage ?? "App")?",
+            isPresented: Binding(
+                get: { state.pendingUninstallPackage != nil },
+                set: { if !$0 { state.pendingUninstallPackage = nil } }
+            ),
+            titleVisibility: .visible
+        ) {
+            if let pkg = state.pendingUninstallPackage {
+                Button("Uninstall (Erases App Data)", role: .destructive) {
+                    state.pendingUninstallPackage = nil
+                    Task { await state.uninstallPackage(pkg) }
+                }
+            }
+            Button("Cancel", role: .cancel) {
+                state.pendingUninstallPackage = nil
+            }
+        } message: {
+            Text("Uninstalling this app from your Android device will permanently delete its local data.")
+        }
         .frame(minWidth: 960, minHeight: 620)
         .onAppear {
             state.startMonitoringDevices()

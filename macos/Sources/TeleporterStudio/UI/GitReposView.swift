@@ -221,7 +221,7 @@ struct GitAppDetailView: View {
                     }
                     if let pkg = app.config.pinnedPackageName, installed != nil {
                         Button("Uninstall", role: .destructive) {
-                            Task { await state.uninstallPackage(pkg) }
+                            state.pendingUninstallPackage = pkg
                         }
                         .disabled(state.selectedDevice?.state.isReady != true || state.activeInstallStages[app.id] != nil)
                     }
@@ -241,9 +241,11 @@ struct GitAppDetailView: View {
                 if let stage = state.activeInstallStages[app.id] {
                     InstallStageProgressView(stage: stage)
                 } else if state.selectedDevice?.state.isReady != true {
-                    Text("Connect device to install")
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
+                    Button("Connect device to install…") {
+                        state.showingUSBOnboarding = true
+                    }
+                    .buttonStyle(.link)
+                    .font(.caption2)
                 }
             }
         }

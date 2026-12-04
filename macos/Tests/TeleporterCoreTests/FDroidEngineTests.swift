@@ -485,6 +485,63 @@ struct FDroidEngineTests {
         }
     }
 
+    @Test("FDroidVersionSelector picks highest compatible ABI/SDK version and excludes 32-bit-only builds on 64-bit-only phones")
+    func fdroidVersionSelectorCompatibility() {
+        let signerA = String(repeating: "A", count: 64)
+        let signerB = String(repeating: "B", count: 64)
+
+        let vArm32 = FDroidPackageVersion(
+            packageName: "org.example.app", versionCode: 10, versionName: "2.0",
+            apkPath: "/v10-arm32.apk", sha256: "1", size: 100,
+            minSdkVersion: 29, targetSdkVersion: 36, maxSdkVersion: nil,
+            signerSha256s: [signerA], nativeCode: ["armeabi-v7a"], added: nil, whatsNew: nil
+        )
+        let vArm64 = FDroidPackageVersion(
+            packageName: "org.example.app", versionCode: 10, versionName: "2.0",
+            apkPath: "/v10-arm64.apk", sha256: "2", size: 100,
+            minSdkVersion: 29, targetSdkVersion: 36, maxSdkVersion: nil,
+            signerSha256s: [signerA], nativeCode: ["arm64-v8a"], added: nil, whatsNew: nil
+        )
+        let vUniversalWrongSigner = FDroidPackageVersion(
+            packageName: "org.example.app", versionCode: 11, versionName: "2.1",
+            apkPath: "/v11-uni.apk", sha256: "3", size: 100,
+            minSdkVersion: 29, targetSdkVersion: 36, maxSdkVersion: nil,
+            signerSha256s: [signerB], nativeCode: [], added: nil, whatsNew: nil
+        )
+        let vTooNewSDK = FDroidPackageVersion(
+            packageName: "org.example.app", versionCode: 12, versionName: "3.0",
+            apkPath: "/v12.apk", sha256: "4", size: 100,
+            minSdkVersion: 39, targetSdkVersion: 39, maxSdkVersion: nil,
+            signerSha256s: [signerA], nativeCode: ["arm64-v8a"], added: nil, whatsNew: nil
+        )
+
+        let pixel = AndroidDeviceProperties(
+            manufacturer: "Google", model: "Pixel 11 Pro XL", device: "kodiak",
+            androidRelease: "17", sdkInt: 37,
+            supportedABIs: ["arm64-v8a"], supported32BitABIs: []
+        )
+        let installed = InstalledPackageInfo(
+            packageName: "org.example.app", versionCode: 9, versionName: "1.9",
+            signerSha256s: [signerA]
+        )
+
+        #expect(!FDroidVersionSelector.evaluate(vArm32, for: pixel).isCompatible)
+        #expect(!FDroidVersionSelector.evaluate(vTooNewSDK, for: pixel).isCompatible)
+        #expect(FDroidVersionSelector.evaluate(vArm64, for: pixel) == .compatible(abiRank: 0))
+
+        // Without installed signer constraint: picks v11 universal (highest compatible versionCode).
+        let bestAny = FDroidVersionSelector.bestCompatible(from: [vArm32, vArm64, vUniversalWrongSigner, vTooNewSDK], for: pixel)
+        #expect(bestAny?.sha256 == "3")
+
+        // With installed signer A constraint: skips v11 (signer B), skips v12 (SDK 39), skips v10 arm32, picks v10 arm64!
+        let bestMatched = FDroidVersionSelector.bestCompatible(
+            from: [vArm32, vArm64, vUniversalWrongSigner, vTooNewSDK],
+            for: pixel,
+            matchingInstalled: installed
+        )
+        #expect(bestMatched?.sha256 == "2")
+    }
+
     private func makeDuplicateNameZIP(name: String) -> Data {
         let nameBytes = Data(name.utf8)
         let content = Data("hi".utf8)

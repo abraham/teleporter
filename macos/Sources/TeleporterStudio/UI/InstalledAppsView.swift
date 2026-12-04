@@ -65,7 +65,7 @@ struct InstalledAppsView: View {
                         Spacer()
 
                         Button("Uninstall", role: .destructive) {
-                            Task { await state.uninstallPackage(pkg.packageName) }
+                            state.pendingUninstallPackage = pkg.packageName
                         }
                         .controlSize(.small)
                     }

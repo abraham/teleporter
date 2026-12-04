@@ -183,7 +183,7 @@ struct APKInstallerTests {
             installerPackageName: "com.android.vending",
             signerSha256s: [otherSigner]
         )
-        await #expect(throws: APKInstallError.installedSignerMismatch(installed: [otherSigner], actual: signerA)) {
+        await #expect(throws: APKInstallError.installedSignerMismatch(packageName: "studio.teleporter.fixtureapp", installed: [otherSigner], actual: signerA)) {
             _ = try await coordinator.installFDroidVersion(
                 repo: repo,
                 version: version,
@@ -193,6 +193,46 @@ struct APKInstallerTests {
             )
         }
         #expect(adbExec.commands.count == 1) // ADB was NOT called
+
+        // 2b. F-Droid index packageName mismatch & signer mismatch are caught before ADB runs.
+        let wrongPkgVersion = FDroidPackageVersion(
+            packageName: "com.wrong.pkg",
+            versionCode: 1,
+            versionName: "1.0.0",
+            apkPath: "/sample-app-v1.apk",
+            sha256: v1Info.fileSha256,
+            size: v1Info.fileSize,
+            minSdkVersion: 29,
+            targetSdkVersion: 36,
+            maxSdkVersion: nil,
+            signerSha256s: [signerA],
+            nativeCode: [],
+            added: nil,
+            whatsNew: nil
+        )
+        await #expect(throws: APKInstallError.packageNameMismatch(expected: "com.wrong.pkg", actual: "studio.teleporter.fixtureapp")) {
+            _ = try await coordinator.installFDroidVersion(repo: repo, version: wrongPkgVersion, serial: "PIXEL123")
+        }
+
+        let wrongSignerVersion = FDroidPackageVersion(
+            packageName: "studio.teleporter.fixtureapp",
+            versionCode: 1,
+            versionName: "1.0.0",
+            apkPath: "/sample-app-v1.apk",
+            sha256: v1Info.fileSha256,
+            size: v1Info.fileSize,
+            minSdkVersion: 29,
+            targetSdkVersion: 36,
+            maxSdkVersion: nil,
+            signerSha256s: [otherSigner],
+            nativeCode: [],
+            added: nil,
+            whatsNew: nil
+        )
+        await #expect(throws: APKInstallError.signerMismatch(expected: otherSigner, actual: signerA)) {
+            _ = try await coordinator.installFDroidVersion(repo: repo, version: wrongSignerVersion, serial: "PIXEL123")
+        }
+        #expect(adbExec.commands.count == 1)
 
         // 3. Old Android device below minSdkVersion (29) is blocked before ADB is called.
         let oldPhone = AndroidDeviceProperties(
@@ -259,6 +299,32 @@ struct APKInstallerTests {
 
         let rel1 = GitRelease(id: "1", tagName: "v1.0.0", name: "v1.0.0", body: "", isDraft: false, isPrerelease: false, publishedAt: nil, htmlURL: nil, assets: [])
         let asset1 = GitReleaseAsset(id: "a1", name: "app-arm64-v8a.apk", size: v1Info.fileSize, downloadURL: url1, sha256Digest: v1Info.fileSha256)
+
+        // 0. Unpinned first-install colliding with an existing Play-signed app is caught via installedPackageLookup
+        // BEFORE TOFU or ADB runs, and carries the discovered packageName for Uninstall & Reinstall recovery.
+        let playCollision = InstalledPackageInfo(
+            packageName: "studio.teleporter.fixtureapp",
+            versionCode: 1,
+            versionName: "1.0.0",
+            installerPackageName: "com.android.vending",
+            signerSha256s: [signerB]
+        )
+        do {
+            _ = try await coordinator.installGitReleaseAsset(
+                app: trackedConfig,
+                release: rel1,
+                asset: asset1,
+                serial: "PIXEL123",
+                installedPackageLookup: { pkg in pkg == playCollision.packageName ? playCollision : nil },
+                confirmTOFU: { _ in Issue.record("TOFU should not prompt on installed signer mismatch"); return true }
+            )
+            Issue.record("Expected installedSignerMismatch")
+        } catch let err as APKInstallError {
+            #expect(err == .installedSignerMismatch(packageName: "studio.teleporter.fixtureapp", installed: [signerB], actual: signerA))
+            let diag = ErrorDiagnosticMapper.map(err)
+            #expect(diag.recoveryAction == .uninstallAndReinstall(packageName: "studio.teleporter.fixtureapp"))
+        }
+        #expect(adbExec.commands.isEmpty)
 
         // 1. User rejects TOFU confirmation -> throws .tofuRejected and never calls ADB.
         await #expect(throws: APKInstallError.tofuRejected) {

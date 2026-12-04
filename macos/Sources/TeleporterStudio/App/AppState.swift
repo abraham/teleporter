@@ -57,7 +57,13 @@ final class AppState {
     }
     var resolvedADBPath: String?
     var connectedDevices: [ADBDevice] = []
-    var selectedDeviceSerial: String?
+    var selectedDeviceSerial: String? {
+        didSet {
+            if oldValue != selectedDeviceSerial {
+                Task { await refreshSelectedDeviceDetails() }
+            }
+        }
+    }
     var deviceProperties: AndroidDeviceProperties?
     var installedPackages: [String: InstalledPackageInfo] = [:]
     var isLoadingDevice = false
@@ -94,6 +100,7 @@ final class AppState {
     var errorMessage: String?
     var activeDiagnostic: ErrorDiagnostic?
     var showingUSBOnboarding = false
+    var pendingUninstallPackage: String?
     var activeInstallStages: [String: APKInstallStage] = [:]
     var pendingTOFURequest: PendingTOFURequest?
     private var pendingReinstallAction: (() async -> Void)?
@@ -258,7 +265,12 @@ final class AppState {
             if let current = selectedFDroidVersionSha256, versions.contains(where: { $0.sha256 == current }) {
                 return
             }
-            selectedFDroidVersionSha256 = versions.first?.sha256
+            let best = FDroidVersionSelector.bestCompatible(
+                from: versions,
+                for: deviceProperties,
+                matchingInstalled: installedPackages[app.packageName]
+            ) ?? FDroidVersionSelector.bestCompatible(from: versions, for: deviceProperties)
+            selectedFDroidVersionSha256 = (best ?? versions.first)?.sha256
         } catch {
             selectedFDroidAppVersions = []
         }
@@ -272,6 +284,51 @@ final class AppState {
         let cleanBase = repo.config.url.hasSuffix("/") ? String(repo.config.url.dropLast()) : repo.config.url
         let cleanPath = iconPath.hasPrefix("/") ? iconPath : "/\(iconPath)"
         return URL(string: cleanBase + cleanPath)
+    }
+
+    func toggleFDroidRepo(id: String, enabled: Bool) {
+        guard var config = fdroidRepos.first(where: { $0.id == id })?.config else { return }
+        config.enabled = enabled
+        do {
+            try store.upsertFDroidRepo(config)
+            reloadAllFromStore()
+        } catch {
+            errorMessage = "Failed to update F-Droid repository: \(error.localizedDescription)"
+        }
+    }
+
+    func addFDroidRepo(name: String, url: String, fingerprint: String) throws {
+        let trimmedURL = url.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmedURL.hasPrefix("https://"), URL(string: trimmedURL) != nil else {
+            throw FDroidError.invalidRepositoryURL(trimmedURL)
+        }
+        guard let normalizedFP = try FingerprintValidator.validateOptional(fingerprint) else {
+            throw GitRepoOnboardingError.invalidExpectedFingerprint(fingerprint)
+        }
+        let cleanName = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let id = "fdroid-\(UUID().uuidString.prefix(8).lowercased())"
+        let config = FDroidRepoConfig(
+            id: id,
+            name: cleanName.isEmpty ? (URL(string: trimmedURL)?.host ?? "Custom F-Droid Repo") : cleanName,
+            url: trimmedURL,
+            fingerprintSha256: normalizedFP,
+            enabled: true,
+            priority: fdroidRepos.count
+        )
+        try store.upsertFDroidRepo(config)
+        reloadAllFromStore()
+    }
+
+    func deleteFDroidRepo(id: String) {
+        do {
+            try store.deleteFDroidRepo(id: id)
+            if selectedFDroidRepoId == id {
+                selectedFDroidRepoId = nil
+            }
+            reloadAllFromStore()
+        } catch {
+            errorMessage = "Failed to remove F-Droid repository: \(error.localizedDescription)"
+        }
     }
 
     func syncFDroidRepos() async {
@@ -519,7 +576,7 @@ final class AppState {
         activeDiagnostic = nil
         statusMessage = "Installing \(app.config.displayName)…"
         let coordinator = makeInstallCoordinator()
-        let installed = app.config.pinnedPackageName.flatMap { installedPackages[$0] }
+        let installedSnapshot = installedPackages
 
         do {
             let inspection = try await coordinator.installGitReleaseAsset(
@@ -528,7 +585,8 @@ final class AppState {
                 asset: asset,
                 serial: device.serial,
                 deviceProperties: deviceProperties,
-                installedPackage: installed,
+                installedPackage: app.config.pinnedPackageName.flatMap { installedSnapshot[$0] },
+                installedPackageLookup: { pkg in installedSnapshot[pkg] },
                 onStage: { [weak self] stage in
                     Task { @MainActor [weak self] in
                         self?.activeInstallStages[key] = stage

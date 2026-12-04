@@ -214,7 +214,7 @@ struct FDroidAppDetailView: View {
                 HStack(spacing: 8) {
                     if installed != nil {
                         Button("Uninstall", role: .destructive) {
-                            Task { await state.uninstallPackage(app.packageName) }
+                            state.pendingUninstallPackage = app.packageName
                         }
                         .disabled(state.selectedDevice?.state.isReady != true || state.activeInstallStages[app.id] != nil)
                     }
@@ -235,9 +235,11 @@ struct FDroidAppDetailView: View {
                 if let stage = state.activeInstallStages[app.id] {
                     InstallStageProgressView(stage: stage)
                 } else if state.selectedDevice?.state.isReady != true {
-                    Text("Connect device to install")
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
+                    Button("Connect device to install…") {
+                        state.showingUSBOnboarding = true
+                    }
+                    .buttonStyle(.link)
+                    .font(.caption2)
                 }
             }
         }
@@ -255,7 +257,9 @@ struct FDroidAppDetailView: View {
                         ForEach(state.selectedFDroidAppVersions, id: \.sha256) { version in
                             let abiText = version.nativeCode.isEmpty ? "universal" : version.nativeCode.joined(separator: ", ")
                             let sizeText = ByteCountFormatter.string(fromByteCount: version.size, countStyle: .file)
-                            Text("v\(version.versionName) (code \(version.versionCode)) • \(abiText) • \(sizeText)")
+                            let compat = FDroidVersionSelector.evaluate(version, for: state.deviceProperties)
+                            let suffix = compat.isCompatible ? "" : " [Incompatible]"
+                            Text("v\(version.versionName) (code \(version.versionCode)) • \(abiText) • \(sizeText)\(suffix)")
                                 .tag(Optional(version.sha256))
                         }
                     }

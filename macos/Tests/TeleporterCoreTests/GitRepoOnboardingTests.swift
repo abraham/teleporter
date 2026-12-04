@@ -95,6 +95,28 @@ struct GitRepoOnboardingTests {
                 expectedCertFingerprint: "not-a-sha256"
             )
         }
+
+        // Flavor + ABI regex suggestion & version-generalized fallback.
+        let fossAssets = [
+            GitReleaseAsset(id: "1", name: "app-v2.3.4-foss-arm64-v8a.apk", size: 10, downloadURL: url),
+            GitReleaseAsset(id: "2", name: "app-v2.3.4-play-arm64-v8a.apk", size: 10, downloadURL: url),
+        ]
+        #expect(GitRepoOnboardingService.suggestedRegex(for: fossAssets[0], among: fossAssets) == #".*foss.*arm64-v8a.*\.apk$"#)
+
+        let versionedAssets = [
+            GitReleaseAsset(id: "1", name: "coolapp-v1.2.3-lite.apk", size: 10, downloadURL: url),
+            GitReleaseAsset(id: "2", name: "coolapp-v1.2.3-pro.apk", size: 10, downloadURL: url),
+        ]
+        #expect(GitRepoOnboardingService.suggestedRegex(for: versionedAssets[0], among: versionedAssets) == #"^coolapp-.*-lite\.apk$"#)
+
+        // Non-GitHub provider returns structured unsupportedProvider error in v1.
+        await #expect(throws: GitRepoOnboardingError.unsupportedProvider(.gitlab)) {
+            _ = try await service.preview(
+                input: "https://gitlab.com/org/app",
+                includePrereleases: false,
+                supportedABIs: ["arm64-v8a"]
+            )
+        }
     }
 
     @Test("TOFUVerifier requires confirmation on unpinned first install, verifies matching pre-pinned certs, and blocks signer changes")

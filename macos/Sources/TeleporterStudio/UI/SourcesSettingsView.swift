@@ -4,6 +4,7 @@ import TeleporterCore
 struct SourcesSettingsView: View {
     @Bindable var state: AppState
     @LocalState private var githubTokenInput = ""
+    @LocalState private var showingAddFDroidRepo = false
 
     var body: some View {
         ScrollView {
@@ -13,19 +14,34 @@ struct SourcesSettingsView: View {
                         ForEach(state.fdroidRepos) { repo in
                             VStack(alignment: .leading, spacing: 4) {
                                 HStack {
-                                    Text(repo.config.name)
-                                        .font(.headline)
+                                    Toggle(
+                                        repo.config.name,
+                                        isOn: Binding(
+                                            get: { repo.config.enabled },
+                                            set: { state.toggleFDroidRepo(id: repo.id, enabled: $0) }
+                                        )
+                                    )
+                                    .font(.headline)
+
                                     Spacer()
+
                                     if let synced = repo.lastSyncedAt {
                                         Text("Synced \(synced)")
                                             .font(.caption2)
                                             .foregroundStyle(.secondary)
                                     }
+
+                                    if repo.id != AppState.officialFDroidRepo.id {
+                                        Button("Remove", role: .destructive) {
+                                            state.deleteFDroidRepo(id: repo.id)
+                                        }
+                                        .controlSize(.small)
+                                    }
                                 }
                                 Text(repo.config.url)
                                     .font(.caption.monospaced())
                                     .foregroundStyle(.secondary)
-                                Text("Pinned SHA-256: \(repo.config.fingerprintSha256)")
+                                Text("Pinned SHA-256: \(FingerprintValidator.formatColonSeparated(repo.config.fingerprintSha256))")
                                     .font(.caption2.monospaced())
                                     .foregroundStyle(.secondary)
                                     .textSelection(.enabled)
@@ -34,13 +50,22 @@ struct SourcesSettingsView: View {
                             Divider()
                         }
 
-                        Button("Sync All F-Droid Repositories") {
-                            Task { await state.syncFDroidRepos() }
+                        HStack {
+                            Button("Sync All F-Droid Repositories") {
+                                Task { await state.syncFDroidRepos() }
+                            }
+                            .disabled(state.isSyncingFDroid)
+
+                            Button("Add F-Droid Repo…") {
+                                showingAddFDroidRepo = true
+                            }
                         }
-                        .disabled(state.isSyncingFDroid)
                     }
                     .padding(6)
                     .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .sheet(isPresented: $showingAddFDroidRepo) {
+                    AddFDroidRepoSheet(state: state)
                 }
 
                 GroupBox("GitHub Personal Access Token (Optional)") {
@@ -85,5 +110,54 @@ struct SourcesSettingsView: View {
             }
             .padding(20)
         }
+    }
+}
+
+private struct AddFDroidRepoSheet: View {
+    @Bindable var state: AppState
+    @Environment(\.dismiss) private var dismiss
+
+    @LocalState private var name = ""
+    @LocalState private var url = ""
+    @LocalState private var fingerprint = ""
+    @LocalState private var errorText: String?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("Add F-Droid Repository")
+                .font(.title3.bold())
+
+            Form {
+                TextField("Name (e.g. IzzyOnDroid)", text: $name)
+                TextField("HTTPS Repository URL", text: $url)
+                TextField("Pinned Signing Certificate SHA-256 (64 hex chars)", text: $fingerprint)
+            }
+            .formStyle(.grouped)
+
+            if let errorText {
+                Text(errorText)
+                    .font(.caption)
+                    .foregroundStyle(.red)
+            }
+
+            HStack {
+                Spacer()
+                Button("Cancel") { dismiss() }
+                    .keyboardShortcut(.cancelAction)
+                Button("Add Repository") {
+                    do {
+                        try state.addFDroidRepo(name: name, url: url, fingerprint: fingerprint)
+                        dismiss()
+                    } catch {
+                        errorText = "\(error)"
+                    }
+                }
+                .buttonStyle(.borderedProminent)
+                .keyboardShortcut(.defaultAction)
+                .disabled(url.trimmingCharacters(in: .whitespaces).isEmpty || fingerprint.trimmingCharacters(in: .whitespaces).isEmpty)
+            }
+        }
+        .padding(20)
+        .frame(width: 500)
     }
 }

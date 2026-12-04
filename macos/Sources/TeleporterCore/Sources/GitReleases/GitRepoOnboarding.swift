@@ -212,12 +212,12 @@ public struct GitRepoOnboardingService: Sendable {
             }
         }
 
-        // Fallback: replace version numbers (`v1.2.3`, `1.2.3-beta.1`) with `.*`.
+        // Fallback: replace version numbers (`v1.2.3`, `1.2.3-beta.1`) with `.*`, preserving flavor suffixes like `-lite`.
         let stem = name.hasSuffix(".apk") ? String(name.dropLast(4)) : name
         let generalized = stem.replacingOccurrences(
-            of: #"v?\d+(\.\d+)+([+-][A-Za-z0-9._-]+)?"#,
+            of: #"v?\d+(\.\d+)+(-(alpha|beta|rc|dev|pre)[A-Za-z0-9.]*)?"#,
             with: "VERSION_PLACEHOLDER",
-            options: .regularExpression
+            options: [.regularExpression, .caseInsensitive]
         )
         let escaped = NSRegularExpression.escapedPattern(for: generalized)
             .replacingOccurrences(of: "VERSION_PLACEHOLDER", with: ".*")

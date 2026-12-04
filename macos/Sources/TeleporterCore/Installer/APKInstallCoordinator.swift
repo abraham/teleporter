@@ -20,7 +20,7 @@ public enum APKInstallError: Error, Equatable, Sendable {
     case inspectionFailed(APKInspectionError)
     case packageNameMismatch(expected: String, actual: String)
     case signerMismatch(expected: String, actual: String)
-    case installedSignerMismatch(installed: [String], actual: String)
+    case installedSignerMismatch(packageName: String, installed: [String], actual: String)
     case abiIncompatible(deviceABIs: [String], apkABIs: [String])
     case sdkIncompatible(deviceSDK: Int, minSDK: Int)
     case tofuRejected
@@ -74,15 +74,18 @@ public struct APKInstallCoordinator: Sendable {
     private let downloadManager: APKDownloadManager
     private let adbClient: ADBClient
     private let catalogStore: CatalogStore
+    private let maxCacheBytes: Int64
 
     public init(
         downloadManager: APKDownloadManager,
         adbClient: ADBClient,
-        catalogStore: CatalogStore
+        catalogStore: CatalogStore,
+        maxCacheBytes: Int64 = 512 * 1024 * 1024
     ) {
         self.downloadManager = downloadManager
         self.adbClient = adbClient
         self.catalogStore = catalogStore
+        self.maxCacheBytes = maxCacheBytes
     }
 
     public func installFDroidVersion(
@@ -128,9 +131,10 @@ public struct APKInstallCoordinator: Sendable {
 
         try verifyInstalledSignerCompatibility(apk: inspection, installed: installedPackage)
 
-        // 4. Execute `adb install -r`.
+        // 4. Execute `adb install -r` and prune old cached APKs.
         onStage(.installing)
         try await runADBInstall(serial: serial, apkURL: localAPK)
+        try? await downloadManager.pruneCache(maxBytes: maxCacheBytes)
 
         onStage(.completed(
             packageName: inspection.manifest.packageName,
@@ -147,6 +151,7 @@ public struct APKInstallCoordinator: Sendable {
         serial: String,
         deviceProperties: AndroidDeviceProperties? = nil,
         installedPackage: InstalledPackageInfo? = nil,
+        installedPackageLookup: (@Sendable (String) -> InstalledPackageInfo?)? = nil,
         onStage: @escaping @Sendable (APKInstallStage) -> Void = { _ in },
         confirmTOFU: @escaping @Sendable (TOFUPinDecision) async -> Bool
     ) async throws -> APKInspectionResult {
@@ -162,16 +167,19 @@ public struct APKInstallCoordinator: Sendable {
         let inspection = try inspectAPK(at: localAPK)
         try verifyDeviceCompatibility(apk: inspection, device: deviceProperties)
 
+        // Resolve currently installed package using the inspected packageName even on unpinned first installs.
+        let resolvedInstalled = installedPackage ?? installedPackageLookup?(inspection.manifest.packageName)
+
         // 3. Evaluate TOFU / pre-pinned / installed signer policy.
         let decision: TOFUPinDecision
         do {
             decision = try TOFUVerifier.evaluateBeforeInstall(
                 apk: inspection,
                 trackedApp: app,
-                installedPackage: installedPackage
+                installedPackage: resolvedInstalled
             )
         } catch let tofuErr as TOFUVerificationError {
-            throw mapTOFUError(tofuErr)
+            throw mapTOFUError(tofuErr, packageName: inspection.manifest.packageName)
         }
 
         if case let .requiresTOFUConfirmation(pkg, vName, vCode, signer, scheme) = decision {
@@ -188,9 +196,10 @@ public struct APKInstallCoordinator: Sendable {
             }
         }
 
-        // 4. Execute `adb install -r`.
+        // 4. Execute `adb install -r` and prune old cached APKs.
         onStage(.installing)
         try await runADBInstall(serial: serial, apkURL: localAPK)
+        try? await downloadManager.pruneCache(maxBytes: maxCacheBytes)
 
         // 5. Persist TOFU pin & installed tag/versionCode in SQLite.
         if let signer = inspection.primarySignerSha256 {
@@ -275,6 +284,7 @@ public struct APKInstallCoordinator: Sendable {
             || installed.pastSignerSha256s.contains(where: { apk.matchesSigner($0) })
         guard matches else {
             throw APKInstallError.installedSignerMismatch(
+                packageName: apk.manifest.packageName,
                 installed: installed.signerSha256s,
                 actual: apk.primarySignerSha256 ?? "none"
             )
@@ -289,7 +299,7 @@ public struct APKInstallCoordinator: Sendable {
         }
     }
 
-    private func mapTOFUError(_ err: TOFUVerificationError) -> APKInstallError {
+    private func mapTOFUError(_ err: TOFUVerificationError, packageName: String) -> APKInstallError {
         switch err {
         case .missingAPKSigner:
             return .inspectionFailed(.signatureError(.noSigners))
@@ -298,7 +308,7 @@ public struct APKInstallCoordinator: Sendable {
         case let .pinnedSignerMismatch(expected, actual):
             return .signerMismatch(expected: expected, actual: actual)
         case let .installedSignerMismatch(installed, actual):
-            return .installedSignerMismatch(installed: installed, actual: actual)
+            return .installedSignerMismatch(packageName: packageName, installed: installed, actual: actual)
         case .versionNotNewer:
             return .adbError(.installFailed(code: .versionDowngrade, rawOutput: "Version is not newer"))
         }
