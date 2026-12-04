@@ -211,13 +211,30 @@ struct FDroidAppDetailView: View {
             Spacer()
 
             VStack(alignment: .trailing, spacing: 6) {
-                Button(installed == nil ? "Install via USB" : "Update via USB") {
-                    state.statusMessage = "Install pipeline will be wired next in Phase 2."
-                }
-                .buttonStyle(.borderedProminent)
-                .disabled(state.selectedDevice?.state.isReady != true || selectedVersion == nil)
+                HStack(spacing: 8) {
+                    if installed != nil {
+                        Button("Uninstall", role: .destructive) {
+                            Task { await state.uninstallPackage(app.packageName) }
+                        }
+                        .disabled(state.selectedDevice?.state.isReady != true || state.activeInstallStages[app.id] != nil)
+                    }
 
-                if state.selectedDevice?.state.isReady != true {
+                    Button(installed == nil ? "Install via USB" : "Update via USB") {
+                        if let version = selectedVersion {
+                            Task { await state.installFDroidApp(app: app, version: version) }
+                        }
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(
+                        state.selectedDevice?.state.isReady != true
+                            || selectedVersion == nil
+                            || state.activeInstallStages[app.id] != nil
+                    )
+                }
+
+                if let stage = state.activeInstallStages[app.id] {
+                    InstallStageProgressView(stage: stage)
+                } else if state.selectedDevice?.state.isReady != true {
                     Text("Connect device to install")
                         .font(.caption2)
                         .foregroundStyle(.secondary)

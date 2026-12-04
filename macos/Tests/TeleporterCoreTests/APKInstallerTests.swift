@@ -1,0 +1,324 @@
+import CryptoKit
+import Foundation
+import Testing
+@testable import TeleporterCore
+
+private final class MockAPKDownloader: APKStreamingDownloader, @unchecked Sendable {
+    private let fileByURL: [URL: Data]
+    private(set) var downloadCount = 0
+
+    init(fileByURL: [URL: Data]) {
+        self.fileByURL = fileByURL
+    }
+
+    func download(
+        from url: URL,
+        to destinationURL: URL,
+        onProgress: @escaping @Sendable (APKDownloadProgress) -> Void
+    ) async throws -> String {
+        downloadCount += 1
+        guard let data = fileByURL[url] else {
+            throw APKDownloadError.httpError(url: url.absoluteString, statusCode: 404)
+        }
+        let total = Int64(data.count)
+        let mid = total / 2
+        onProgress(APKDownloadProgress(bytesWritten: mid, totalBytes: total))
+        try data.write(to: destinationURL, options: [.atomic])
+        onProgress(APKDownloadProgress(bytesWritten: total, totalBytes: total))
+        return SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+    }
+}
+
+private final class RecordingADBExecutor: ADBExecuting, @unchecked Sendable {
+    private let response: ([String]) -> ADBProcessResult
+    private(set) var commands: [[String]] = []
+
+    init(response: @escaping ([String]) -> ADBProcessResult = { _ in
+        ADBProcessResult(exitCode: 0, stdout: "Performing Streamed Install\nSuccess\n")
+    }) {
+        self.response = response
+    }
+
+    func run(arguments: [String]) async throws -> ADBProcessResult {
+        commands.append(arguments)
+        return response(arguments)
+    }
+}
+
+@Suite("APK Download Manager & Install Coordinator")
+struct APKInstallerTests {
+    private static var fixturesDir: URL {
+        URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .appendingPathComponent("shared/fixtures")
+    }
+
+    private func loadAPK(_ name: String) throws -> (Data, APKInspectionResult) {
+        let url = Self.fixturesDir.appendingPathComponent("apks/\(name)")
+        let data = try Data(contentsOf: url)
+        let inspection = try APKInspector.inspect(data: data)
+        return (data, inspection)
+    }
+
+    @Test("APKDownloadManager verifies SHA-256, reports progress, reuses cache, rejects mismatch, and prunes")
+    func downloadManagerLifecycle() async throws {
+        let cacheDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("teleporter-apk-cache-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: cacheDir) }
+
+        let (v1Data, v1Info) = try loadAPK("sample-app-v1.apk")
+        let (v2Data, v2Info) = try loadAPK("sample-app-v2.apk")
+        let url1 = URL(string: "https://fixtures.teleporter.studio/v1.apk")!
+        let url2 = URL(string: "https://fixtures.teleporter.studio/v2.apk")!
+
+        let downloader = MockAPKDownloader(fileByURL: [url1: v1Data, url2: v2Data])
+        let manager = APKDownloadManager(cacheDirectory: cacheDir, downloader: downloader)
+
+        final class ProgressBox: @unchecked Sendable {
+            var fractions: [Double] = []
+        }
+        let box = ProgressBox()
+
+        let path1 = try await manager.downloadAPK(from: url1, expectedSha256: v1Info.fileSha256) { p in
+            if let f = p.fractionCompleted { box.fractions.append(f) }
+        }
+        #expect(FileManager.default.fileExists(atPath: path1.path))
+        #expect(box.fractions.last == 1.0)
+        #expect(downloader.downloadCount == 1)
+
+        // Second download with same expected SHA-256 reuses verified cache (no network hit).
+        let cachedPath = try await manager.downloadAPK(from: url1, expectedSha256: v1Info.fileSha256)
+        #expect(cachedPath == path1)
+        #expect(downloader.downloadCount == 1)
+
+        // Mismatched SHA-256 fails and leaves no .part file behind.
+        let wrongSha = String(repeating: "0", count: 64)
+        await #expect(throws: APKDownloadError.checksumMismatch(expected: wrongSha, actual: v2Info.fileSha256)) {
+            _ = try await manager.downloadAPK(from: url2, expectedSha256: wrongSha)
+        }
+        let entries = try FileManager.default.contentsOfDirectory(atPath: cacheDir.path)
+        #expect(!entries.contains(where: { $0.hasSuffix(".part") }))
+
+        // Download v2, then prune cache to smaller than 2 APKs -> evicts older v1.
+        try await Task.sleep(for: .milliseconds(20))
+        _ = try await manager.downloadAPK(from: url2, expectedSha256: v2Info.fileSha256)
+        try await manager.pruneCache(maxBytes: v2Info.fileSize + 512)
+        let afterPrune = try FileManager.default.contentsOfDirectory(atPath: cacheDir.path)
+        #expect(afterPrune == ["\(v2Info.fileSha256).apk"])
+    }
+
+    @Test("APKInstallCoordinator verifies F-Droid SHA-256, signer, SDK compatibility, and executes adb install -r")
+    func installFDroidPipelineAndGuards() async throws {
+        let cacheDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("teleporter-fdroid-install-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: cacheDir) }
+
+        let (v1Data, v1Info) = try loadAPK("sample-app-v1.apk")
+        let signerA = try #require(v1Info.primarySignerSha256)
+        let otherSigner = String(repeating: "F", count: 64)
+
+        let apkURL = URL(string: "https://fixtures.teleporter.studio/fdroid/repo/sample-app-v1.apk")!
+        let downloader = MockAPKDownloader(fileByURL: [apkURL: v1Data])
+        let manager = APKDownloadManager(cacheDirectory: cacheDir, downloader: downloader)
+        let adbExec = RecordingADBExecutor()
+        let db = try AppDatabase.inMemory()
+        let store = CatalogStore(database: db)
+
+        let coordinator = APKInstallCoordinator(
+            downloadManager: manager,
+            adbClient: ADBClient(executor: adbExec),
+            catalogStore: store
+        )
+
+        let repo = FDroidRepoConfig(
+            id: "fixture",
+            name: "Fixture",
+            url: "https://fixtures.teleporter.studio/fdroid/repo",
+            fingerprintSha256: String(repeating: "A", count: 64)
+        )
+        let version = FDroidPackageVersion(
+            packageName: "studio.teleporter.fixtureapp",
+            versionCode: 1,
+            versionName: "1.0.0",
+            apkPath: "/sample-app-v1.apk",
+            sha256: v1Info.fileSha256,
+            size: v1Info.fileSize,
+            minSdkVersion: 29,
+            targetSdkVersion: 36,
+            maxSdkVersion: nil,
+            signerSha256s: [signerA],
+            nativeCode: ["arm64-v8a"],
+            added: nil,
+            whatsNew: nil
+        )
+        let pixelProps = AndroidDeviceProperties(
+            manufacturer: "Google",
+            model: "Pixel 11 Pro XL",
+            device: "kodiak",
+            androidRelease: "17",
+            sdkInt: 37,
+            supportedABIs: ["arm64-v8a"],
+            supported32BitABIs: []
+        )
+
+        // 1. Happy path executes `adb -s <serial> install -r <path>`
+        let installedResult = try await coordinator.installFDroidVersion(
+            repo: repo,
+            version: version,
+            serial: "PIXEL123",
+            deviceProperties: pixelProps
+        )
+        #expect(installedResult.manifest.versionCode == 1)
+        #expect(adbExec.commands.count == 1)
+        #expect(adbExec.commands[0].prefix(4) == ["-s", "PIXEL123", "install", "-r"])
+
+        // 2. Installed Play Store app with different signer is blocked before ADB is called.
+        let playInstalled = InstalledPackageInfo(
+            packageName: "studio.teleporter.fixtureapp",
+            versionCode: 1,
+            versionName: "1.0.0",
+            installerPackageName: "com.android.vending",
+            signerSha256s: [otherSigner]
+        )
+        await #expect(throws: APKInstallError.installedSignerMismatch(installed: [otherSigner], actual: signerA)) {
+            _ = try await coordinator.installFDroidVersion(
+                repo: repo,
+                version: version,
+                serial: "PIXEL123",
+                deviceProperties: pixelProps,
+                installedPackage: playInstalled
+            )
+        }
+        #expect(adbExec.commands.count == 1) // ADB was NOT called
+
+        // 3. Old Android device below minSdkVersion (29) is blocked before ADB is called.
+        let oldPhone = AndroidDeviceProperties(
+            manufacturer: "Old",
+            model: "Legacy",
+            device: "old",
+            androidRelease: "9",
+            sdkInt: 28,
+            supportedABIs: ["arm64-v8a"],
+            supported32BitABIs: ["armeabi-v7a"]
+        )
+        await #expect(throws: APKInstallError.sdkIncompatible(deviceSDK: 28, minSDK: 29)) {
+            _ = try await coordinator.installFDroidVersion(
+                repo: repo,
+                version: version,
+                serial: "OLD123",
+                deviceProperties: oldPhone
+            )
+        }
+        #expect(adbExec.commands.count == 1)
+
+        // 4. Uninstall executes `adb -s <serial> uninstall <pkg>`.
+        try await coordinator.uninstallPackage(serial: "PIXEL123", packageName: "studio.teleporter.fixtureapp")
+        #expect(adbExec.commands.last == ["-s", "PIXEL123", "uninstall", "studio.teleporter.fixtureapp"])
+    }
+
+    @Test("APKInstallCoordinator handles GitHub TOFU rejection, approval + SQLite pin, auto-verified upgrade, and compromised signer block")
+    func installGitReleaseTOFUAndPinning() async throws {
+        let cacheDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("teleporter-git-install-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: cacheDir) }
+
+        let (v1Data, v1Info) = try loadAPK("sample-app-v1.apk")
+        let (v2Data, v2Info) = try loadAPK("sample-app-v2.apk")
+        let (v3Data, v3Info) = try loadAPK("sample-app-v3-wrong-signer.apk")
+        let signerA = try #require(v1Info.primarySignerSha256)
+        let signerB = try #require(v3Info.primarySignerSha256)
+
+        let url1 = URL(string: "https://github.com/teleporter-studio/fixture-app/releases/download/v1.0.0/app.apk")!
+        let url2 = URL(string: "https://github.com/teleporter-studio/fixture-app/releases/download/v1.1.0/app.apk")!
+        let url3 = URL(string: "https://github.com/teleporter-studio/fixture-app/releases/download/v2.0.0/app.apk")!
+
+        let downloader = MockAPKDownloader(fileByURL: [url1: v1Data, url2: v2Data, url3: v3Data])
+        let manager = APKDownloadManager(cacheDirectory: cacheDir, downloader: downloader)
+        let adbExec = RecordingADBExecutor()
+        let db = try AppDatabase.inMemory()
+        let store = CatalogStore(database: db)
+
+        let trackedConfig = GitReleaseAppConfig(
+            id: "gh-fixture",
+            provider: .github,
+            displayName: "Fixture App",
+            repoUrl: "https://github.com/teleporter-studio/fixture-app",
+            owner: "teleporter-studio",
+            repo: "fixture-app"
+        )
+        try store.upsertGitReleaseApp(trackedConfig)
+
+        let coordinator = APKInstallCoordinator(
+            downloadManager: manager,
+            adbClient: ADBClient(executor: adbExec),
+            catalogStore: store
+        )
+
+        let rel1 = GitRelease(id: "1", tagName: "v1.0.0", name: "v1.0.0", body: "", isDraft: false, isPrerelease: false, publishedAt: nil, htmlURL: nil, assets: [])
+        let asset1 = GitReleaseAsset(id: "a1", name: "app-arm64-v8a.apk", size: v1Info.fileSize, downloadURL: url1, sha256Digest: v1Info.fileSha256)
+
+        // 1. User rejects TOFU confirmation -> throws .tofuRejected and never calls ADB.
+        await #expect(throws: APKInstallError.tofuRejected) {
+            _ = try await coordinator.installGitReleaseAsset(
+                app: trackedConfig,
+                release: rel1,
+                asset: asset1,
+                serial: "PIXEL123",
+                confirmTOFU: { _ in false }
+            )
+        }
+        #expect(adbExec.commands.isEmpty)
+
+        // 2. User approves TOFU -> installs via ADB AND persists pin into SQLite.
+        _ = try await coordinator.installGitReleaseAsset(
+            app: trackedConfig,
+            release: rel1,
+            asset: asset1,
+            serial: "PIXEL123",
+            confirmTOFU: { _ in true }
+        )
+        #expect(adbExec.commands.count == 1)
+
+        let pinnedApp = try #require(try store.gitReleaseApp(id: "gh-fixture"))
+        #expect(pinnedApp.config.pinnedPackageName == "studio.teleporter.fixtureapp")
+        #expect(pinnedApp.config.pinnedSignerSha256 == signerA)
+        #expect(pinnedApp.config.lastInstalledTag == "v1.0.0")
+        #expect(pinnedApp.config.lastInstalledVersionCode == 1)
+
+        // 3. Subsequent v2 upgrade with same signer A skips TOFU prompt automatically.
+        let rel2 = GitRelease(id: "2", tagName: "v1.1.0", name: "v1.1.0", body: "", isDraft: false, isPrerelease: false, publishedAt: nil, htmlURL: nil, assets: [])
+        let asset2 = GitReleaseAsset(id: "a2", name: "app-arm64-v8a.apk", size: v2Info.fileSize, downloadURL: url2, sha256Digest: v2Info.fileSha256)
+
+        final class Counter: @unchecked Sendable { var tofuPrompted = false }
+        let counter = Counter()
+
+        _ = try await coordinator.installGitReleaseAsset(
+            app: pinnedApp.config,
+            release: rel2,
+            asset: asset2,
+            serial: "PIXEL123",
+            confirmTOFU: { _ in counter.tofuPrompted = true; return false }
+        )
+        #expect(!counter.tofuPrompted)
+        #expect(adbExec.commands.count == 2)
+        #expect(try store.gitReleaseApp(id: "gh-fixture")?.config.lastInstalledVersionCode == 2)
+
+        // 4. Compromised v3 signed with key B is blocked with .signerMismatch before ADB runs.
+        let rel3 = GitRelease(id: "3", tagName: "v2.0.0", name: "v2.0.0", body: "", isDraft: false, isPrerelease: false, publishedAt: nil, htmlURL: nil, assets: [])
+        let asset3 = GitReleaseAsset(id: "a3", name: "app-arm64-v8a.apk", size: v3Info.fileSize, downloadURL: url3, sha256Digest: v3Info.fileSha256)
+
+        await #expect(throws: APKInstallError.signerMismatch(expected: signerA, actual: signerB)) {
+            _ = try await coordinator.installGitReleaseAsset(
+                app: pinnedApp.config,
+                release: rel3,
+                asset: asset3,
+                serial: "PIXEL123",
+                confirmTOFU: { _ in true }
+            )
+        }
+        #expect(adbExec.commands.count == 2)
+    }
+}

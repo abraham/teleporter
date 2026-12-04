@@ -35,6 +35,18 @@ struct ContentView: View {
                 .background(.bar)
             }
         }
+        .sheet(item: $state.pendingTOFURequest) { request in
+            TOFUConfirmationSheet(
+                displayName: request.displayName,
+                packageName: request.packageName,
+                versionName: request.versionName,
+                versionCode: request.versionCode,
+                signerSha256: request.signerSha256,
+                signingSchemeVersion: request.signingSchemeVersion,
+                onApprove: { request.resolve(true) },
+                onCancel: { request.resolve(false) }
+            )
+        }
         .frame(minWidth: 960, minHeight: 620)
         .onAppear {
             state.startMonitoringDevices()

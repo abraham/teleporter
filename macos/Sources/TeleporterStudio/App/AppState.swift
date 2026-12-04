@@ -22,6 +22,17 @@ public enum SidebarSection: String, CaseIterable, Identifiable, Hashable {
     }
 }
 
+struct PendingTOFURequest: Identifiable {
+    let id = UUID()
+    let displayName: String
+    let packageName: String
+    let versionName: String
+    let versionCode: Int64
+    let signerSha256: String
+    let signingSchemeVersion: Int
+    let resolve: @MainActor (Bool) -> Void
+}
+
 @MainActor
 @Observable
 final class AppState {
@@ -81,6 +92,8 @@ final class AppState {
     // Status / Feedback
     var statusMessage: String?
     var errorMessage: String?
+    var activeInstallStages: [String: APKInstallStage] = [:]
+    var pendingTOFURequest: PendingTOFURequest?
 
     // Keychain PAT state (never holds token longer than needed)
     var hasGitHubToken = false
@@ -88,6 +101,7 @@ final class AppState {
     // Core services
     let store: CatalogStore
     let iconCache: IconCache
+    let downloadManager: APKDownloadManager
     private let fdroidClient = FDroidRepoClient()
     private let tokenStore = KeychainTokenStore()
     private var deviceTrackingTask: Task<Void, Never>?
@@ -120,7 +134,7 @@ final class AppState {
         let dbURL = appSupport.appendingPathComponent("catalog.sqlite")
 
         let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first!
-            .appendingPathComponent("studio.teleporter.app/icons", isDirectory: true)
+            .appendingPathComponent("studio.teleporter.app", isDirectory: true)
 
         let database: AppDatabase
         if let diskDB = try? AppDatabase.open(at: dbURL) {
@@ -130,7 +144,8 @@ final class AppState {
         }
 
         self.store = CatalogStore(database: database)
-        self.iconCache = IconCache(cacheDirectory: caches)
+        self.iconCache = IconCache(cacheDirectory: caches.appendingPathComponent("icons", isDirectory: true))
+        self.downloadManager = APKDownloadManager(cacheDirectory: caches.appendingPathComponent("apks", isDirectory: true))
 
         refreshADBPath()
         seedDefaultsIfNeeded()
@@ -406,6 +421,142 @@ final class AppState {
             reloadAllFromStore()
         } catch {
             errorMessage = "Failed to check \(stored.config.displayName): \(error)"
+        }
+    }
+
+    private func makeInstallCoordinator() -> APKInstallCoordinator {
+        let overridePath = adbOverridePath.isEmpty ? nil : adbOverridePath
+        let client = ADBClient(executor: ADBProcessRunner(overrideADBPath: overridePath), overrideADBPath: overridePath)
+        return APKInstallCoordinator(
+            downloadManager: downloadManager,
+            adbClient: client,
+            catalogStore: store
+        )
+    }
+
+    func installFDroidApp(app: StoredFDroidApp, version: FDroidPackageVersion) async {
+        guard let device = selectedDevice, device.state.isReady else {
+            errorMessage = "Connect an authorized Android device via USB first."
+            return
+        }
+        guard let repo = fdroidRepos.first(where: { $0.id == app.repoId })?.config else {
+            errorMessage = "Repository metadata not found for \(app.name)."
+            return
+        }
+
+        let key = app.id
+        errorMessage = nil
+        statusMessage = "Installing \(app.name)…"
+        let coordinator = makeInstallCoordinator()
+
+        do {
+            let inspection = try await coordinator.installFDroidVersion(
+                repo: repo,
+                version: version,
+                serial: device.serial,
+                deviceProperties: deviceProperties,
+                installedPackage: installedPackages[app.packageName],
+                onStage: { [weak self] stage in
+                    Task { @MainActor [weak self] in
+                        self?.activeInstallStages[key] = stage
+                    }
+                }
+            )
+            statusMessage = "Installed \(app.name) v\(inspection.manifest.versionName ?? version.versionName)."
+            await refreshSelectedDeviceDetails()
+        } catch let err as APKInstallError {
+            errorMessage = err.userFriendlyMessage
+            statusMessage = nil
+        } catch {
+            errorMessage = "Install failed: \(error.localizedDescription)"
+            statusMessage = nil
+        }
+        activeInstallStages.removeValue(forKey: key)
+    }
+
+    func installGitReleaseApp(app: StoredGitReleaseApp, release: GitRelease, asset: GitReleaseAsset) async {
+        guard let device = selectedDevice, device.state.isReady else {
+            errorMessage = "Connect an authorized Android device via USB first."
+            return
+        }
+
+        let key = app.id
+        errorMessage = nil
+        statusMessage = "Installing \(app.config.displayName)…"
+        let coordinator = makeInstallCoordinator()
+        let installed = app.config.pinnedPackageName.flatMap { installedPackages[$0] }
+
+        do {
+            let inspection = try await coordinator.installGitReleaseAsset(
+                app: app.config,
+                release: release,
+                asset: asset,
+                serial: device.serial,
+                deviceProperties: deviceProperties,
+                installedPackage: installed,
+                onStage: { [weak self] stage in
+                    Task { @MainActor [weak self] in
+                        self?.activeInstallStages[key] = stage
+                    }
+                },
+                confirmTOFU: { [weak self] decision in
+                    guard let self else { return false }
+                    return await self.requestTOFUApproval(displayName: app.config.displayName, decision: decision)
+                }
+            )
+            reloadAllFromStore()
+            statusMessage = "Installed \(app.config.displayName) v\(inspection.manifest.versionName ?? release.tagName)."
+            await refreshSelectedDeviceDetails()
+        } catch let err as APKInstallError {
+            if err != .tofuRejected {
+                errorMessage = err.userFriendlyMessage
+            }
+            statusMessage = nil
+        } catch {
+            errorMessage = "Install failed: \(error.localizedDescription)"
+            statusMessage = nil
+        }
+        activeInstallStages.removeValue(forKey: key)
+    }
+
+    func uninstallPackage(_ packageName: String) async {
+        guard let device = selectedDevice, device.state.isReady else {
+            errorMessage = "Connect an authorized Android device via USB first."
+            return
+        }
+        errorMessage = nil
+        statusMessage = "Uninstalling \(packageName)…"
+        let coordinator = makeInstallCoordinator()
+        do {
+            try await coordinator.uninstallPackage(serial: device.serial, packageName: packageName)
+            statusMessage = "Uninstalled \(packageName)."
+            await refreshSelectedDeviceDetails()
+        } catch let err as APKInstallError {
+            errorMessage = err.userFriendlyMessage
+            statusMessage = nil
+        } catch {
+            errorMessage = "Uninstall failed: \(error.localizedDescription)"
+            statusMessage = nil
+        }
+    }
+
+    private func requestTOFUApproval(displayName: String, decision: TOFUPinDecision) async -> Bool {
+        guard case let .requiresTOFUConfirmation(pkg, vName, vCode, signer, scheme) = decision else {
+            return true
+        }
+        return await withCheckedContinuation { continuation in
+            pendingTOFURequest = PendingTOFURequest(
+                displayName: displayName,
+                packageName: pkg,
+                versionName: vName,
+                versionCode: vCode,
+                signerSha256: signer,
+                signingSchemeVersion: scheme,
+                resolve: { [weak self] approved in
+                    self?.pendingTOFURequest = nil
+                    continuation.resume(returning: approved)
+                }
+            )
         }
     }
 

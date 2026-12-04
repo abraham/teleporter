@@ -219,14 +219,28 @@ struct GitAppDetailView: View {
                     Button("Check Release") {
                         Task { await state.refreshGitRepo(id: app.id) }
                     }
+                    if let pkg = app.config.pinnedPackageName, installed != nil {
+                        Button("Uninstall", role: .destructive) {
+                            Task { await state.uninstallPackage(pkg) }
+                        }
+                        .disabled(state.selectedDevice?.state.isReady != true || state.activeInstallStages[app.id] != nil)
+                    }
                     Button(installed == nil ? "Install APK" : "Update APK") {
-                        state.statusMessage = "Install pipeline will be wired next in Phase 2."
+                        if let release = app.latestRelease, let asset = selectedAsset {
+                            Task { await state.installGitReleaseApp(app: app, release: release, asset: asset) }
+                        }
                     }
                     .buttonStyle(.borderedProminent)
-                    .disabled(state.selectedDevice?.state.isReady != true || selectedAsset == nil)
+                    .disabled(
+                        state.selectedDevice?.state.isReady != true
+                            || selectedAsset == nil
+                            || state.activeInstallStages[app.id] != nil
+                    )
                 }
 
-                if state.selectedDevice?.state.isReady != true {
+                if let stage = state.activeInstallStages[app.id] {
+                    InstallStageProgressView(stage: stage)
+                } else if state.selectedDevice?.state.isReady != true {
                     Text("Connect device to install")
                         .font(.caption2)
                         .foregroundStyle(.secondary)

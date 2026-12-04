@@ -100,3 +100,49 @@ struct MarkdownNotesView: View {
         return Text(text)
     }
 }
+
+struct InstallStageProgressView: View {
+    let stage: APKInstallStage
+
+    var body: some View {
+        HStack(spacing: 8) {
+            switch stage {
+            case let .downloading(progress):
+                if let fraction = progress.fractionCompleted {
+                    ProgressView(value: fraction)
+                        .frame(width: 110)
+                    Text("Downloading \(Int(fraction * 100))%")
+                        .font(.caption2.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                } else {
+                    ProgressView().controlSize(.small)
+                    Text("Downloading…")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                }
+            case .verifying:
+                ProgressView().controlSize(.small)
+                Text("Verifying APK & signature…")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+            case .awaitingTOFU:
+                Image(systemName: "checkmark.shield")
+                    .foregroundStyle(.blue)
+                Text("Awaiting certificate approval…")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+            case .installing:
+                ProgressView().controlSize(.small)
+                Text("Installing via USB ADB…")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+            case .completed:
+                Image(systemName: "checkmark.circle.fill")
+                    .foregroundStyle(.green)
+                Text("Installed")
+                    .font(.caption2)
+                    .foregroundStyle(.green)
+            }
+        }
+    }
+}
