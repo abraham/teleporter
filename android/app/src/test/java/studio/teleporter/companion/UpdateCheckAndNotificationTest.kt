@@ -255,10 +255,11 @@ class UpdateCheckAndNotificationTest {
             assertNull(only32CacheUpdate.releaseTag)
             assertFalse(run1.availableUpdates.any { it.packageName == "org.only32" })
 
-            // 2. Transiently rate-limited gh-throttled preserves its previously cached update!
+            // 2. Transiently rate-limited gh-throttled preserves its previously cached update and records an issue!
             assertTrue(run1.availableUpdates.any { it.packageName == "org.throttled" && it.availableVersionLabel == "v1.2.0" })
             assertEquals(42, run1.latestGitHubRateLimit?.remaining)
             assertEquals(60, run1.latestGitHubRateLimit?.limit)
+            assertTrue(run1.sourceIssues.any { it.contains("Throttled App") && it.contains("rate limit") })
 
             // 3. Second F-Droid run hits NotModified and still finds pkgName update from disk FDroidSnapshotCache!
             val callsBeforeRun2 = fdroidCalls
@@ -274,8 +275,62 @@ class UpdateCheckAndNotificationTest {
             )
             assertEquals(callsBeforeRun2 + 1, fdroidCalls) // Only entry.jar fetched, NOT index-v2.json!
             assertTrue(run2.availableUpdates.any { it.packageName == pkgName && it.availableVersionCode == 2L })
+            assertTrue(run2.sourceIssues.isEmpty())
         } finally {
             tempDir.deleteRecursively()
         }
+    }
+
+    @Test
+    fun updateCheckEngineSurfacesSignatureMismatchAsSourceIssue() = runBlocking {
+        val signerPinned = "A".repeat(64)
+        val signerInstalled = "B".repeat(64)
+        val releaseJson = """
+            {
+              "id": 999,
+              "tag_name": "v2.0.0",
+              "name": "v2.0.0",
+              "draft": false,
+              "prerelease": false,
+              "assets": [
+                {"name": "app-arm64-v8a.apk", "size": 100, "browser_download_url": "https://example.com/app.apk"}
+              ]
+            }
+        """.trimIndent()
+        val gitClient = object : GitHttpClient {
+            override suspend fun get(url: String, headers: Map<String, String>): GitHttpResponse =
+                GitHttpResponse(200, mapOf("ETag" to "\"sig\""), releaseJson)
+        }
+        val engine = UpdateCheckEngine(
+            fdroidChecker = FDroidRepoChecker(object : FDroidHttpClient {
+                override suspend fun get(url: String) = FDroidHttpResponse(404, ByteArrayInputStream(ByteArray(0)))
+            }),
+            gitChecker = GitReleaseChecker(gitClient),
+        )
+        val result = engine.runCheck(
+            installedApps = listOf(
+                InstalledAppInfo("org.sig.app", "Sig App", 1, "1.0.0", signerSha256s = listOf(signerInstalled)),
+            ),
+            deviceSdk = 36,
+            supportedAbis = listOf("arm64-v8a"),
+            fdroidRepos = emptyList(),
+            gitApps = listOf(
+                GitReleaseAppEntity(
+                    id = "gh-sig",
+                    provider = "github",
+                    displayName = "Sig App",
+                    repoUrl = "https://github.com/o/sig",
+                    owner = "o",
+                    repo = "sig",
+                    pinnedPackageName = "org.sig.app",
+                    pinnedSignerSha256 = signerPinned,
+                ),
+            ),
+            ignoredPackages = emptySet(),
+            pinnedSources = emptyMap(),
+        )
+        assertTrue(result.availableUpdates.isEmpty())
+        assertEquals(0, result.sourcesFailed)
+        assertTrue(result.sourceIssues.any { it.contains("Sig App") && it.contains("signature") })
     }
 }

@@ -13,6 +13,7 @@ data class CompanionSettings(
     val lastMacSyncEpochMillis: Long? = null,
     val githubRateLimitRemaining: Int? = null,
     val githubRateLimitTotal: Int? = null,
+    val lastCheckIssues: List<String> = emptyList(),
 ) {
     companion object {
         const val DEFAULT_CHECK_INTERVAL_HOURS = 24L
@@ -51,8 +52,28 @@ class CompanionPreferences(context: Context) {
         _settings.value = readCurrent()
     }
 
-    fun recordLastCheck(epochMillis: Long = System.currentTimeMillis()) {
-        prefs.edit().putLong(KEY_LAST_CHECK, epochMillis).apply()
+    fun recordLastCheck(
+        epochMillis: Long = System.currentTimeMillis(),
+        issues: List<String> = emptyList(),
+    ) {
+        val editor = prefs.edit().putLong(KEY_LAST_CHECK, epochMillis)
+        if (issues.isEmpty()) {
+            editor.remove(KEY_LAST_CHECK_ISSUES)
+        } else {
+            editor.putString(KEY_LAST_CHECK_ISSUES, issues.joinToString("\n"))
+        }
+        editor.apply()
+        _settings.value = readCurrent()
+    }
+
+    fun recordLastCheckIssues(issues: List<String>) {
+        val editor = prefs.edit()
+        if (issues.isEmpty()) {
+            editor.remove(KEY_LAST_CHECK_ISSUES)
+        } else {
+            editor.putString(KEY_LAST_CHECK_ISSUES, issues.joinToString("\n"))
+        }
+        editor.apply()
         _settings.value = readCurrent()
     }
 
@@ -95,6 +116,10 @@ class CompanionPreferences(context: Context) {
         val lastMacSync = prefs.getLong(KEY_LAST_MAC_SYNC, -1L).takeIf { it > 0L }
         val ghRemaining = prefs.getInt(KEY_GH_RATE_REMAINING, -1).takeIf { it >= 0 }
         val ghLimit = prefs.getInt(KEY_GH_RATE_LIMIT, -1).takeIf { it > 0 }
+        val lastCheckIssues = prefs.getString(KEY_LAST_CHECK_ISSUES, null)
+            ?.split("\n")
+            ?.filter { it.isNotBlank() }
+            .orEmpty()
         return CompanionSettings(
             checkIntervalHours = prefs.getLong(
                 KEY_INTERVAL_HOURS,
@@ -106,6 +131,7 @@ class CompanionPreferences(context: Context) {
             lastMacSyncEpochMillis = lastMacSync,
             githubRateLimitRemaining = ghRemaining,
             githubRateLimitTotal = ghLimit,
+            lastCheckIssues = lastCheckIssues,
         )
     }
 
@@ -120,5 +146,6 @@ class CompanionPreferences(context: Context) {
         private const val KEY_NOTIFIED_AT = "last_notified_epoch_millis"
         private const val KEY_GH_RATE_REMAINING = "gh_rate_remaining"
         private const val KEY_GH_RATE_LIMIT = "gh_rate_limit"
+        private const val KEY_LAST_CHECK_ISSUES = "last_check_issues"
     }
 }

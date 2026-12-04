@@ -31,6 +31,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -51,6 +52,7 @@ import java.text.DateFormat
 import java.util.Date
 import studio.teleporter.companion.data.db.FDroidRepoEntity
 import studio.teleporter.companion.data.db.GitReleaseAppEntity
+import studio.teleporter.companion.data.gitreleases.ApkAssetMatcher
 import studio.teleporter.companion.data.gitreleases.GitRepoUrlParser
 
 @Composable
@@ -59,10 +61,14 @@ fun SourcesScreen(
     gitApps: List<GitReleaseAppEntity>,
     onToggleFDroidRepo: (String, Boolean) -> Unit,
     onToggleGitApp: (String, Boolean) -> Unit,
-    onDeleteGitApp: (String) -> Unit,
+    onDeleteGitApp: (GitReleaseAppEntity) -> Unit,
     onAddGitRepo: (input: String, displayName: String, regex: String?, includePrereleases: Boolean) -> String?,
 ) {
     var showingAddDialog by rememberSaveable { mutableStateOf(false) }
+    var pendingDeleteGitAppId by rememberSaveable { mutableStateOf<String?>(null) }
+    val pendingDeleteGitApp = remember(gitApps, pendingDeleteGitAppId) {
+        pendingDeleteGitAppId?.let { id -> gitApps.firstOrNull { it.id == id } }
+    }
 
     LazyColumn(
         modifier = Modifier
@@ -188,7 +194,7 @@ fun SourcesScreen(
                                     onCheckedChange = null,
                                 )
                             }
-                            IconButton(onClick = { onDeleteGitApp(app.id) }) {
+                            IconButton(onClick = { pendingDeleteGitAppId = app.id }) {
                                 Icon(Icons.Filled.Delete, contentDescription = "Remove ${app.displayName}")
                             }
                         }
@@ -226,6 +232,34 @@ fun SourcesScreen(
             },
         )
     }
+
+    pendingDeleteGitApp?.let { target ->
+        AlertDialog(
+            onDismissRequest = { pendingDeleteGitAppId = null },
+            title = { Text("Remove ${target.displayName}?") },
+            text = {
+                Text(
+                    text = "Stop tracking releases from ${target.owner}/${target.repo}?",
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        pendingDeleteGitAppId = null
+                        onDeleteGitApp(target)
+                    },
+                ) {
+                    Text("Remove")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingDeleteGitAppId = null }) {
+                    Text("Cancel")
+                }
+            },
+        )
+    }
 }
 
 @Composable
@@ -239,12 +273,17 @@ private fun AddGitSourceDialog(
     var regex by rememberSaveable { mutableStateOf("") }
     var includePrereleases by rememberSaveable { mutableStateOf(false) }
     var errorText by rememberSaveable { mutableStateOf<String?>(null) }
+    var regexError by rememberSaveable { mutableStateOf<String?>(null) }
 
     val submit: () -> Unit = {
-        if (GitRepoUrlParser.parse(repoInput) == null) {
+        val trimmedRegex = regex.trim().ifEmpty { null }
+        val parsedRepo = GitRepoUrlParser.parse(repoInput)
+        val validatedRegexError = ApkAssetMatcher.validateFilterRegex(trimmedRegex)
+        regexError = validatedRegexError
+        if (parsedRepo == null) {
             errorText = "Enter owner/repo or a valid https:// Git URL."
-        } else {
-            errorText = onConfirm(repoInput, displayName, regex.trim().ifEmpty { null }, includePrereleases)
+        } else if (validatedRegexError == null) {
+            errorText = onConfirm(repoInput, displayName, trimmedRegex, includePrereleases)
         }
     }
 
@@ -288,9 +327,21 @@ private fun AddGitSourceDialog(
                 )
                 OutlinedTextField(
                     value = regex,
-                    onValueChange = { regex = it },
+                    onValueChange = {
+                        regex = it
+                        regexError = null
+                    },
                     label = { Text("Asset Filter Regex (optional)") },
                     singleLine = true,
+                    isError = regexError != null,
+                    supportingText = regexError?.let { err ->
+                        {
+                            Text(
+                                text = err,
+                                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                            )
+                        }
+                    },
                     keyboardOptions = KeyboardOptions(
                         capitalization = KeyboardCapitalization.None,
                         autoCorrectEnabled = false,

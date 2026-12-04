@@ -1,6 +1,7 @@
 package studio.teleporter.companion.worker
 
 import java.io.File
+import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
@@ -9,6 +10,7 @@ import studio.teleporter.companion.data.db.AvailableUpdateEntity
 import studio.teleporter.companion.data.db.FDroidRepoEntity
 import studio.teleporter.companion.data.db.GitReleaseAppEntity
 import studio.teleporter.companion.data.fdroid.FDroidCheckState
+import studio.teleporter.companion.data.fdroid.FDroidException
 import studio.teleporter.companion.data.fdroid.FDroidFilteredIndex
 import studio.teleporter.companion.data.fdroid.FDroidPackageVersion
 import studio.teleporter.companion.data.fdroid.FDroidRepoChecker
@@ -16,6 +18,7 @@ import studio.teleporter.companion.data.fdroid.FDroidSyncOutcome
 import studio.teleporter.companion.data.gitreleases.GitRateLimitInfo
 import studio.teleporter.companion.data.gitreleases.GitReleaseCheckResult
 import studio.teleporter.companion.data.gitreleases.GitReleaseChecker
+import studio.teleporter.companion.data.gitreleases.GitReleaseException
 import studio.teleporter.companion.data.gitreleases.GitUpdateEvaluation
 import studio.teleporter.companion.data.scanner.InstalledAppInfo
 import studio.teleporter.companion.sync.GitProviderKind
@@ -81,6 +84,7 @@ data class UpdateCheckRunResult(
     val latestGitHubRateLimit: GitRateLimitInfo? = null,
     val sourcesAttempted: Int,
     val sourcesFailed: Int,
+    val sourceIssues: List<String> = emptyList(),
 )
 
 /**
@@ -117,6 +121,7 @@ class UpdateCheckEngine(
         var attempted = 0
         var failed = 0
         val failedSourceIds = linkedSetOf<String>()
+        val sourceIssues = mutableListOf<String>()
         var latestGitHubRateLimit: GitRateLimitInfo? = null
 
         // 1. Check enabled F-Droid repositories (streaming & filtered to installedPkgNames).
@@ -149,9 +154,12 @@ class UpdateCheckEngine(
                         )
                     }
                 }
-            } catch (_: Exception) {
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
                 failed += 1
                 failedSourceIds.add(repo.id)
+                sourceIssues.add("${repo.name}: ${describeSourceError(e)}")
             }
         }
 
@@ -239,6 +247,9 @@ class UpdateCheckEngine(
                                 )
                             }
                             GitUpdateEvaluation.NoCompatibleAsset, GitUpdateEvaluation.SignatureMismatch -> {
+                                if (eval is GitUpdateEvaluation.SignatureMismatch) {
+                                    sourceIssues.add("${config.displayName}: installed app signature does not match pinned signer")
+                                }
                                 // Clear cached release so subsequent 304 NotModified never emits a false update.
                                 gitCacheUpdates.add(
                                     GitCacheUpdate(
@@ -268,9 +279,12 @@ class UpdateCheckEngine(
                         }
                     }
                 }
-            } catch (_: Exception) {
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
                 failed += 1
                 failedSourceIds.add(gitEntity.id)
+                sourceIssues.add("${gitEntity.displayName}: ${describeSourceError(e)}")
             }
         }
 
@@ -339,7 +353,28 @@ class UpdateCheckEngine(
             latestGitHubRateLimit = latestGitHubRateLimit,
             sourcesAttempted = attempted,
             sourcesFailed = failed,
+            sourceIssues = sourceIssues,
         )
+    }
+
+    private fun describeSourceError(e: Exception): String = when (e) {
+        is GitReleaseException.RateLimited ->
+            "API rate limit exceeded — add a GitHub token in Settings or try again later"
+        is GitReleaseException.Unauthorized ->
+            "Authentication token rejected (HTTP 401)"
+        is GitReleaseException.RepositoryNotFound ->
+            "Repository not found (HTTP 404)"
+        is GitReleaseException.InvalidAssetFilterRegex ->
+            "Invalid asset filter regex"
+        is FDroidException.FingerprintMismatch ->
+            "Repository signing fingerprint mismatch"
+        is FDroidException.TimestampRollback ->
+            "Repository timestamp rollback rejected"
+        is FDroidException.JarVerificationFailed ->
+            "Repository signature verification failed"
+        is FDroidException.ChecksumMismatch ->
+            "Repository index checksum mismatch"
+        else -> e.message?.takeIf { it.isNotBlank() } ?: e.javaClass.simpleName
     }
 
     private fun selectBestCompatibleFDroidVersion(

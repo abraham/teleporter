@@ -23,6 +23,10 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -44,6 +48,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import studio.teleporter.companion.AppContainer
 import studio.teleporter.companion.data.db.GitReleaseAppEntity
+import studio.teleporter.companion.data.gitreleases.ApkAssetMatcher
 import studio.teleporter.companion.data.gitreleases.GitRepoUrlParser
 import studio.teleporter.companion.data.gitreleases.KeystoreTokenStore
 
@@ -59,6 +64,7 @@ private enum class CompanionTab(val label: String, val icon: ImageVector) {
 fun CompanionApp(container: AppContainer) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val snackbarHostState = remember { SnackbarHostState() }
     var selectedTab by rememberSaveable { mutableStateOf(CompanionTab.UPDATES) }
 
     var notificationsGranted by remember {
@@ -102,6 +108,7 @@ fun CompanionApp(container: AppContainer) {
     val aapmStatus by container.advancedProtectionMonitor.status.collectAsStateWithLifecycle()
 
     Scaffold(
+        snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
         topBar = {
             CenterAlignedTopAppBar(
                 title = { Text("Teleporter Companion") },
@@ -169,10 +176,12 @@ fun CompanionApp(container: AppContainer) {
                 CompanionTab.UPDATES -> UpdatesScreen(
                     updates = updates,
                     lastCheckEpochMillis = settings.lastCheckEpochMillis,
+                    lastCheckIssues = settings.lastCheckIssues,
                     isCheckingNow = isCheckingNow,
                     notificationsGranted = notificationsGranted,
                     onRequestNotifications = requestNotifications,
                     onCheckNow = { container.workScheduler.enqueueImmediateCheck(wifiOnly = false) },
+                    onDismissIssues = { container.preferences.recordLastCheckIssues(emptyList()) },
                     onIgnorePackage = { pkg ->
                         scope.launch(Dispatchers.IO) {
                             container.repository.setIgnored(pkg, true)
@@ -226,14 +235,27 @@ fun CompanionApp(container: AppContainer) {
                             container.repository.setGitReleaseAppEnabled(id, enabled)
                         }
                     },
-                    onDeleteGitApp = { id ->
-                        scope.launch(Dispatchers.IO) {
-                            container.repository.deleteGitReleaseApp(id)
+                    onDeleteGitApp = { removed ->
+                        scope.launch {
+                            withContext(Dispatchers.IO) {
+                                container.repository.deleteGitReleaseApp(removed.id)
+                            }
+                            val result = snackbarHostState.showSnackbar(
+                                message = "Removed ${removed.displayName}",
+                                actionLabel = "Undo",
+                                duration = SnackbarDuration.Short,
+                            )
+                            if (result == SnackbarResult.ActionPerformed) {
+                                withContext(Dispatchers.IO) {
+                                    container.repository.upsertGitReleaseApp(removed)
+                                }
+                            }
                         }
                     },
                     onAddGitRepo = { input, displayName, regex, includePre ->
                         val parsed = GitRepoUrlParser.parse(input)
                             ?: return@SourcesScreen "Invalid Git repository URL."
+                        ApkAssetMatcher.validateFilterRegex(regex)?.let { return@SourcesScreen it }
                         val entity = GitReleaseAppEntity(
                             id = parsed.id,
                             provider = parsed.provider.name.lowercase(),
@@ -275,15 +297,29 @@ fun CompanionApp(container: AppContainer) {
                         container.preferences.setWeeklyReminderEnabled(enabled)
                     },
                     onSaveGitHubToken = { token ->
-                        scope.launch(Dispatchers.IO) {
-                            container.tokenStore.saveToken(KeystoreTokenStore.ACCOUNT_GITHUB, token)
-                            withContext(Dispatchers.Main) { hasGitHubToken = true }
+                        scope.launch {
+                            val saved = withContext(Dispatchers.IO) {
+                                runCatching {
+                                    container.tokenStore.saveToken(KeystoreTokenStore.ACCOUNT_GITHUB, token)
+                                }
+                            }
+                            if (saved.isSuccess) {
+                                hasGitHubToken = true
+                                snackbarHostState.showSnackbar("GitHub token saved")
+                            } else {
+                                snackbarHostState.showSnackbar(
+                                    "Failed to save token: ${saved.exceptionOrNull()?.message ?: "Keystore error"}"
+                                )
+                            }
                         }
                     },
                     onClearGitHubToken = {
-                        scope.launch(Dispatchers.IO) {
-                            container.tokenStore.deleteToken(KeystoreTokenStore.ACCOUNT_GITHUB)
-                            withContext(Dispatchers.Main) { hasGitHubToken = false }
+                        scope.launch {
+                            withContext(Dispatchers.IO) {
+                                container.tokenStore.deleteToken(KeystoreTokenStore.ACCOUNT_GITHUB)
+                            }
+                            hasGitHubToken = false
+                            snackbarHostState.showSnackbar("GitHub token removed")
                         }
                     },
                     onRequestNotifications = requestNotifications,

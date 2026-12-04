@@ -44,6 +44,7 @@ class UpdateCheckWorker(
         )
 
         if (outcome.sourcesAttempted > 0 && outcome.sourcesFailed == outcome.sourcesAttempted) {
+            container.preferences.recordLastCheckIssues(outcome.sourceIssues)
             return Result.retry()
         }
 
@@ -67,7 +68,7 @@ class UpdateCheckWorker(
         }
 
         dao.replaceAvailableUpdates(outcome.availableUpdates)
-        container.preferences.recordLastCheck(now)
+        container.preferences.recordLastCheck(now, outcome.sourceIssues)
         container.notificationManager.notifyIfNeeded(outcome.availableUpdates, now)
 
         return Result.success()

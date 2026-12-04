@@ -15,6 +15,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.NotificationsOff
 import androidx.compose.material.icons.filled.VisibilityOff
+import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -49,10 +50,12 @@ import studio.teleporter.companion.data.db.AvailableUpdateEntity
 fun UpdatesScreen(
     updates: List<AvailableUpdateEntity>,
     lastCheckEpochMillis: Long?,
+    lastCheckIssues: List<String>,
     isCheckingNow: Boolean,
     notificationsGranted: Boolean,
     onRequestNotifications: () -> Unit,
     onCheckNow: () -> Unit,
+    onDismissIssues: () -> Unit,
     onIgnorePackage: (String) -> Unit,
 ) {
     LazyColumn(
@@ -133,6 +136,61 @@ fun UpdatesScreen(
                             Text("Checking…", modifier = Modifier.padding(start = 8.dp))
                         } else {
                             Text("Check Now")
+                        }
+                    }
+                }
+            }
+        }
+
+        if (lastCheckIssues.isNotEmpty()) {
+            item {
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = CardDefaults.cardColors(
+                        containerColor = MaterialTheme.colorScheme.errorContainer,
+                    ),
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .padding(14.dp)
+                            .semantics { liveRegion = LiveRegionMode.Polite },
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.weight(1f),
+                            ) {
+                                Icon(
+                                    Icons.Filled.Warning,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onErrorContainer,
+                                )
+                                Text(
+                                    text = if (lastCheckIssues.size == 1) {
+                                        "1 source issue during last check"
+                                    } else {
+                                        "${lastCheckIssues.size} source issues during last check"
+                                    },
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = MaterialTheme.colorScheme.onErrorContainer,
+                                )
+                            }
+                            TextButton(onClick = onDismissIssues) {
+                                Text("Dismiss", color = MaterialTheme.colorScheme.onErrorContainer)
+                            }
+                        }
+                        lastCheckIssues.forEach { issue ->
+                            Text(
+                                text = "• $issue",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onErrorContainer,
+                            )
                         }
                     }
                 }
