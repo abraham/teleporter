@@ -1,0 +1,14 @@
+{
+  "name": "teleporter",
+  "private": true,
+  "engines": {
+    "node": "26"
+  },
+  "scripts": {
+    "lint:commits": "commitlint"
+  },
+  "devDependencies": {
+    "@commitlint/cli": "^21.3.0",
+    "@commitlint/config-conventional": "^21.3.0"
+  }
+}
