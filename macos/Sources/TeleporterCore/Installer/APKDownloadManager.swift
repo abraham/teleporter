@@ -155,6 +155,12 @@ public actor APKDownloadManager {
         }
 
         let finalURL = cacheDirectory.appendingPathComponent("\(actualSha).apk")
+        // If another task already cached the exact same verified SHA-256 file, reuse it without unlinking underneath readers.
+        if FileManager.default.fileExists(atPath: finalURL.path),
+           let existingSha = try? Self.sha256File(at: finalURL),
+           existingSha == actualSha {
+            return finalURL
+        }
         if FileManager.default.fileExists(atPath: finalURL.path) {
             try? FileManager.default.removeItem(at: finalURL)
         }

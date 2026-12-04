@@ -429,8 +429,27 @@ private actor BatchStateActor {
 
     func update(index: Int, state: BatchUpdateItemState, isCancelling: Bool) {
         guard index >= 0, index < items.count else { return }
+        let current = items[index].state
+        // Prevent late unstructured download progress tasks from overwriting terminal or later stages.
+        if current.isTerminal {
+            return
+        }
+        if Self.stageOrder(state) < Self.stageOrder(current) {
+            return
+        }
         items[index] = BatchUpdateItem(update: items[index].update, state: state)
         onProgress(BatchUpdateProgress(items: items, isRunning: true, isCancelling: isCancelling))
+    }
+
+    private static func stageOrder(_ state: BatchUpdateItemState) -> Int {
+        switch state {
+        case .queued: return 0
+        case .downloading: return 1
+        case .verifying: return 2
+        case .waitingToInstall: return 3
+        case .installing: return 4
+        case .done, .failed, .cancelled: return 5
+        }
     }
 
     func finish(isCancelling: Bool) -> [BatchUpdateItem] {
