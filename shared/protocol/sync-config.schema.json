@@ -71,14 +71,7 @@
     "fdroidRepo": {
       "type": "object",
       "additionalProperties": false,
-      "required": [
-        "id",
-        "name",
-        "url",
-        "fingerprintSha256",
-        "enabled",
-        "priority"
-      ],
+      "required": ["id", "name", "url", "fingerprintSha256", "enabled", "priority"],
       "properties": {
         "id": {
           "type": "string",
@@ -110,16 +103,7 @@
     "gitReleaseApp": {
       "type": "object",
       "additionalProperties": false,
-      "required": [
-        "id",
-        "provider",
-        "displayName",
-        "repoUrl",
-        "owner",
-        "repo",
-        "includePrereleases",
-        "enabled"
-      ],
+      "required": ["id", "provider", "displayName", "repoUrl", "owner", "repo", "includePrereleases", "enabled"],
       "properties": {
         "id": {
           "type": "string",
@@ -159,16 +143,10 @@
           "type": "boolean"
         },
         "pinnedPackageName": {
-          "oneOf": [
-            { "$ref": "#/$defs/androidPackageName" },
-            { "type": "null" }
-          ]
+          "oneOf": [{ "$ref": "#/$defs/androidPackageName" }, { "type": "null" }]
         },
         "pinnedSignerSha256": {
-          "oneOf": [
-            { "$ref": "#/$defs/sha256Hex" },
-            { "type": "null" }
-          ]
+          "oneOf": [{ "$ref": "#/$defs/sha256Hex" }, { "type": "null" }]
         },
         "lastInstalledTag": {
           "type": ["string", "null"],
