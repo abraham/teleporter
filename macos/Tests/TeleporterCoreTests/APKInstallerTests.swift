@@ -818,4 +818,115 @@ struct APKInstallerTests {
         #expect(inspected.fileSha256 == v1Info.fileSha256)
         #expect(adbExec.commands.count == 1)
     }
+
+    @Test("APKInstallVerifier enforces SDK, ABI, F-Droid signer, and Git TOFU/downgrade rules without I/O")
+    func pureInstallVerifierPolicyChecks() throws {
+        let signerA = String(repeating: "A", count: 64)
+        let signerB = String(repeating: "B", count: 64)
+        let sha = String(repeating: "1", count: 64)
+
+        let apk32 = APKInspectionResult(
+            manifest: APKManifestInfo(packageName: "com.example.app", versionCode: 2, versionName: "1.1.0", minSdkVersion: 29, targetSdkVersion: 35, maxSdkVersion: nil),
+            fileSha256: sha,
+            fileSize: 1024,
+            nativeABIs: ["armeabi-v7a"],
+            signingSchemeVersion: 3,
+            signerSha256s: [signerA],
+            pastSignerSha256s: []
+        )
+        let apk64 = APKInspectionResult(
+            manifest: APKManifestInfo(packageName: "com.example.app", versionCode: 2, versionName: "1.1.0", minSdkVersion: 29, targetSdkVersion: 35, maxSdkVersion: nil),
+            fileSha256: sha,
+            fileSize: 1024,
+            nativeABIs: ["arm64-v8a"],
+            signingSchemeVersion: 3,
+            signerSha256s: [signerA],
+            pastSignerSha256s: []
+        )
+        let device64 = AndroidDeviceProperties(
+            manufacturer: "Google",
+            model: "Pixel",
+            device: "kodiak",
+            androidRelease: "17",
+            sdkInt: 37,
+            supportedABIs: ["arm64-v8a"],
+            supported32BitABIs: []
+        )
+
+        let gitAppUnpinned = GitReleaseAppConfig(
+            id: "gh-example",
+            provider: .github,
+            displayName: "Example",
+            repoUrl: "https://github.com/o/r",
+            owner: "o",
+            repo: "r"
+        )
+        let release = GitRelease(id: "1", tagName: "v1.1.0", name: "v1.1.0", body: "", isDraft: false, isPrerelease: false, publishedAt: nil, htmlURL: nil, assets: [])
+        let asset = GitReleaseAsset(id: "a1", name: "app.apk", size: 1024, downloadURL: URL(string: "https://github.com/o/r/releases/download/v1.1.0/app.apk")!)
+        let gitTarget = APKInstallTarget.gitRelease(app: gitAppUnpinned, release: release, asset: asset)
+
+        // 32-bit APK rejected on 64-bit-only device
+        #expect(throws: APKInstallError.abiIncompatible(deviceABIs: ["arm64-v8a"], apkABIs: ["armeabi-v7a"])) {
+            _ = try APKInstallVerifier.verify(apk: apk32, target: gitTarget, deviceProperties: device64)
+        }
+
+        // Unpinned Git APK requires TOFU confirmation
+        let tofuDecision = try APKInstallVerifier.verify(apk: apk64, target: gitTarget, deviceProperties: device64)
+        #expect(tofuDecision == .requiresTOFUConfirmation(
+            packageName: "com.example.app",
+            versionName: "1.1.0",
+            versionCode: 2,
+            signerSha256: signerA,
+            signingSchemeVersion: 3
+        ))
+
+        // Non-newer versionCode rejected when requireHigherVersionWhenInstalled is true (batch update guard)
+        let installedSameVersion = InstalledPackageInfo(
+            packageName: "com.example.app",
+            versionCode: 2,
+            versionName: "1.1.0",
+            signerSha256s: [signerA]
+        )
+        #expect(throws: APKInstallError.adbError(.installFailed(code: .versionDowngrade, rawOutput: "Candidate versionCode is not newer"))) {
+            _ = try APKInstallVerifier.verify(
+                apk: apk64,
+                target: gitTarget,
+                deviceProperties: device64,
+                installedPackage: installedSameVersion,
+                requireHigherVersionWhenInstalled: true
+            )
+        }
+
+        // F-Droid target resolves installed signer via installedPackageLookup and blocks mismatch
+        let fdroidRepo = FDroidRepoConfig(id: "fd", name: "F-Droid", url: "https://f-droid.org/repo", fingerprintSha256: signerA)
+        let fdroidVersion = FDroidPackageVersion(
+            packageName: "com.example.app",
+            versionCode: 2,
+            versionName: "1.1.0",
+            apkPath: "/app.apk",
+            sha256: sha,
+            size: 1024,
+            minSdkVersion: 29,
+            targetSdkVersion: 35,
+            maxSdkVersion: nil,
+            signerSha256s: [signerA],
+            nativeCode: ["arm64-v8a"],
+            added: nil,
+            whatsNew: nil
+        )
+        let installedOtherSigner = InstalledPackageInfo(
+            packageName: "com.example.app",
+            versionCode: 1,
+            versionName: "1.0.0",
+            signerSha256s: [signerB]
+        )
+        #expect(throws: APKInstallError.installedSignerMismatch(packageName: "com.example.app", installed: [signerB], actual: signerA)) {
+            _ = try APKInstallVerifier.verify(
+                apk: apk64,
+                target: .fdroid(repo: fdroidRepo, version: fdroidVersion),
+                deviceProperties: device64,
+                installedPackageLookup: { $0 == "com.example.app" ? installedOtherSigner : nil }
+            )
+        }
+    }
 }

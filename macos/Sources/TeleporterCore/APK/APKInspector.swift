@@ -28,7 +28,7 @@ public struct APKInspectionResult: Equatable, Sendable {
 
     /// Returns true if `expectedSha256` matches the current signer or a v3 rotated prior signer.
     public func matchesSigner(_ expectedSha256: String) -> Bool {
-        let normalized = JARVerifier.normalizeFingerprint(expectedSha256)
+        let normalized = CertificateFingerprint.normalize(expectedSha256)
         return signerSha256s.contains(normalized) || pastSignerSha256s.contains(normalized)
     }
 }

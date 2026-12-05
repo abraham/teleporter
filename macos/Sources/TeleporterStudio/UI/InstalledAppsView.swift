@@ -1,142 +1,151 @@
 import SwiftUI
 import TeleporterCore
+import TeleporterPresentation
 
 struct InstalledAppsView: View {
     @Bindable var state: AppState
-    @LocalState private var filterText = ""
     @LocalState private var showPlayStoreApps = false
 
-    private var filteredPackages: [InstalledPackageInfo] {
-        let all = state.installedPackages.values.sorted { lhs, rhs in
-            state.displayName(forPackage: lhs.packageName)
-                .localizedCaseInsensitiveCompare(state.displayName(forPackage: rhs.packageName)) == .orderedAscending
-        }
-        let q = filterText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        guard !q.isEmpty else { return all }
-        return all.filter { pkg in
-            pkg.packageName.lowercased().contains(q)
-                || state.displayName(forPackage: pkg.packageName).lowercased().contains(q)
-                || state.resolvedSource(for: pkg).badgeLabel.lowercased().contains(q)
-        }
-    }
-
-    private var managedPackages: [InstalledPackageInfo] {
-        filteredPackages.filter { state.resolvedSource(for: $0).isManaged }
-    }
-
-    private var unmanagedSideloadedPackages: [InstalledPackageInfo] {
-        filteredPackages.filter {
-            let src = state.resolvedSource(for: $0)
-            return !src.isManaged && src != .googlePlay
-        }
-    }
-
-    private var playStorePackages: [InstalledPackageInfo] {
-        filteredPackages.filter { state.resolvedSource(for: $0) == .googlePlay }
-    }
-
     var body: some View {
+        @Bindable var device = state.device
+        @Bindable var installedApps = state.installedApps
+        let grouped = installedApps.grouped
+
         Group {
-            if state.selectedDevice?.state.isReady != true {
+            if device.selectedDevice?.state.isReady != true {
                 ContentUnavailableView(
                     "No Authorized Device Connected",
                     systemImage: "iphone.slash",
                     description: Text("Connect an unlocked Android phone via USB to inspect installed apps and signing certificates.")
                 )
-            } else if filteredPackages.isEmpty {
-                ContentUnavailableView(
-                    "No Third-Party Apps Found",
-                    systemImage: "app.dashed",
-                    description: Text("No matching third-party packages were returned by the connected device.")
-                )
             } else {
-                List(selection: $state.selectedInstalledPackageName) {
-                    if !managedPackages.isEmpty {
-                        Section("Managed Apps (\(managedPackages.count))") {
-                            ForEach(managedPackages) { pkg in
-                                InstalledPackageRowView(
-                                    pkg: pkg,
-                                    displayName: state.displayName(forPackage: pkg.packageName),
-                                    source: state.resolvedSource(for: pkg),
-                                    isIgnored: state.ignoredPackages.contains(pkg.packageName),
-                                    onToggleIgnored: { ignored in
-                                        state.setIgnored(ignored, for: pkg.packageName)
-                                    },
-                                    onUninstall: {
-                                        state.pendingUninstallPackage = pkg.packageName
-                                    }
-                                )
-                                .tag(pkg.packageName)
-                            }
+                switch device.deviceInspectionState {
+                case .initial:
+                    ContentUnavailableView {
+                        Label("Ready to Inspect Device", systemImage: "iphone")
+                    } description: {
+                        Text("Inspect the connected Android phone to list installed third-party apps and signing certificates.")
+                    } actions: {
+                        Button("Inspect Device") {
+                            Task { await device.refreshSelectedDeviceDetails() }
                         }
+                        .buttonStyle(.borderedProminent)
                     }
 
-                    if !unmanagedSideloadedPackages.isEmpty {
-                        Section("Unmanaged Sideloaded (\(unmanagedSideloadedPackages.count))") {
-                            ForEach(unmanagedSideloadedPackages) { pkg in
-                                InstalledPackageRowView(
-                                    pkg: pkg,
-                                    displayName: state.displayName(forPackage: pkg.packageName),
-                                    source: state.resolvedSource(for: pkg),
-                                    isIgnored: state.ignoredPackages.contains(pkg.packageName),
-                                    onToggleIgnored: { ignored in
-                                        state.setIgnored(ignored, for: pkg.packageName)
-                                    },
-                                    onUninstall: {
-                                        state.pendingUninstallPackage = pkg.packageName
-                                    }
-                                )
-                                .tag(pkg.packageName)
-                            }
+                case .loading(previous: nil):
+                    AsyncLoadingView(
+                        title: "Loading Installed Apps…",
+                        subtitle: "Reading installed packages and signing certificates over USB."
+                    )
+
+                case let .error(message, previous: nil):
+                    ContentUnavailableView {
+                        Label("Could Not Inspect Device", systemImage: "exclamationmark.triangle")
+                    } description: {
+                        Text(message)
+                    } actions: {
+                        Button("Retry") {
+                            Task { await device.refreshSelectedDeviceDetails() }
                         }
+                        .buttonStyle(.borderedProminent)
                     }
 
-                    if !playStorePackages.isEmpty {
-                        Section {
-                            DisclosureGroup(
-                                "Google Play Apps (\(playStorePackages.count))",
-                                isExpanded: $showPlayStoreApps
-                            ) {
-                                ForEach(playStorePackages) { pkg in
-                                    InstalledPackageRowView(
-                                        pkg: pkg,
-                                        displayName: state.displayName(forPackage: pkg.packageName),
-                                        source: state.resolvedSource(for: pkg),
-                                        isIgnored: state.ignoredPackages.contains(pkg.packageName),
-                                        onToggleIgnored: { ignored in
-                                            state.setIgnored(ignored, for: pkg.packageName)
-                                        },
-                                        onUninstall: {
-                                            state.pendingUninstallPackage = pkg.packageName
+                case .loading(previous: .some), .error(_, previous: .some), .success:
+                    VStack(spacing: 0) {
+                        if let errorMessage = device.deviceInspectionState.errorMessage {
+                            AsyncErrorBanner(message: errorMessage) {
+                                Task { await device.refreshSelectedDeviceDetails() }
+                            }
+                            .padding(.horizontal, 12)
+                            .padding(.top, 8)
+                        }
+
+                        if grouped.isEmpty {
+                            let isFiltered = !installedApps.filterText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                            ContentUnavailableView(
+                                isFiltered ? "No Matching Apps" : "No Third-Party Apps Found",
+                                systemImage: isFiltered ? "magnifyingglass" : "app.dashed",
+                                description: Text(
+                                    isFiltered
+                                        ? "No installed apps matched \"\(installedApps.filterText)\"."
+                                        : "No third-party packages were returned by the connected device."
+                                )
+                            )
+                        } else {
+                            List(selection: $device.selectedInstalledPackageName) {
+                                if !grouped.managed.isEmpty {
+                                    Section("Managed Apps (\(grouped.managed.count))") {
+                                        ForEach(grouped.managed) { item in
+                                            installedRow(for: item)
                                         }
-                                    )
-                                    .tag(pkg.packageName)
+                                    }
+                                }
+
+                                if !grouped.unmanagedSideloaded.isEmpty {
+                                    Section("Unmanaged Sideloaded (\(grouped.unmanagedSideloaded.count))") {
+                                        ForEach(grouped.unmanagedSideloaded) { item in
+                                            installedRow(for: item)
+                                        }
+                                    }
+                                }
+
+                                if !grouped.playStore.isEmpty {
+                                    Section {
+                                        DisclosureGroup(
+                                            "Google Play Apps (\(grouped.playStore.count))",
+                                            isExpanded: $showPlayStoreApps
+                                        ) {
+                                            ForEach(grouped.playStore) { item in
+                                                installedRow(for: item)
+                                            }
+                                        }
+                                    }
                                 }
                             }
+                            .listStyle(.inset)
                         }
                     }
                 }
-                .listStyle(.inset)
             }
         }
-        .searchable(text: $filterText, prompt: "Filter installed apps or sources…")
+        .searchable(text: $installedApps.filterText, prompt: "Filter installed apps or sources…")
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
                 Button {
-                    Task { await state.refreshSelectedDeviceDetails() }
+                    Task { await device.refreshSelectedDeviceDetails() }
                 } label: {
-                    Label("Refresh Installed Apps", systemImage: "arrow.clockwise")
+                    if device.isLoadingDevice {
+                        ProgressView().controlSize(.small)
+                    } else {
+                        Label("Refresh Installed Apps", systemImage: "arrow.clockwise")
+                    }
                 }
-                .disabled(state.selectedDevice?.state.isReady != true || state.isLoadingDevice)
+                .disabled(device.selectedDevice?.state.isReady != true || device.isLoadingDevice)
             }
         }
+    }
+
+    private func installedRow(for item: InstalledAppItem) -> some View {
+        InstalledPackageRowView(
+            pkg: item.package,
+            displayName: item.displayName,
+            source: item.source,
+            isIgnored: state.updates.ignoredPackages.contains(item.package.packageName),
+            onToggleIgnored: { ignored in
+                state.updates.setIgnored(ignored, for: item.package.packageName)
+            },
+            onUninstall: {
+                state.alerts.pendingUninstallPackage = item.package.packageName
+            }
+        )
+        .tag(item.package.packageName)
     }
 }
 
 private struct InstalledPackageRowView: View {
     let pkg: InstalledPackageInfo
     let displayName: String
-    let source: AppState.InstalledAppSource
+    let source: InstalledAppSource
     let isIgnored: Bool
     let onToggleIgnored: (Bool) -> Void
     let onUninstall: () -> Void
@@ -219,12 +228,12 @@ struct InstalledAppDetailView: View {
     @Bindable var state: AppState
     let pkg: InstalledPackageInfo
 
-    private var source: AppState.InstalledAppSource {
+    private var source: InstalledAppSource {
         state.resolvedSource(for: pkg)
     }
 
     private var isIgnored: Bool {
-        state.ignoredPackages.contains(pkg.packageName)
+        state.updates.ignoredPackages.contains(pkg.packageName)
     }
 
     var body: some View {
@@ -274,9 +283,9 @@ struct InstalledAppDetailView: View {
                         }
 
                         Button("Uninstall", role: .destructive) {
-                            state.pendingUninstallPackage = pkg.packageName
+                            state.alerts.pendingUninstallPackage = pkg.packageName
                         }
-                        .disabled(state.selectedDevice?.state.isReady != true)
+                        .disabled(state.device.selectedDevice?.state.isReady != true)
                     }
                 }
 
@@ -287,7 +296,7 @@ struct InstalledAppDetailView: View {
                         "Ignore updates for this app",
                         isOn: Binding(
                             get: { isIgnored },
-                            set: { state.setIgnored($0, for: pkg.packageName) }
+                            set: { state.updates.setIgnored($0, for: pkg.packageName) }
                         )
                     )
                     .padding(6)
@@ -317,7 +326,7 @@ struct InstalledAppDetailView: View {
                                 Text("Signing Certificate SHA-256")
                                     .font(.caption.weight(.semibold))
                                 ForEach(pkg.signerSha256s, id: \.self) { sig in
-                                    Text(FingerprintValidator.formatColonSeparated(sig))
+                                    Text(CertificateFingerprint.formatColonSeparated(sig))
                                         .font(.caption2.monospaced())
                                         .foregroundStyle(.secondary)
                                         .textSelection(.enabled)
@@ -329,7 +338,7 @@ struct InstalledAppDetailView: View {
                                 Text("Rotated Past Signers (v3 Lineage)")
                                     .font(.caption.weight(.semibold))
                                 ForEach(pkg.pastSignerSha256s, id: \.self) { sig in
-                                    Text(FingerprintValidator.formatColonSeparated(sig))
+                                    Text(CertificateFingerprint.formatColonSeparated(sig))
                                         .font(.caption2.monospaced())
                                         .foregroundStyle(.secondary)
                                         .textSelection(.enabled)

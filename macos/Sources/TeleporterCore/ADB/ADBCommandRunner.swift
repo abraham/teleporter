@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 import os
 
@@ -213,8 +214,13 @@ public struct ADBTrackDevicesFrameDecoder: Sendable {
     }
 }
 
+/// Streams live connected USB device snapshots from `adb track-devices -l`.
+public protocol ADBDeviceTracking: Sendable {
+    func trackDevices() -> AsyncThrowingStream<[ADBDevice], Error>
+}
+
 /// Long-lived live USB device monitor using `adb track-devices -l` (4-hex-digit length-prefixed frames).
-public struct ADBDeviceTracker: Sendable {
+public struct ADBDeviceTracker: ADBDeviceTracking {
     private let overrideADBPath: String?
 
     public init(overrideADBPath: String? = nil) {
@@ -269,8 +275,19 @@ public struct ADBDeviceTracker: Sendable {
                 }
 
                 var decoder = ADBTrackDevicesFrameDecoder()
+                let fd = handle.fileDescriptor
+                var rawBuffer = [UInt8](repeating: 0, count: 4096)
                 do {
-                    while let chunk = try handle.read(upToCount: 4096), !chunk.isEmpty {
+                    while true {
+                        let bytesRead = Darwin.read(fd, &rawBuffer, rawBuffer.count)
+                        if bytesRead < 0 {
+                            if errno == EINTR { continue }
+                            break
+                        }
+                        if bytesRead == 0 {
+                            break
+                        }
+                        let chunk = Data(rawBuffer[0..<bytesRead])
                         for snapshot in try decoder.feed(chunk) {
                             continuation.yield(snapshot)
                         }

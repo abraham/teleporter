@@ -1,27 +1,95 @@
 import AppKit
 import SwiftUI
 import TeleporterCore
+import TeleporterPresentation
 
 /// Alias to SwiftUI's `State` property wrapper that avoids `SwiftUIMacros.StateMacro`
 /// lookup failures when building with macOS Command Line Tools (without full Xcode).
 typealias LocalState<Value> = SwiftUI.State<Value>
 
+/// Consistent full-pane loading view for async content panes.
+struct AsyncLoadingView: View {
+    let title: String
+    var subtitle: String? = nil
+
+    var body: some View {
+        VStack(spacing: 10) {
+            ProgressView()
+                .controlSize(.regular)
+            Text(title)
+                .font(.headline)
+            if let subtitle {
+                Text(subtitle)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .padding(24)
+    }
+}
+
+/// Compact inline error banner with a Retry action, displayed above cached data when a refresh fails.
+struct AsyncErrorBanner: View {
+    let message: String
+    let onRetry: () -> Void
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .foregroundStyle(.orange)
+            Text(message)
+                .font(.caption)
+                .lineLimit(2)
+            Spacer()
+            Button("Retry", action: onRetry)
+                .controlSize(.small)
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 6)
+        .background(Color.orange.opacity(0.12), in: RoundedRectangle(cornerRadius: 8))
+    }
+}
+
 struct RemoteIconView: View {
     let url: URL?
-    let cache: IconCache
+    let cache: any ImageDataLoading
     let fallbackSymbol: String
     var size: CGFloat = 36
 
-    @LocalState private var image: NSImage?
+    @LocalState private var loadState: AsyncLoadState<NSImage> = .initial
 
     var body: some View {
         Group {
-            if let image {
+            switch loadState {
+            case let .success(image):
                 Image(nsImage: image)
                     .resizable()
                     .interpolation(.high)
                     .aspectRatio(contentMode: .fit)
-            } else {
+            case .loading:
+                ZStack {
+                    RoundedRectangle(cornerRadius: size * 0.22, style: .continuous)
+                        .fill(Color.secondary.opacity(0.14))
+                    ProgressView()
+                        .controlSize(.mini)
+                }
+            case .error:
+                ZStack {
+                    RoundedRectangle(cornerRadius: size * 0.22, style: .continuous)
+                        .fill(Color.secondary.opacity(0.14))
+                    Image(systemName: fallbackSymbol)
+                        .font(.system(size: size * 0.45))
+                        .foregroundStyle(.secondary)
+                }
+                .overlay(alignment: .bottomTrailing) {
+                    Image(systemName: "exclamationmark.circle.fill")
+                        .font(.system(size: max(9, size * 0.28)))
+                        .foregroundStyle(.orange)
+                        .padding(2)
+                }
+            case .initial:
                 ZStack {
                     RoundedRectangle(cornerRadius: size * 0.22, style: .continuous)
                         .fill(Color.secondary.opacity(0.14))
@@ -34,12 +102,23 @@ struct RemoteIconView: View {
         .frame(width: size, height: size)
         .clipShape(RoundedRectangle(cornerRadius: size * 0.22, style: .continuous))
         .task(id: url) {
-            image = nil
-            guard let url else { return }
-            if let data = try? await cache.iconData(for: url),
-               !Task.isCancelled,
-               let loaded = NSImage(data: data) {
-                image = loaded
+            guard let url else {
+                loadState = .initial
+                return
+            }
+            loadState = .loading(previous: nil)
+            do {
+                let data = try await cache.iconData(for: url)
+                guard !Task.isCancelled else { return }
+                if let loaded = NSImage(data: data) {
+                    loadState = .success(loaded)
+                } else {
+                    loadState = .error("Invalid image data", previous: nil)
+                }
+            } catch {
+                if !Task.isCancelled {
+                    loadState = .error(error.localizedDescription, previous: nil)
+                }
             }
         }
     }
@@ -47,15 +126,16 @@ struct RemoteIconView: View {
 
 struct RemoteScreenshotView: View {
     let url: URL
-    let cache: IconCache
+    let cache: any ImageDataLoading
     var height: CGFloat = 260
 
-    @LocalState private var image: NSImage?
-    @LocalState private var failed = false
+    @LocalState private var loadState: AsyncLoadState<NSImage> = .initial
+    @LocalState private var reloadToken = UUID()
 
     var body: some View {
         Group {
-            if let image {
+            switch loadState {
+            case let .success(image):
                 Image(nsImage: image)
                     .resizable()
                     .interpolation(.high)
@@ -66,7 +146,33 @@ struct RemoteScreenshotView: View {
                         RoundedRectangle(cornerRadius: 10, style: .continuous)
                             .stroke(Color.secondary.opacity(0.2), lineWidth: 1)
                     )
-            } else if failed {
+            case .error:
+                ZStack {
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .fill(Color.secondary.opacity(0.10))
+                    VStack(spacing: 8) {
+                        Image(systemName: "photo.badge.exclamationmark")
+                            .font(.title3)
+                            .foregroundStyle(.secondary)
+                        Text("Failed to load")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                        Button("Retry") {
+                            reloadToken = UUID()
+                        }
+                        .controlSize(.mini)
+                    }
+                    .padding(8)
+                }
+                .frame(width: height * 0.56, height: height)
+            case .loading:
+                ZStack {
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .fill(Color.secondary.opacity(0.10))
+                    ProgressView().controlSize(.small)
+                }
+                .frame(width: height * 0.56, height: height)
+            case .initial:
                 ZStack {
                     RoundedRectangle(cornerRadius: 10, style: .continuous)
                         .fill(Color.secondary.opacity(0.10))
@@ -74,29 +180,21 @@ struct RemoteScreenshotView: View {
                         .foregroundStyle(.secondary)
                 }
                 .frame(width: height * 0.56, height: height)
-            } else {
-                ZStack {
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .fill(Color.secondary.opacity(0.10))
-                    ProgressView().controlSize(.small)
-                }
-                .frame(width: height * 0.56, height: height)
             }
         }
-        .task(id: url) {
-            image = nil
-            failed = false
+        .task(id: "\(url.absoluteString)#\(reloadToken.uuidString)") {
+            loadState = .loading(previous: nil)
             do {
                 let data = try await cache.iconData(for: url)
                 guard !Task.isCancelled else { return }
                 if let loaded = NSImage(data: data) {
-                    image = loaded
+                    loadState = .success(loaded)
                 } else {
-                    failed = true
+                    loadState = .error("Invalid screenshot data", previous: nil)
                 }
             } catch {
                 if !Task.isCancelled {
-                    failed = true
+                    loadState = .error(error.localizedDescription, previous: nil)
                 }
             }
         }

@@ -272,4 +272,87 @@ struct BatchUpdateQueueTests {
         #expect(summary.failedCount == 0)
         #expect(await adbExec.tracker.installCount == 1)
     }
+
+    @Test("BatchUpdateQueue rejects unpinned Git TOFU updates, handles empty input, and honors pre-cancellation")
+    func batchRejectsUnpinnedTOFUAndHandlesEmptyAndPreCancelledRuns() async throws {
+        let cacheDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("teleporter-batch-edge-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: cacheDir) }
+
+        let (v2Data, v2Info) = try loadAPK("sample-app-v2.apk")
+        let apkURL = URL(string: "https://github.com/o/unpinned/releases/download/v1.1.0/app.apk")!
+
+        let adbExec = SerialTrackingADBExecutor(installDelayNanos: 0)
+        let db = try AppDatabase.inMemory()
+        let store = CatalogStore(database: db)
+        let pipeline = APKInstallPipeline(
+            downloadManager: APKDownloadManager(cacheDirectory: cacheDir, downloader: BatchMockDownloader(dataByURL: [apkURL: v2Data])),
+            adbClient: ADBClient(executor: adbExec),
+            catalogStore: store
+        )
+        let queue = BatchUpdateQueue(pipeline: pipeline, maxConcurrentDownloads: 2)
+
+        // 1. Empty input returns immediately without touching ADB.
+        let emptySummary = await queue.run(updates: [], serial: "PIXEL123")
+        #expect(emptySummary.totalCount == 0)
+        #expect(await adbExec.tracker.installCount == 0)
+
+        let unpinnedCfg = GitReleaseAppConfig(
+            id: "gh-unpinned",
+            provider: .github,
+            displayName: "Unpinned Git App",
+            repoUrl: "https://github.com/o/unpinned",
+            owner: "o",
+            repo: "unpinned",
+            pinnedPackageName: "studio.teleporter.fixtureapp",
+            pinnedSignerSha256: nil
+        )
+        let rel = GitRelease(id: "2", tagName: "v1.1.0", name: "v1.1.0", body: "", isDraft: false, isPrerelease: false, publishedAt: nil, htmlURL: nil, assets: [])
+        let update = AvailableUpdate(
+            packageName: "studio.teleporter.fixtureapp",
+            displayName: "Unpinned Git App",
+            installedVersionName: "1.0.0",
+            installedVersionCode: 1,
+            availableVersionLabel: "v1.1.0",
+            availableVersionCode: nil,
+            releaseNotes: nil,
+            source: .gitRelease(app: unpinnedCfg, release: rel, asset: GitReleaseAsset(id: "a1", name: "app.apk", size: v2Info.fileSize, downloadURL: apkURL, sha256Digest: v2Info.fileSha256))
+        )
+
+        // 2. Pre-cancelled queue cancels immediately without downloading or installing.
+        let preCancelled = BatchUpdateCancellation()
+        preCancelled.cancel()
+        let cancelledSummary = await queue.run(updates: [update], serial: "PIXEL123", cancellation: preCancelled)
+        #expect(cancelledSummary.cancelledCount == 1)
+        #expect(cancelledSummary.failedCount == 0)
+        #expect(await adbExec.tracker.installCount == 0)
+
+        // 3. Unpinned Git app with no installed signer requires TOFU -> batch queue MUST block it before ADB.
+        final class ProgressBox: @unchecked Sendable {
+            private let lock = NSLock()
+            private var snapshots: [BatchUpdateProgress] = []
+            func append(_ p: BatchUpdateProgress) { lock.lock(); snapshots.append(p); lock.unlock() }
+            var last: BatchUpdateProgress? { lock.lock(); defer { lock.unlock() }; return snapshots.last }
+        }
+        let progressBox = ProgressBox()
+
+        let tofuSummary = await queue.run(
+            updates: [update],
+            serial: "PIXEL123",
+            installedPackages: [:],
+            onProgress: { progressBox.append($0) }
+        )
+        #expect(tofuSummary.failedCount == 1)
+        #expect(tofuSummary.succeededCount == 0)
+        #expect(await adbExec.tracker.installCount == 0)
+
+        let finalProgress = try #require(progressBox.last)
+        #expect(finalProgress.totalCount == 1)
+        #expect(finalProgress.completedCount == 1)
+        #expect(finalProgress.failedCount == 1)
+        #expect(finalProgress.succeededCount == 0)
+        #expect(finalProgress.cancelledCount == 0)
+        #expect(finalProgress.overallFraction == 1.0)
+        #expect(finalProgress.failedUpdates.map(\.id) == [update.id])
+    }
 }

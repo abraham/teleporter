@@ -1,5 +1,6 @@
 import SwiftUI
 import TeleporterCore
+import TeleporterPresentation
 
 struct SidebarView: View {
     @Bindable var state: AppState
@@ -32,16 +33,17 @@ struct SidebarView: View {
 
     @ViewBuilder
     private var deviceStatusCard: some View {
-        let readiness = state.usbReadiness
+        @Bindable var device = state.device
+        let readiness = device.usbReadiness
 
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 6) {
                 Circle()
                     .fill(statusDotColor(for: readiness))
                     .frame(width: 8, height: 8)
-                if state.connectedDevices.count > 1 {
-                    Picker("Device", selection: $state.selectedDeviceSerial) {
-                        ForEach(state.connectedDevices) { dev in
+                if device.connectedDevices.count > 1 {
+                    Picker("Device", selection: $device.selectedDeviceSerial) {
+                        ForEach(device.connectedDevices) { dev in
                             Text(dev.displayName).tag(Optional(dev.serial))
                         }
                     }
@@ -74,40 +76,92 @@ struct SidebarView: View {
                         }
                     }
 
+                    if let inspectError = device.deviceInspectionState.errorMessage {
+                        HStack(spacing: 4) {
+                            Image(systemName: "exclamationmark.triangle.fill")
+                                .font(.caption2)
+                                .foregroundStyle(.orange)
+                            Text(inspectError)
+                                .font(.caption2)
+                                .foregroundStyle(.orange)
+                                .lineLimit(2)
+                        }
+                        Button("Retry Inspection") {
+                            Task { await device.refreshSelectedDeviceDetails() }
+                        }
+                        .controlSize(.mini)
+                    }
+
                     VStack(alignment: .leading, spacing: 4) {
                         HStack(spacing: 6) {
-                            if state.companionPing != nil {
-                                Button(state.isSyncingCompanion ? "Syncing…" : "Sync Companion") {
-                                    Task { await state.syncWithCompanion() }
+                            if device.companionPing != nil {
+                                Button(device.isSyncingCompanion ? "Syncing…" : "Sync Companion") {
+                                    Task { await device.syncWithCompanion() }
                                 }
                                 .controlSize(.mini)
-                                .disabled(state.isSyncingCompanion || state.isInstallingCompanion)
+                                .disabled(device.isSyncingCompanion || device.isInstallingCompanion)
 
-                                if case .updateAvailable = state.companionAvailability {
-                                    Button(state.isInstallingCompanion ? "Updating…" : "Update Companion") {
-                                        Task { await state.installOrUpdateCompanionApp() }
+                                if case .updateAvailable = device.companionAvailability {
+                                    Button(device.isInstallingCompanion ? "Updating…" : "Update Companion") {
+                                        Task { await device.installOrUpdateCompanionApp() }
                                     }
                                     .controlSize(.mini)
                                     .buttonStyle(.borderedProminent)
-                                    .disabled(state.isInstallingCompanion)
+                                    .disabled(device.isInstallingCompanion)
+                                } else if device.companionAvailabilityState.isLoading {
+                                    ProgressView().controlSize(.mini)
                                 }
                             } else {
-                                Button(state.isInstallingCompanion ? "Installing…" : "Install Companion") {
-                                    Task { await state.installOrUpdateCompanionApp() }
+                                Button(device.isInstallingCompanion ? "Installing…" : "Install Companion") {
+                                    Task { await device.installOrUpdateCompanionApp() }
                                 }
                                 .controlSize(.mini)
                                 .buttonStyle(.borderedProminent)
-                                .disabled(state.isInstallingCompanion)
+                                .disabled(device.isInstallingCompanion)
                             }
                         }
 
-                        if let stage = state.activeInstallStages[CompanionInstallerService.trackedAppId] {
+                        if let syncError = device.companionSyncState.errorMessage {
+                            Text(syncError)
+                                .font(.caption2)
+                                .foregroundStyle(.orange)
+                                .lineLimit(2)
+                        } else if let availError = device.companionAvailabilityState.errorMessage {
+                            Text(availError)
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                                .lineLimit(2)
+                        }
+
+                        if let stage = state.alerts.activeInstallStages[CompanionInstallerService.trackedAppId] {
                             InstallStageProgressView(stage: stage)
                         }
                     }
                     .padding(.top, 2)
-                } else if state.isLoadingDevice {
-                    ProgressView().controlSize(.mini)
+                } else {
+                    switch device.deviceInspectionState {
+                    case .loading:
+                        HStack(spacing: 6) {
+                            ProgressView().controlSize(.mini)
+                            Text("Inspecting device…")
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                        }
+                    case let .error(message, _):
+                        Text(message)
+                            .font(.caption2)
+                            .foregroundStyle(.orange)
+                            .lineLimit(3)
+                        Button("Retry") {
+                            Task { await device.refreshSelectedDeviceDetails() }
+                        }
+                        .controlSize(.mini)
+                    case .initial, .success:
+                        Button("Inspect Device") {
+                            Task { await device.refreshSelectedDeviceDetails() }
+                        }
+                        .controlSize(.mini)
+                    }
                 }
             } else {
                 Text(readiness.guidance)
@@ -116,7 +170,7 @@ struct SidebarView: View {
                     .lineLimit(3)
 
                 Button("USB Setup Guide…") {
-                    state.showingUSBOnboarding = true
+                    state.alerts.showingUSBOnboarding = true
                 }
                 .controlSize(.small)
             }
@@ -136,9 +190,9 @@ struct SidebarView: View {
 
     private func badgeCount(for section: SidebarSection) -> Int? {
         switch section {
-        case .updates: return state.updateReport.eligibleUpdates.count
-        case .gitRepos: return state.gitApps.count
-        case .installed: return state.installedPackages.count
+        case .updates: return state.updates.report.eligibleUpdates.count
+        case .gitRepos: return state.gitRepos.apps.count
+        case .installed: return state.device.installedPackages.count
         default: return nil
         }
     }

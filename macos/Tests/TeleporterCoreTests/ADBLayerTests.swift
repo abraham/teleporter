@@ -378,4 +378,143 @@ struct ADBLayerTests {
 
         #expect(ADBLocator.locate(overridePath: nil, environment: ["PATH": "/nonexistent"], isExecutable: { _ in false }) == nil)
     }
+
+    @Test("ADBClient supports injected ADBDeviceTracking and restartServer()")
+    func adbClientInjectedTrackerAndRestartServer() async throws {
+        struct StubDeviceTracker: ADBDeviceTracking {
+            let snapshots: [[ADBDevice]]
+
+            func trackDevices() -> AsyncThrowingStream<[ADBDevice], Error> {
+                let snapshots = self.snapshots
+                return AsyncThrowingStream { continuation in
+                    for snapshot in snapshots {
+                        continuation.yield(snapshot)
+                    }
+                    continuation.finish()
+                }
+            }
+        }
+
+        let mockDevice = ADBDevice(serial: "MOCK001", state: .device, model: "Pixel_11_Pro_XL")
+        let executor = MockADBExecutor { args in
+            if args == ["kill-server"] {
+                // Non-zero kill-server (e.g. daemon not running) must not prevent start-server.
+                return ADBProcessResult(exitCode: 1, stdout: "", stderr: "cannot connect to daemon")
+            }
+            return ADBProcessResult(exitCode: 0, stdout: "* daemon started successfully\n")
+        }
+
+        let client = ADBClient(
+            executor: executor,
+            deviceTracker: StubDeviceTracker(snapshots: [[], [mockDevice]])
+        )
+
+        var received: [[ADBDevice]] = []
+        for try await snapshot in client.trackDevices() {
+            received.append(snapshot)
+        }
+        #expect(received == [[], [mockDevice]])
+
+        try await client.restartServer()
+        #expect(executor.recordedCommands == [["kill-server"], ["start-server"]])
+
+        let failingStartExecutor = MockADBExecutor { args in
+            if args == ["start-server"] {
+                return ADBProcessResult(exitCode: 1, stdout: "", stderr: "failed to start daemon")
+            }
+            return ADBProcessResult(exitCode: 0, stdout: "")
+        }
+        let failingClient = ADBClient(executor: failingStartExecutor)
+        await #expect(throws: ADBError.commandFailed(arguments: ["start-server"], exitCode: 1, stderr: "failed to start daemon")) {
+            try await failingClient.restartServer()
+        }
+    }
+
+    @Test("ADBClient handles missing dumpsys entries, generic install failures, and Failure-on-0 uninstalls")
+    func adbClientFallbackAndErrorPaths() async throws {
+        let executor = MockADBExecutor { args in
+            if args.suffix(4) == ["list", "packages", "-3", "-i"] {
+                return ADBProcessResult(
+                    exitCode: 0,
+                    stdout: "package:com.example.missing  installer=com.android.vending\n"
+                )
+            }
+            if args.suffix(3) == ["dumpsys", "package", "packages"] {
+                return ADBProcessResult(exitCode: 0, stdout: "Packages:\n")
+            }
+            if args.contains("install") {
+                return ADBProcessResult(exitCode: 1, stdout: "", stderr: "adb: device offline")
+            }
+            if args.contains("uninstall") {
+                return ADBProcessResult(exitCode: 0, stdout: "Failure [DELETE_FAILED_INTERNAL_ERROR]\n")
+            }
+            return ADBProcessResult(exitCode: 0, stdout: "")
+        }
+
+        let client = ADBClient(executor: executor)
+
+        // Package missing from dumpsys falls back to pm list metadata.
+        let pkgs = try await client.listInstalledThirdPartyPackages(serial: "SER01")
+        #expect(pkgs.count == 1)
+        #expect(pkgs[0].packageName == "com.example.missing")
+        #expect(pkgs[0].versionCode == 0)
+        #expect(pkgs[0].installerPackageName == "com.android.vending")
+
+        // Non-INSTALL_FAILED install error throws .commandFailed.
+        do {
+            try await client.installAPK(serial: "SER01", apkURL: URL(fileURLWithPath: "/tmp/app.apk"))
+            Issue.record("Expected commandFailed for offline install")
+        } catch let err as ADBError {
+            guard case .commandFailed = err else {
+                Issue.record("Unexpected error: \(err)")
+                return
+            }
+        }
+
+        // Exit code 0 with "Failure" stdout on uninstall throws .commandFailed.
+        do {
+            try await client.uninstallPackage(serial: "SER01", packageName: "com.example.missing")
+            Issue.record("Expected commandFailed for uninstall Failure output")
+        } catch let err as ADBError {
+            guard case .commandFailed = err else {
+                Issue.record("Unexpected error: \(err)")
+                return
+            }
+        }
+    }
+
+    @Test("ADBDeviceTracker propagates malformed frame errors and terminates cleanly on early cancellation")
+    func adbDeviceTrackerErrorAndEarlyCancellation() async throws {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("teleporter-tracker-err-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        // 1. Malformed frame header finishes the stream with an error.
+        let badADB = tempDir.appendingPathComponent("adb-bad")
+        try "#!/bin/sh\nprintf 'ZZZZ'\n".write(to: badADB, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: badADB.path)
+
+        let badTracker = ADBDeviceTracker(overrideADBPath: badADB.path)
+        do {
+            for try await _ in badTracker.trackDevices() {}
+            Issue.record("Expected malformed frame error")
+        } catch is ADBError {
+            // Expected
+        }
+
+        // 2. Early consumer break triggers stream termination and stops the child process.
+        let longADB = tempDir.appendingPathComponent("adb-long")
+        try "#!/bin/sh\nprintf '0000'\nexec sleep 30\n".write(to: longADB, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: longADB.path)
+
+        let longTracker = ADBDeviceTracker(overrideADBPath: longADB.path)
+        var snapshotCount = 0
+        for try await snapshot in longTracker.trackDevices() {
+            #expect(snapshot.isEmpty)
+            snapshotCount += 1
+            break
+        }
+        #expect(snapshotCount == 1)
+    }
 }

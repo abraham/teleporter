@@ -1,0 +1,356 @@
+import Foundation
+import Observation
+import TeleporterCore
+
+/// Thin top-level coordinator owning the composition root (`AppContainer`), navigation state,
+/// and the five focused `@Observable` feature stores.
+@MainActor
+@Observable
+public final class AppState {
+    public static let appVersion: String = TeleporterVersion.current()
+    public static let officialFDroidRepo: FDroidRepoConfig = FDroidSyncService.officialRepo
+
+    // Navigation & Keychain indicator
+    public var selectedSection: SidebarSection = .fdroidCatalog
+    public var hasGitHubToken = false
+
+    // Composition root & focused feature stores
+    public let container: AppContainer
+    public let alerts: InstallAlertsStore
+    public let device: DeviceStore
+    public let fdroid: FDroidCatalogStore
+    public let gitRepos: GitReposStore
+    public let updates: UpdatesStore
+    public let installedApps: InstalledAppsStore
+
+    private var initialLoadTask: Task<Void, Never>?
+
+    public var iconCache: IconCache { container.iconCache }
+    public var screenshotCache: IconCache { container.screenshotCache }
+
+    public init(
+        container: AppContainer = .live(),
+        autoLoad: Bool = true,
+        adbDebounceInterval: Duration = .milliseconds(250),
+        autoSyncDebounceInterval: Duration = .milliseconds(250),
+        searchDebounceInterval: Duration = .milliseconds(180)
+    ) {
+        self.container = container
+        self.alerts = InstallAlertsStore()
+        self.device = DeviceStore(
+            container: container,
+            alerts: alerts,
+            adbDebounceInterval: adbDebounceInterval,
+            autoSyncDebounceInterval: autoSyncDebounceInterval
+        )
+        self.fdroid = FDroidCatalogStore(
+            container: container,
+            alerts: alerts,
+            searchDebounceInterval: searchDebounceInterval
+        )
+        self.gitRepos = GitReposStore(container: container, alerts: alerts)
+        self.updates = UpdatesStore(container: container, alerts: alerts)
+        self.installedApps = InstalledAppsStore()
+
+        wireStoreCallbacks()
+        seedDefaultsIfNeeded()
+        refreshTokenStatus()
+
+        if let warning = container.databaseFallbackWarning {
+            alerts.errorMessage = warning
+        }
+
+        if autoLoad {
+            initialLoadTask = Task { [weak self] in
+                await self?.reloadAllFromStore()
+            }
+        }
+    }
+
+    public func shutdown() {
+        initialLoadTask?.cancel()
+        initialLoadTask = nil
+        device.shutdown()
+        fdroid.shutdown()
+        updates.shutdown()
+        alerts.cancelAllPendingRequests()
+    }
+
+    public func reloadAllFromStore() async {
+        async let fdroidReload: Void = fdroid.reload()
+        async let gitReload: Void = gitRepos.reload()
+        async let ignoredReload: Void = updates.reloadIgnoredPackages()
+        async let matchesReload: Void = device.refreshInstalledFDroidMatches()
+        _ = await (fdroidReload, gitReload, ignoredReload, matchesReload)
+        rebuildInstalledAppsCatalog()
+        await updates.recomputeReport(
+            installedPackages: device.installedPackages,
+            deviceProperties: device.deviceProperties
+        )
+    }
+
+    public func rebuildInstalledAppsCatalog() {
+        installedApps.rebuild(
+            installedPackages: device.installedPackages,
+            gitApps: gitRepos.apps,
+            fdroidMatches: device.installedFDroidMatches
+        )
+    }
+
+    public func refreshAllSourcesAndDevice() async {
+        await fdroid.syncRepos()
+        await gitRepos.refreshAll()
+        await device.refreshSelectedDeviceDetails()
+    }
+
+    // MARK: - Installed App Attribution & Cross-Tab Navigation
+
+    public func resolvedSource(for pkg: InstalledPackageInfo) -> InstalledAppSource {
+        InstalledAppSourceResolver.resolve(
+            package: pkg,
+            gitApps: gitRepos.apps,
+            fdroidMatches: device.installedFDroidMatches
+        )
+    }
+
+    public func displayName(forPackage packageName: String) -> String {
+        InstalledAppSourceResolver.displayName(
+            forPackage: packageName,
+            gitApps: gitRepos.apps,
+            fdroidMatches: device.installedFDroidMatches
+        )
+    }
+
+    public func openInFDroidCatalog(_ app: StoredFDroidApp) {
+        selectedSection = .fdroidCatalog
+        Task { await fdroid.openApp(app) }
+    }
+
+    public func openInGitRepos(_ app: StoredGitReleaseApp) {
+        selectedSection = .gitRepos
+        gitRepos.selectedAppId = app.id
+    }
+
+    // MARK: - Batch Updates
+
+    public func updateAllEligible() async {
+        await runBatchUpdates(updates.report.eligibleUpdates)
+    }
+
+    public func retryFailedBatchUpdates() async {
+        guard let failed = updates.batchProgress?.failedUpdates, !failed.isEmpty else { return }
+        await runBatchUpdates(failed)
+    }
+
+    public func runBatchUpdates(_ targetUpdates: [AvailableUpdate]) async {
+        await updates.runBatchUpdates(
+            targetUpdates,
+            device: device.selectedDevice,
+            deviceProperties: device.deviceProperties,
+            installedPackages: device.installedPackages,
+            overrideADBPath: device.effectiveADBOverridePath,
+            onCompleted: { [weak self] in
+                guard let self else { return }
+                await self.reloadAllFromStore()
+                await self.device.refreshSelectedDeviceDetails()
+            }
+        )
+    }
+
+    // MARK: - Interactive Single-App Install / Uninstall
+
+    public func performUninstallAndReinstall(packageName: String) async {
+        let reinstall = alerts.takePendingReinstallAction()
+        await uninstallPackage(packageName)
+        if alerts.errorMessage == nil, let reinstall {
+            await reinstall()
+        }
+    }
+
+    public func installFDroidApp(app: StoredFDroidApp, version: FDroidPackageVersion) async {
+        guard let selectedDevice = device.selectedDevice, selectedDevice.state.isReady else {
+            alerts.showingUSBOnboarding = true
+            return
+        }
+        guard let repo = fdroid.repos.first(where: { $0.id == app.repoId })?.config else {
+            alerts.errorMessage = "Repository metadata not found for \(app.name)."
+            return
+        }
+
+        let key = app.id
+        alerts.errorMessage = nil
+        alerts.activeDiagnostic = nil
+        alerts.statusMessage = "Installing \(app.name)…"
+        let coordinator = container.makeInstallCoordinator(overrideADBPath: device.effectiveADBOverridePath)
+        defer { alerts.activeInstallStages.removeValue(forKey: key) }
+
+        do {
+            let inspection = try await coordinator.installFDroidVersion(
+                repo: repo,
+                version: version,
+                serial: selectedDevice.serial,
+                deviceProperties: device.deviceProperties,
+                installedPackage: device.installedPackages[app.packageName],
+                onStage: { [weak alerts] stage in
+                    Task { @MainActor [weak alerts] in
+                        alerts?.activeInstallStages[key] = stage
+                    }
+                }
+            )
+            alerts.statusMessage = "Installed \(app.name) v\(inspection.manifest.versionName ?? version.versionName)."
+            await device.refreshSelectedDeviceDetails()
+        } catch {
+            alerts.presentError(
+                error,
+                packageName: app.packageName,
+                reinstallAction: { [weak self] in
+                    await self?.installFDroidApp(app: app, version: version)
+                }
+            )
+        }
+    }
+
+    public func installGitReleaseApp(app: StoredGitReleaseApp, release: GitRelease, asset: GitReleaseAsset) async {
+        guard let selectedDevice = device.selectedDevice, selectedDevice.state.isReady else {
+            alerts.showingUSBOnboarding = true
+            return
+        }
+
+        let key = app.id
+        alerts.errorMessage = nil
+        alerts.activeDiagnostic = nil
+        alerts.statusMessage = "Installing \(app.config.displayName)…"
+        let coordinator = container.makeInstallCoordinator(overrideADBPath: device.effectiveADBOverridePath)
+        let installedSnapshot = device.installedPackages
+        defer { alerts.activeInstallStages.removeValue(forKey: key) }
+
+        do {
+            let inspection = try await coordinator.installGitReleaseAsset(
+                app: app.config,
+                release: release,
+                asset: asset,
+                serial: selectedDevice.serial,
+                deviceProperties: device.deviceProperties,
+                installedPackage: app.config.pinnedPackageName.flatMap { installedSnapshot[$0] },
+                installedPackageLookup: { pkg in installedSnapshot[pkg] },
+                onStage: { [weak alerts] stage in
+                    Task { @MainActor [weak alerts] in
+                        alerts?.activeInstallStages[key] = stage
+                    }
+                },
+                confirmTOFU: { [weak alerts] decision in
+                    guard let alerts else { return false }
+                    return await alerts.requestTOFUApproval(displayName: app.config.displayName, decision: decision)
+                }
+            )
+            await reloadAllFromStore()
+            alerts.statusMessage = "Installed \(app.config.displayName) v\(inspection.manifest.versionName ?? release.tagName)."
+            await device.refreshSelectedDeviceDetails()
+        } catch let err as APKInstallError where err == .tofuRejected {
+            alerts.statusMessage = nil
+        } catch {
+            alerts.presentError(
+                error,
+                packageName: app.config.pinnedPackageName,
+                reinstallAction: { [weak self] in
+                    await self?.installGitReleaseApp(app: app, release: release, asset: asset)
+                }
+            )
+        }
+    }
+
+    public func uninstallPackage(_ packageName: String) async {
+        guard let selectedDevice = device.selectedDevice, selectedDevice.state.isReady else {
+            alerts.errorMessage = "Connect an authorized Android device via USB first."
+            return
+        }
+        alerts.errorMessage = nil
+        alerts.statusMessage = "Uninstalling \(packageName)…"
+        let coordinator = container.makeInstallCoordinator(overrideADBPath: device.effectiveADBOverridePath)
+        do {
+            try await coordinator.uninstallPackage(serial: selectedDevice.serial, packageName: packageName)
+            alerts.statusMessage = "Uninstalled \(packageName)."
+            await device.refreshSelectedDeviceDetails()
+        } catch let err as APKInstallError {
+            alerts.errorMessage = err.userFriendlyMessage
+            alerts.statusMessage = nil
+        } catch {
+            alerts.errorMessage = "Uninstall failed: \(error.localizedDescription)"
+            alerts.statusMessage = nil
+        }
+    }
+
+    // MARK: - Keychain Token Management
+
+    public func saveGitHubToken(_ token: String) {
+        let trimmed = token.trimmingCharacters(in: .whitespacesAndNewlines)
+        do {
+            if trimmed.isEmpty {
+                try container.tokenStore.deleteToken(for: GitHubReleaseProvider.tokenAccount)
+            } else {
+                try container.tokenStore.saveToken(trimmed, for: GitHubReleaseProvider.tokenAccount)
+            }
+            refreshTokenStatus()
+        } catch {
+            alerts.errorMessage = "Keychain error: \(error)"
+        }
+    }
+
+    public func refreshTokenStatus() {
+        hasGitHubToken = container.tokenStore.hasToken(for: GitHubReleaseProvider.tokenAccount)
+    }
+
+    // MARK: - Private Wiring
+
+    private func wireStoreCallbacks() {
+        fdroid.deviceContextProvider = { [weak self] in
+            guard let self else { return (nil, [:]) }
+            return (self.device.deviceProperties, self.device.installedPackages)
+        }
+        fdroid.onReposMutated = { [weak self] in
+            guard let self else { return }
+            await self.reloadAllFromStore()
+            self.device.scheduleAutomaticCompanionSync()
+        }
+        gitRepos.onReposMutated = { [weak self] in
+            guard let self else { return }
+            await self.reloadAllFromStore()
+            self.device.scheduleAutomaticCompanionSync()
+        }
+        gitRepos.onReleasesRefreshed = { [weak self] in
+            guard let self else { return }
+            await self.updates.recomputeReport(
+                installedPackages: self.device.installedPackages,
+                deviceProperties: self.device.deviceProperties
+            )
+        }
+        updates.onIgnoredPackagesChanged = { [weak self] in
+            guard let self else { return }
+            await self.updates.recomputeReport(
+                installedPackages: self.device.installedPackages,
+                deviceProperties: self.device.deviceProperties
+            )
+            self.device.scheduleAutomaticCompanionSync()
+        }
+        device.onDeviceContextChanged = { [weak self] in
+            guard let self else { return }
+            self.rebuildInstalledAppsCatalog()
+            await self.updates.recomputeReport(
+                installedPackages: self.device.installedPackages,
+                deviceProperties: self.device.deviceProperties
+            )
+            await self.fdroid.reloadSelectedVersions()
+        }
+        device.onLocalConfigChangedFromCompanion = { [weak self] in
+            await self?.reloadAllFromStore()
+        }
+    }
+
+    private func seedDefaultsIfNeeded() {
+        do {
+            try container.store.seedFDroidRepoIfEmpty(Self.officialFDroidRepo)
+        } catch {
+            alerts.errorMessage = "Failed to seed official F-Droid repo: \(error.localizedDescription)"
+        }
+    }
+}

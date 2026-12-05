@@ -1,17 +1,18 @@
 import AppKit
 import SwiftUI
 import TeleporterCore
+import TeleporterPresentation
 
 /// Live, step-by-step USB Debugging + Google Advanced Protection onboarding guide.
 /// Each step updates automatically as `adb track-devices` detects the phone and authorization.
 struct USBOnboardingSheet: View {
-    @Bindable var state: AppState
+    @Bindable var device: DeviceStore
     @Environment(\.dismiss) private var dismiss
 
     @LocalState private var copiedCommand: String?
 
     var body: some View {
-        let readiness = state.usbReadiness
+        let readiness = device.usbReadiness
         let steps = USBReadinessEvaluator.onboardingSteps(for: readiness)
 
         VStack(alignment: .leading, spacing: 16) {
@@ -85,13 +86,13 @@ struct USBOnboardingSheet: View {
 
             HStack {
                 Button("Re-check ADB") {
-                    state.refreshADBPath()
-                    state.startMonitoringDevices()
+                    device.refreshADBPath()
+                    device.startMonitoringDevices()
                 }
                 Button("Restart ADB Server") {
-                    Task { await state.restartADBServer() }
+                    Task { await device.restartADBServer() }
                 }
-                .disabled(state.resolvedADBPath == nil)
+                .disabled(device.resolvedADBPath == nil)
 
                 Spacer()
 

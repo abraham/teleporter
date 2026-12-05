@@ -112,9 +112,32 @@ public protocol GitReleaseProvider: Sendable {
         includePrereleases: Bool,
         etag: String?
     ) async throws -> GitReleaseFetchResult
+
+    func fetchRecentReleases(
+        owner: String,
+        repo: String,
+        includePrereleases: Bool,
+        limit: Int,
+        etag: String?
+    ) async throws -> GitReleaseFetchResult
 }
 
 public extension GitReleaseProvider {
+    func fetchRecentReleases(
+        owner: String,
+        repo: String,
+        includePrereleases: Bool,
+        limit: Int = 10,
+        etag: String? = nil
+    ) async throws -> GitReleaseFetchResult {
+        try await fetchReleases(
+            owner: owner,
+            repo: repo,
+            includePrereleases: includePrereleases,
+            etag: etag
+        )
+    }
+
     /// Convenience helper combining `fetchReleases` with ABI/regex `.apk` asset resolution.
     func latestCompatibleRelease(
         owner: String,

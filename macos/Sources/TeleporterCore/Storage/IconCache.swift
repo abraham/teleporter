@@ -7,9 +7,14 @@ public enum IconCacheError: Error, Equatable, Sendable {
     case emptyPayload
 }
 
+/// Asynchronous image-data loading seam so SwiftUI views do not depend on a concrete cache actor.
+public protocol ImageDataLoading: Sendable {
+    func iconData(for url: URL) async throws -> Data
+}
+
 /// Two-tier (in-memory + disk) icon cache keyed by SHA-256 of the icon URL.
 /// Coalesces concurrent requests for the same URL and automatically prunes disk growth.
-public actor IconCache {
+public actor IconCache: ImageDataLoading {
     private let cacheDirectory: URL
     private let transport: any HTTPTransport
     private let maxIconBytes: Int

@@ -119,10 +119,7 @@ public enum JARVerifier {
     }
 
     public static func normalizeFingerprint(_ fingerprint: String) -> String {
-        fingerprint
-            .replacingOccurrences(of: ":", with: "")
-            .replacingOccurrences(of: " ", with: "")
-            .uppercased()
+        CertificateFingerprint.normalize(fingerprint)
     }
 
     private static func verifyCMSSignature(

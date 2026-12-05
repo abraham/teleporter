@@ -163,6 +163,19 @@ public struct UpdateDiffEngine: Sendable {
         self.catalogStore = catalogStore
     }
 
+    /// Asynchronously computes the update diff report off the caller's actor.
+    public func computeReportAsync(
+        installedPackages: [String: InstalledPackageInfo],
+        deviceProperties: AndroidDeviceProperties?
+    ) async throws -> UpdateDiffReport {
+        try await Task.detached(priority: .userInitiated) {
+            try self.computeReport(
+                installedPackages: installedPackages,
+                deviceProperties: deviceProperties
+            )
+        }.value
+    }
+
     public func computeReport(
         installedPackages: [String: InstalledPackageInfo],
         deviceProperties: AndroidDeviceProperties?

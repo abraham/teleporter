@@ -4,14 +4,21 @@ import Foundation
 /// scanning, and APK installation/uninstallation.
 public struct ADBClient: Sendable {
     private let executor: any ADBExecuting
-    private let tracker: ADBDeviceTracker
+    private let tracker: any ADBDeviceTracking
 
     public init(
         executor: any ADBExecuting = ADBProcessRunner(),
-        overrideADBPath: String? = nil
+        overrideADBPath: String? = nil,
+        deviceTracker: (any ADBDeviceTracking)? = nil
     ) {
         self.executor = executor
-        self.tracker = ADBDeviceTracker(overrideADBPath: overrideADBPath)
+        self.tracker = deviceTracker ?? ADBDeviceTracker(overrideADBPath: overrideADBPath)
+    }
+
+    /// Restarts the local ADB daemon (`adb kill-server` followed by `adb start-server`).
+    public func restartServer() async throws {
+        _ = try? await executor.run(arguments: ["kill-server"])
+        _ = try await runChecked(["start-server"])
     }
 
     public func listDevices() async throws -> [ADBDevice] {

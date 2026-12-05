@@ -47,7 +47,7 @@ public extension FDroidRepoConfig {
             id: id,
             name: name,
             url: url,
-            fingerprintSha256: JARVerifier.normalizeFingerprint(fingerprintSha256),
+            fingerprintSha256: CertificateFingerprint.normalize(fingerprintSha256),
             enabled: enabled,
             priority: priority
         )
@@ -66,7 +66,7 @@ public extension GitReleaseAppConfig {
             assetFilterRegex: assetFilterRegex,
             includePrereleases: includePrereleases,
             pinnedPackageName: pinnedPackageName,
-            pinnedSignerSha256: pinnedSignerSha256.map(JARVerifier.normalizeFingerprint),
+            pinnedSignerSha256: pinnedSignerSha256.map(CertificateFingerprint.normalize),
             lastInstalledTag: lastInstalledTag,
             lastInstalledReleaseId: lastInstalledReleaseId,
             lastInstalledVersionCode: lastInstalledVersionCode,

@@ -30,6 +30,17 @@ public struct CompanionReleaseSource: Equatable, Sendable {
         "https://github.com/\(owner)/\(repo)"
     }
 
+    public static func fromSlug(_ slug: String) -> CompanionReleaseSource {
+        let parts = slug
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .split(separator: "/")
+            .map(String.init)
+        return CompanionReleaseSource(
+            owner: parts.count == 2 && !parts[0].isEmpty ? parts[0] : defaultOwner,
+            repo: parts.count == 2 && !parts[1].isEmpty ? parts[1] : defaultRepo
+        )
+    }
+
     public func asGitReleaseAppConfig(
         existing: GitReleaseAppConfig? = nil
     ) -> GitReleaseAppConfig {

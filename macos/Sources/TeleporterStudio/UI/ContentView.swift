@@ -1,10 +1,14 @@
 import SwiftUI
 import TeleporterCore
+import TeleporterPresentation
 
 struct ContentView: View {
     @Bindable var state: AppState
 
     var body: some View {
+        @Bindable var alerts = state.alerts
+        @Bindable var gitRepos = state.gitRepos
+
         NavigationSplitView {
             SidebarView(state: state)
                 .navigationSplitViewColumnWidth(min: 210, ideal: 235, max: 280)
@@ -15,17 +19,16 @@ struct ContentView: View {
             detailColumn
         }
         .safeAreaInset(edge: .bottom) {
-            if let message = state.errorMessage ?? state.statusMessage {
+            if let message = alerts.errorMessage ?? alerts.statusMessage {
                 HStack(spacing: 8) {
-                    Image(systemName: state.errorMessage != nil ? "exclamationmark.triangle.fill" : "info.circle")
-                        .foregroundStyle(state.errorMessage != nil ? .orange : .secondary)
+                    Image(systemName: alerts.errorMessage != nil ? "exclamationmark.triangle.fill" : "info.circle")
+                        .foregroundStyle(alerts.errorMessage != nil ? .orange : .secondary)
                     Text(message)
                         .font(.caption)
                         .lineLimit(1)
                     Spacer()
                     Button("Dismiss") {
-                        state.errorMessage = nil
-                        state.statusMessage = nil
+                        alerts.dismissBanner()
                     }
                     .buttonStyle(.borderless)
                     .font(.caption)
@@ -36,8 +39,8 @@ struct ContentView: View {
             }
         }
         .sheet(
-            item: $state.pendingTOFURequest,
-            onDismiss: { state.promoteNextTOFURequestIfNeeded() }
+            item: $alerts.pendingTOFURequest,
+            onDismiss: { alerts.promoteNextTOFURequestIfNeeded() }
         ) { request in
             TOFUConfirmationSheet(
                 displayName: request.displayName,
@@ -51,45 +54,45 @@ struct ContentView: View {
             )
             .interactiveDismissDisabled(true)
         }
-        .sheet(isPresented: $state.showingAddGitRepoSheet) {
+        .sheet(isPresented: $gitRepos.showingAddSheet) {
             AddGitRepoSheet(state: state)
         }
-        .sheet(isPresented: $state.showingUSBOnboarding) {
-            USBOnboardingSheet(state: state)
+        .sheet(isPresented: $alerts.showingUSBOnboarding) {
+            USBOnboardingSheet(device: state.device)
         }
-        .sheet(item: $state.activeDiagnostic) { diagnostic in
+        .sheet(item: $alerts.activeDiagnostic) { diagnostic in
             ErrorDiagnosticSheet(
                 diagnostic: diagnostic,
-                onOpenUSBGuide: { state.showingUSBOnboarding = true },
+                onOpenUSBGuide: { alerts.showingUSBOnboarding = true },
                 onUninstallAndReinstall: { pkg in
                     Task { await state.performUninstallAndReinstall(packageName: pkg) }
                 },
-                onDismiss: { state.activeDiagnostic = nil }
+                onDismiss: { alerts.clearDiagnostic() }
             )
         }
         .confirmationDialog(
-            "Uninstall \(state.pendingUninstallPackage ?? "App")?",
+            "Uninstall \(alerts.pendingUninstallPackage ?? "App")?",
             isPresented: Binding(
-                get: { state.pendingUninstallPackage != nil },
-                set: { if !$0 { state.pendingUninstallPackage = nil } }
+                get: { alerts.pendingUninstallPackage != nil },
+                set: { if !$0 { alerts.pendingUninstallPackage = nil } }
             ),
             titleVisibility: .visible
         ) {
-            if let pkg = state.pendingUninstallPackage {
+            if let pkg = alerts.pendingUninstallPackage {
                 Button("Uninstall (Erases App Data)", role: .destructive) {
-                    state.pendingUninstallPackage = nil
+                    alerts.pendingUninstallPackage = nil
                     Task { await state.uninstallPackage(pkg) }
                 }
             }
             Button("Cancel", role: .cancel) {
-                state.pendingUninstallPackage = nil
+                alerts.pendingUninstallPackage = nil
             }
         } message: {
             Text("Uninstalling this app from your Android device will permanently delete its local data.")
         }
         .frame(minWidth: 960, minHeight: 620)
         .onAppear {
-            state.startMonitoringDevices()
+            state.device.startMonitoringDevices()
         }
     }
 
@@ -118,7 +121,7 @@ struct ContentView: View {
     private var detailColumn: some View {
         switch state.selectedSection {
         case .fdroidCatalog:
-            if let app = state.selectedFDroidApp {
+            if let app = state.fdroid.selectedApp {
                 FDroidAppDetailView(state: state, app: app)
             } else {
                 ContentUnavailableView(
@@ -128,7 +131,7 @@ struct ContentView: View {
                 )
             }
         case .gitRepos:
-            if let app = state.selectedGitApp {
+            if let app = state.gitRepos.selectedApp {
                 GitAppDetailView(state: state, app: app)
             } else {
                 ContentUnavailableView(
@@ -138,7 +141,7 @@ struct ContentView: View {
                 )
             }
         case .updates:
-            if let update = state.selectedUpdate {
+            if let update = state.updates.selectedUpdate {
                 UpdateDetailView(state: state, update: update)
             } else {
                 ContentUnavailableView(
@@ -148,7 +151,7 @@ struct ContentView: View {
                 )
             }
         case .installed:
-            if let pkg = state.selectedInstalledPackage {
+            if let pkg = state.device.selectedInstalledPackage {
                 InstalledAppDetailView(state: state, pkg: pkg)
             } else {
                 ContentUnavailableView(
