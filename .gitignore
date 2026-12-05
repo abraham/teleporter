@@ -18,7 +18,7 @@ DerivedData/
 # Android / Gradle
 android/.gradle/
 android/build/
-android/app/build/
+android/*/build/
 android/local.properties
 android/.idea/
 *.iml
