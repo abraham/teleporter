@@ -10,6 +10,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import studio.teleporter.companion.data.db.CompanionRepository
+import studio.teleporter.companion.domain.InstalledAppsScanState
 import studio.teleporter.companion.domain.PackageReconciliationCoordinator
 import studio.teleporter.companion.domain.engine.FDroidSyncUpdate
 import studio.teleporter.companion.domain.engine.GitCacheUpdate
@@ -184,6 +185,49 @@ class SyncHandlerAndReconciliationTest {
         coordinator.reconcileAndRefreshIfStale()
         assertEquals(2, scanCount)
         assertEquals(2, resolveCount)
+        assertEquals(InstalledAppsScanState.Success(currentApps), coordinator.scanState.value)
+    }
+
+    @Test
+    fun reconciliationCoordinatorTracksInitialErrorAndPreservesPreviousAppsOnFailure() = runBlocking {
+        val dao = InMemoryCompanionDao()
+        val repository = CompanionRepository(dao)
+        var shouldFail = true
+        val apps = listOf(
+            InstalledApp(packageName = "org.example.a", appName = "A", versionCode = 1L, versionName = "1.0")
+        )
+        val coordinator = PackageReconciliationCoordinator(
+            repository = repository,
+            scanInstalledApps = {
+                if (shouldFail) throw IllegalStateException("Binder failure")
+                apps
+            },
+            inspectPackage = { null },
+            resolveFDroidMatchedRepos = { _, _, _ -> emptyMap() },
+            hasActiveNotificationHistory = { false },
+            refreshNotifications = {},
+            cancelNotification = {},
+        )
+
+        assertEquals(InstalledAppsScanState.Initial, coordinator.scanState.value)
+
+        // Initial scan failure transitions to Error without throwing out of startup reconciliation.
+        coordinator.reconcileAndRefreshIfStale()
+        val initialErr = coordinator.scanState.value as InstalledAppsScanState.Error
+        assertEquals("Binder failure", initialErr.message)
+        assertNull(initialErr.previousApps)
+
+        // Retry immediately succeeds (failed run did not set freshness timestamp).
+        shouldFail = false
+        coordinator.reconcileAndRefreshIfStale()
+        assertEquals(InstalledAppsScanState.Success(apps), coordinator.scanState.value)
+
+        // Subsequent manual refresh failure preserves previously loaded apps in Error state.
+        shouldFail = true
+        val thrown = runCatching { coordinator.refreshInstalledAppsAndSources() }.exceptionOrNull()
+        assertNotNull(thrown)
+        val refreshErr = coordinator.scanState.value as InstalledAppsScanState.Error
+        assertEquals(apps, refreshErr.previousApps)
     }
 
     @Test

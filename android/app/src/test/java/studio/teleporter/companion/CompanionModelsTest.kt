@@ -1,6 +1,7 @@
 package studio.teleporter.companion
 
 import androidx.work.NetworkType
+import androidx.work.WorkInfo
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -10,6 +11,7 @@ import studio.teleporter.companion.data.db.GitReleaseAppEntity
 import studio.teleporter.companion.domain.model.FDroidRepo
 import studio.teleporter.companion.domain.model.GitProvider
 import studio.teleporter.companion.domain.model.GitReleaseApp
+import studio.teleporter.companion.ui.UpdateCheckStatus
 import studio.teleporter.companion.worker.UpdateWorkScheduler
 
 class CompanionModelsTest {
@@ -70,5 +72,35 @@ class CompanionModelsTest {
         val connected = UpdateWorkScheduler.buildConstraints(wifiOnly = false, requireBatteryNotLow = false)
         assertEquals(NetworkType.CONNECTED, connected.requiredNetworkType)
         assertFalse(connected.requiresBatteryNotLow())
+    }
+
+    @Test
+    fun workStateMapperCoversIdleQueuedRunningPeriodicAndFailedStates() {
+        assertEquals(
+            UpdateCheckStatus.Idle,
+            UpdateWorkScheduler.mapWorkStates(emptyList(), listOf(WorkInfo.State.ENQUEUED)),
+        )
+        assertEquals(
+            UpdateCheckStatus.Queued,
+            UpdateWorkScheduler.mapWorkStates(listOf(WorkInfo.State.ENQUEUED), emptyList()),
+        )
+        assertEquals(
+            UpdateCheckStatus.Queued,
+            UpdateWorkScheduler.mapWorkStates(listOf(WorkInfo.State.BLOCKED), emptyList()),
+        )
+        assertEquals(
+            UpdateCheckStatus.Running,
+            UpdateWorkScheduler.mapWorkStates(listOf(WorkInfo.State.RUNNING), emptyList()),
+        )
+        assertEquals(
+            UpdateCheckStatus.Running,
+            UpdateWorkScheduler.mapWorkStates(emptyList(), listOf(WorkInfo.State.RUNNING)),
+        )
+        assertTrue(
+            UpdateWorkScheduler.mapWorkStates(listOf(WorkInfo.State.FAILED), emptyList()) is UpdateCheckStatus.Failed
+        )
+        assertTrue(
+            UpdateWorkScheduler.mapWorkStates(listOf(WorkInfo.State.CANCELLED), emptyList()) is UpdateCheckStatus.Failed
+        )
     }
 }

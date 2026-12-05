@@ -1,5 +1,6 @@
 package studio.teleporter.companion.domain
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -12,6 +13,13 @@ import studio.teleporter.companion.domain.engine.PendingUpdateReconciler
 import studio.teleporter.companion.domain.model.AvailableUpdate
 import studio.teleporter.companion.domain.model.FDroidRepo
 import studio.teleporter.companion.domain.model.InstalledApp
+
+sealed interface InstalledAppsScanState {
+    data object Initial : InstalledAppsScanState
+    data class Loading(val previousApps: List<InstalledApp>? = null) : InstalledAppsScanState
+    data class Success(val apps: List<InstalledApp>) : InstalledAppsScanState
+    data class Error(val message: String, val previousApps: List<InstalledApp>? = null) : InstalledAppsScanState
+}
 
 /**
  * Owns the in-memory snapshot of installed packages and matched F-Droid sources, and serializes
@@ -40,13 +48,48 @@ class PackageReconciliationCoordinator(
     private val _installedApps = MutableStateFlow<List<InstalledApp>>(emptyList())
     val installedApps: StateFlow<List<InstalledApp>> = _installedApps.asStateFlow()
 
+    private val _scanState = MutableStateFlow<InstalledAppsScanState>(InstalledAppsScanState.Initial)
+    val scanState: StateFlow<InstalledAppsScanState> = _scanState.asStateFlow()
+
     private val _fdroidMatchedSources = MutableStateFlow<Map<String, String>>(emptyMap())
     val fdroidMatchedSources: StateFlow<Map<String, String>> = _fdroidMatchedSources.asStateFlow()
 
     fun refreshInstalledApps(): List<InstalledApp> {
-        val scanned = scanInstalledApps()
-        _installedApps.value = scanned
-        return scanned
+        val previous = currentLoadedApps()
+        _scanState.value = InstalledAppsScanState.Loading(previousApps = previous)
+        return try {
+            val scanned = scanInstalledApps()
+            _installedApps.value = scanned
+            _scanState.value = InstalledAppsScanState.Success(scanned)
+            scanned
+        } catch (e: Exception) {
+            _scanState.value = InstalledAppsScanState.Error(
+                message = e.message?.takeIf { it.isNotBlank() } ?: "Failed to scan installed apps",
+                previousApps = previous,
+            )
+            throw e
+        }
+    }
+
+    suspend fun refreshInstalledAppsAndSources(): List<InstalledApp> = reconcileMutex.withLock {
+        val previous = currentLoadedApps()
+        _scanState.value = InstalledAppsScanState.Loading(previousApps = previous)
+        try {
+            val scanned = scanInstalledApps()
+            _installedApps.value = scanned
+            refreshFDroidMatchedSources(scanned)
+            _scanState.value = InstalledAppsScanState.Success(scanned)
+            lastReconciledAtMillis = clockMillis()
+            scanned
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            _scanState.value = InstalledAppsScanState.Error(
+                message = e.message?.takeIf { it.isNotBlank() } ?: "Failed to scan installed apps",
+                previousApps = previous,
+            )
+            throw e
+        }
     }
 
     suspend fun refreshFDroidMatchedSources(
@@ -68,14 +111,31 @@ class PackageReconciliationCoordinator(
         val now = clockMillis()
         val last = lastReconciledAtMillis
         val cached = _installedApps.value
-        if (last != null && (now - last) < minRescanIntervalMillis && cached.isNotEmpty()) {
+        if (last != null &&
+            (now - last) < minRescanIntervalMillis &&
+            _scanState.value is InstalledAppsScanState.Success
+        ) {
             return@withLock cached
         }
-        val apps = refreshInstalledApps()
-        reconcilePendingUpdatesInternal(apps)
-        refreshFDroidMatchedSources(apps)
-        lastReconciledAtMillis = clockMillis()
-        apps
+        val previous = currentLoadedApps()
+        _scanState.value = InstalledAppsScanState.Loading(previousApps = previous)
+        try {
+            val apps = scanInstalledApps()
+            _installedApps.value = apps
+            reconcilePendingUpdatesInternal(apps)
+            refreshFDroidMatchedSources(apps)
+            _scanState.value = InstalledAppsScanState.Success(apps)
+            lastReconciledAtMillis = clockMillis()
+            apps
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            _scanState.value = InstalledAppsScanState.Error(
+                message = e.message?.takeIf { it.isNotBlank() } ?: "Failed to scan installed apps",
+                previousApps = previous,
+            )
+            previous.orEmpty()
+        }
     }
 
     /**
@@ -110,6 +170,13 @@ class PackageReconciliationCoordinator(
             refreshFDroidMatchedSources(apps)
             lastReconciledAtMillis = clockMillis()
         }
+
+    private fun currentLoadedApps(): List<InstalledApp>? = when (val state = _scanState.value) {
+        InstalledAppsScanState.Initial -> null
+        is InstalledAppsScanState.Loading -> state.previousApps
+        is InstalledAppsScanState.Success -> state.apps
+        is InstalledAppsScanState.Error -> state.previousApps
+    }
 
     private suspend fun reconcilePendingUpdatesInternal(apps: List<InstalledApp>) {
         val pending = repository.getAvailableUpdates()

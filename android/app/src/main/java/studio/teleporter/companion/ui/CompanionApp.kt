@@ -10,11 +10,13 @@ import androidx.annotation.DrawableRes
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.CenterAlignedTopAppBar
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -31,6 +33,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -41,6 +44,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -67,6 +71,7 @@ fun CompanionApp(viewModel: CompanionViewModel) {
     val lifecycleOwner = LocalLifecycleOwner.current
     val snackbarHostState = remember { SnackbarHostState() }
     var selectedTab by rememberSaveable { mutableStateOf(CompanionTab.UPDATES) }
+    var tokenSavedVersion by remember { mutableIntStateOf(0) }
 
     var notificationsGranted by remember {
         mutableStateOf(isNotificationPermissionGranted(context))
@@ -97,6 +102,9 @@ fun CompanionApp(viewModel: CompanionViewModel) {
             when (event) {
                 is CompanionUiEvent.ShowMessage -> {
                     snackbarHostState.showSnackbar(event.message)
+                }
+                CompanionUiEvent.TokenSaved -> {
+                    tokenSavedVersion += 1
                 }
                 is CompanionUiEvent.ShowUndoDeleteFDroidRepo -> {
                     val result = snackbarHostState.showSnackbar(
@@ -134,18 +142,29 @@ fun CompanionApp(viewModel: CompanionViewModel) {
                 scrollBehavior = scrollBehavior,
                 actions = {
                     if (selectedTab == CompanionTab.UPDATES) {
+                        val checkStatus = uiState.updateCheckStatus
+                        val actionDescription = when (checkStatus) {
+                            UpdateCheckStatus.Queued -> "Waiting for network to check updates"
+                            UpdateCheckStatus.Running -> "Checking for updates"
+                            UpdateCheckStatus.Idle, is UpdateCheckStatus.Failed -> "Check for updates now"
+                        }
                         IconButton(
                             onClick = viewModel::checkForUpdatesNow,
-                            enabled = !uiState.isCheckingNow,
+                            enabled = !checkStatus.isActive,
                         ) {
-                            Icon(
-                                Icons.Filled.Refresh,
-                                contentDescription = if (uiState.isCheckingNow) {
-                                    "Checking for updates"
-                                } else {
-                                    "Check for updates now"
-                                },
-                            )
+                            if (checkStatus.isActive) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier
+                                        .size(20.dp)
+                                        .clearAndSetSemantics { contentDescription = actionDescription },
+                                    strokeWidth = 2.dp,
+                                )
+                            } else {
+                                Icon(
+                                    Icons.Filled.Refresh,
+                                    contentDescription = actionDescription,
+                                )
+                            }
                         }
                     }
                 },
@@ -194,28 +213,35 @@ fun CompanionApp(viewModel: CompanionViewModel) {
         ) {
             when (selectedTab) {
                 CompanionTab.UPDATES -> UpdatesScreen(
-                    updates = uiState.updates,
+                    updatesState = uiState.updatesState,
                     lastCheckEpochMillis = uiState.settings.lastCheckEpochMillis,
                     lastCheckIssues = uiState.settings.lastCheckIssues,
-                    isCheckingNow = uiState.isCheckingNow,
+                    updateCheckStatus = uiState.updateCheckStatus,
+                    inFlightActions = uiState.inFlightActions,
                     notificationsGranted = notificationsGranted,
                     onRequestNotifications = requestNotifications,
                     onCheckNow = viewModel::checkForUpdatesNow,
                     onDismissIssues = viewModel::dismissLastCheckIssues,
+                    onDismissCheckError = viewModel::dismissUpdateCheckError,
                     onIgnorePackage = { pkg -> viewModel.setPackageIgnored(pkg, true) },
                 )
                 CompanionTab.MONITORED -> MonitoredAppsScreen(
-                    installedApps = uiState.installedApps,
+                    installedAppsState = uiState.installedAppsState,
                     gitApps = uiState.gitApps,
                     ignoredPackages = uiState.ignoredPackages,
                     fdroidMatchedSources = uiState.fdroidMatchedSources,
+                    inFlightActions = uiState.inFlightActions,
+                    dialogSubmitState = uiState.dialogSubmitState,
+                    onResetDialogSubmitState = viewModel::resetDialogSubmitState,
                     onRefresh = viewModel::refreshInstalledApps,
                     onToggleIgnored = viewModel::setPackageIgnored,
                     onLinkGitRepo = viewModel::linkGitRepo,
                 )
                 CompanionTab.SOURCES -> SourcesScreen(
-                    fdroidRepos = uiState.fdroidRepos,
-                    gitApps = uiState.gitApps,
+                    sourcesState = uiState.sourcesState,
+                    inFlightActions = uiState.inFlightActions,
+                    dialogSubmitState = uiState.dialogSubmitState,
+                    onResetDialogSubmitState = viewModel::resetDialogSubmitState,
                     onToggleFDroidRepo = viewModel::toggleFDroidRepo,
                     onAddFDroidRepo = viewModel::addFDroidRepo,
                     onDeleteFDroidRepo = viewModel::deleteFDroidRepo,
@@ -226,7 +252,9 @@ fun CompanionApp(viewModel: CompanionViewModel) {
                 CompanionTab.SETTINGS -> SettingsScreen(
                     settings = uiState.settings,
                     advancedProtectionStatus = uiState.advancedProtectionStatus,
-                    hasGitHubToken = uiState.hasGitHubToken,
+                    githubTokenState = uiState.githubTokenState,
+                    isTokenActionInFlight = uiState.isTokenActionInFlight,
+                    tokenSavedVersion = tokenSavedVersion,
                     notificationsGranted = notificationsGranted,
                     companionVersionLabel = uiState.companionVersionLabel,
                     onIntervalChange = viewModel::setCheckIntervalHours,

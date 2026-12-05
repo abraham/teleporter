@@ -23,9 +23,12 @@ import studio.teleporter.companion.domain.model.AvailableUpdate
 import studio.teleporter.companion.domain.model.GitProvider
 import studio.teleporter.companion.domain.model.GitReleaseApp
 import studio.teleporter.companion.domain.model.InstalledApp
+import studio.teleporter.companion.ui.AsyncState
 import studio.teleporter.companion.ui.MonitoredAppsScreen
 import studio.teleporter.companion.ui.SettingsScreen
+import studio.teleporter.companion.ui.SourcesData
 import studio.teleporter.companion.ui.SourcesScreen
+import studio.teleporter.companion.ui.UpdateCheckStatus
 import studio.teleporter.companion.ui.UpdatesScreen
 import studio.teleporter.companion.ui.theme.TeleporterTheme
 
@@ -53,10 +56,10 @@ class CompanionUiInstrumentedTest {
         composeRule.setContent {
             TeleporterTheme {
                 UpdatesScreen(
-                    updates = listOf(update),
+                    updatesState = AsyncState.Success(listOf(update)),
                     lastCheckEpochMillis = 1_700_000_000_000L,
                     lastCheckIssues = listOf("GitHub App: API rate limit exceeded"),
-                    isCheckingNow = false,
+                    updateCheckStatus = UpdateCheckStatus.Idle,
                     notificationsGranted = true,
                     onRequestNotifications = {},
                     onCheckNow = { checkClicked = true },
@@ -96,8 +99,12 @@ class CompanionUiInstrumentedTest {
         composeRule.setContent {
             TeleporterTheme {
                 SourcesScreen(
-                    fdroidRepos = emptyList(),
-                    gitApps = listOf(trackedApp),
+                    sourcesState = AsyncState.Success(
+                        SourcesData(
+                            fdroidRepos = emptyList(),
+                            gitApps = listOf(trackedApp),
+                        ),
+                    ),
                     onToggleFDroidRepo = { _, _ -> },
                     onToggleGitApp = { _, _ -> },
                     onDeleteGitApp = { deletedId = it.id },
@@ -161,7 +168,7 @@ class CompanionUiInstrumentedTest {
                 SettingsScreen(
                     settings = settingsState,
                     advancedProtectionStatus = AdvancedProtectionStatus.ENABLED,
-                    hasGitHubToken = false,
+                    githubTokenState = AsyncState.Success(false),
                     notificationsGranted = true,
                     companionVersionLabel = "v0.1.1 (101)",
                     onIntervalChange = { settingsState = settingsState.copy(checkIntervalHours = it) },
@@ -203,7 +210,7 @@ class CompanionUiInstrumentedTest {
         composeRule.setContent {
             TeleporterTheme {
                 MonitoredAppsScreen(
-                    installedApps = listOf(fdroidApp, unmatchedApp),
+                    installedAppsState = AsyncState.Success(listOf(fdroidApp, unmatchedApp)),
                     gitApps = emptyList(),
                     ignoredPackages = emptySet(),
                     fdroidMatchedSources = mapOf("org.fdroid.calc" to "F-Droid"),
@@ -218,5 +225,30 @@ class CompanionUiInstrumentedTest {
         composeRule.onNodeWithText("F-Droid").assertIsDisplayed()
         composeRule.onNodeWithText("Unmatched Sideloaded (1)").performClick()
         composeRule.onNodeWithText("Unmatched Tool").assertIsDisplayed()
+    }
+
+    @Test
+    fun screensRenderLoadingQueuedAndErrorRetryStates() {
+        var retried = false
+        composeRule.setContent {
+            TeleporterTheme {
+                UpdatesScreen(
+                    updatesState = AsyncState.Error("Database unavailable"),
+                    lastCheckEpochMillis = null,
+                    lastCheckIssues = emptyList(),
+                    updateCheckStatus = UpdateCheckStatus.Queued,
+                    notificationsGranted = true,
+                    onRequestNotifications = {},
+                    onCheckNow = { retried = true },
+                    onDismissIssues = {},
+                    onIgnorePackage = {},
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("Couldn't load saved updates").assertIsDisplayed()
+        composeRule.onNodeWithText("Database unavailable").assertIsDisplayed()
+        composeRule.onNodeWithText("Waiting for network…").assertIsDisplayed()
+        assertFalse(retried)
     }
 }

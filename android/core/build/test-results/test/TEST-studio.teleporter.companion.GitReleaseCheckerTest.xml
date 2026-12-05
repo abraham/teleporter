@@ -1,9 +1,9 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<testsuite name="studio.teleporter.companion.GitReleaseCheckerTest" tests="4" skipped="0" failures="0" errors="0" timestamp="2026-12-05T03:41:20.239Z" hostname="mac.lan" time="0.015">
+<testsuite name="studio.teleporter.companion.GitReleaseCheckerTest" tests="4" skipped="0" failures="0" errors="0" timestamp="2026-12-05T03:57:17.341Z" hostname="mac.lan" time="0.01">
   <properties/>
-  <testcase name="gitlabAndGiteaAdaptersParseReleasesAndSendProviderAuthHeaders" classname="studio.teleporter.companion.GitReleaseCheckerTest" time="0.005"/>
-  <testcase name="assetFilterRegexValidationAcceptsBlankOrValidAndRejectsInvalidSyntax" classname="studio.teleporter.companion.GitReleaseCheckerTest" time="0.002"/>
-  <testcase name="assetMatcherAndUpdateEvaluatorRespect64BitOnlyAbisSignersAndSemVer" classname="studio.teleporter.companion.GitReleaseCheckerTest" time="0.005"/>
+  <testcase name="gitlabAndGiteaAdaptersParseReleasesAndSendProviderAuthHeaders" classname="studio.teleporter.companion.GitReleaseCheckerTest" time="0.003"/>
+  <testcase name="assetFilterRegexValidationAcceptsBlankOrValidAndRejectsInvalidSyntax" classname="studio.teleporter.companion.GitReleaseCheckerTest" time="0.001"/>
+  <testcase name="assetMatcherAndUpdateEvaluatorRespect64BitOnlyAbisSignersAndSemVer" classname="studio.teleporter.companion.GitReleaseCheckerTest" time="0.003"/>
   <testcase name="githubCheckerSupportsETag304PatAuthPrereleasesAndRateLimits" classname="studio.teleporter.companion.GitReleaseCheckerTest" time="0.003"/>
   <system-out><![CDATA[]]></system-out>
   <system-err><![CDATA[]]></system-err>

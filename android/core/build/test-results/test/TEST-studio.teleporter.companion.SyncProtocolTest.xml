@@ -1,9 +1,9 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<testsuite name="studio.teleporter.companion.SyncProtocolTest" tests="3" skipped="0" failures="0" errors="0" timestamp="2026-12-05T03:41:20.258Z" hostname="mac.lan" time="0.01">
+<testsuite name="studio.teleporter.companion.SyncProtocolTest" tests="3" skipped="0" failures="0" errors="0" timestamp="2026-12-05T03:57:17.353Z" hostname="mac.lan" time="0.006">
   <properties/>
-  <testcase name="callerAccessAllowsOnlyShellUidAndSelfUid" classname="studio.teleporter.companion.SyncProtocolTest" time="0.001"/>
-  <testcase name="socketFramingRoundTripsValidatesLimitsAndHandlesStreamExchanges" classname="studio.teleporter.companion.SyncProtocolTest" time="0.007"/>
-  <testcase name="base64UrlCodecRoundTripsSyncConfigAndInstalledPackagesWithoutPaddingOrDelimiters" classname="studio.teleporter.companion.SyncProtocolTest" time="0.002"/>
+  <testcase name="callerAccessAllowsOnlyShellUidAndSelfUid" classname="studio.teleporter.companion.SyncProtocolTest" time="0.0"/>
+  <testcase name="socketFramingRoundTripsValidatesLimitsAndHandlesStreamExchanges" classname="studio.teleporter.companion.SyncProtocolTest" time="0.005"/>
+  <testcase name="base64UrlCodecRoundTripsSyncConfigAndInstalledPackagesWithoutPaddingOrDelimiters" classname="studio.teleporter.companion.SyncProtocolTest" time="0.001"/>
   <system-out><![CDATA[]]></system-out>
   <system-err><![CDATA[]]></system-err>
 </testsuite>
