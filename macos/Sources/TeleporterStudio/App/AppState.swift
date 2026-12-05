@@ -1010,9 +1010,8 @@ final class AppState {
 
     func restartADBServer() async {
         let overridePath = adbOverridePath.isEmpty ? nil : adbOverridePath
-        let runner = ADBProcessRunner(overrideADBPath: overridePath)
-        _ = try? await runner.run(arguments: ["kill-server"])
-        _ = try? await runner.run(arguments: ["start-server"])
+        let client = ADBClient(executor: ADBProcessRunner(overrideADBPath: overridePath), overrideADBPath: overridePath)
+        try? await client.restartServer()
         startMonitoringDevices()
     }
 

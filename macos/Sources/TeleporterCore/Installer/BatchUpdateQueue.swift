@@ -127,12 +127,16 @@ private actor SerialInstallGate {
 /// - Strictly sequential `adb install -r` execution to avoid Android `PackageInstaller` contention
 /// - Per-app progress reporting, partial failure isolation, cooperative cancellation, and retry-failed support.
 public struct BatchUpdateQueue: Sendable {
-    private let downloadManager: APKDownloadManager
-    private let adbClient: ADBClient
-    private let catalogStore: CatalogStore
-    private let checksumResolver: SiblingChecksumResolver
+    private let pipeline: APKInstallPipeline
     private let maxConcurrentDownloads: Int
-    private let maxCacheBytes: Int64
+
+    public init(
+        pipeline: APKInstallPipeline,
+        maxConcurrentDownloads: Int = 3
+    ) {
+        self.pipeline = pipeline
+        self.maxConcurrentDownloads = max(1, maxConcurrentDownloads)
+    }
 
     public init(
         downloadManager: APKDownloadManager,
@@ -142,12 +146,14 @@ public struct BatchUpdateQueue: Sendable {
         maxConcurrentDownloads: Int = 3,
         maxCacheBytes: Int64 = 512 * 1024 * 1024
     ) {
-        self.downloadManager = downloadManager
-        self.adbClient = adbClient
-        self.catalogStore = catalogStore
-        self.checksumResolver = checksumResolver
+        self.pipeline = APKInstallPipeline(
+            downloadManager: downloadManager,
+            adbClient: adbClient,
+            catalogStore: catalogStore,
+            checksumResolver: checksumResolver,
+            maxCacheBytes: maxCacheBytes
+        )
         self.maxConcurrentDownloads = max(1, maxConcurrentDownloads)
-        self.maxCacheBytes = maxCacheBytes
     }
 
     public func run(
@@ -200,7 +206,7 @@ public struct BatchUpdateQueue: Sendable {
             }
         }
 
-        try? await downloadManager.pruneCache(maxBytes: maxCacheBytes)
+        await pipeline.pruneCache()
 
         let finalItems = await stateActor.finish(isCancelling: cancellation.isCancelled)
         let succeeded = finalItems.filter(\.state.isSuccess).count
@@ -232,22 +238,10 @@ public struct BatchUpdateQueue: Sendable {
         }
 
         do {
+            let target = APKInstallTarget(updateSource: update.source)
+
             // 1. Resolve download URL & expected SHA-256.
-            let downloadURL: URL
-            let expectedSha256: String?
-            switch update.source {
-            case let .fdroid(repo, _, version):
-                let cleanBase = repo.url.hasSuffix("/") ? String(repo.url.dropLast()) : repo.url
-                let cleanPath = version.apkPath.hasPrefix("/") ? version.apkPath : "/\(version.apkPath)"
-                guard let resolved = URL(string: cleanBase + cleanPath) else {
-                    throw APKInstallError.invalidDownloadURL(cleanBase + cleanPath)
-                }
-                downloadURL = resolved
-                expectedSha256 = version.sha256
-            case let .gitRelease(_, release, asset):
-                downloadURL = asset.downloadURL
-                expectedSha256 = await checksumResolver.resolveExpectedSHA256(for: asset, in: release)
-            }
+            let downloadRequest = try await pipeline.resolveDownloadRequest(for: target)
 
             // 2. Parallel download with per-app progress.
             await stateActor.update(
@@ -256,45 +250,37 @@ public struct BatchUpdateQueue: Sendable {
                 isCancelling: cancellation.isCancelled
             )
 
-            let localAPK: URL
-            do {
-                localAPK = try await downloadManager.downloadAPK(
-                    from: downloadURL,
-                    expectedSha256: expectedSha256,
-                    onProgress: { progress in
-                        Task {
-                            await stateActor.update(
-                                index: index,
-                                state: .downloading(progress),
-                                isCancelling: cancellation.isCancelled
-                            )
-                        }
+            let localAPK = try await pipeline.download(
+                request: downloadRequest,
+                onProgress: { progress in
+                    Task {
+                        await stateActor.update(
+                            index: index,
+                            state: .downloading(progress),
+                            isCancelling: cancellation.isCancelled
+                        )
                     }
-                )
-            } catch let err as APKDownloadError {
-                throw APKInstallError.downloadFailed(err)
-            }
+                }
+            )
 
             if cancellation.isCancelled {
                 await stateActor.update(index: index, state: .cancelled, isCancelling: true)
                 return
             }
 
-            // 3. Pre-install local APK manifest + cryptographic signer verification.
+            // 3. Pre-install local APK manifest + cryptographic signer & policy verification.
             await stateActor.update(index: index, state: .verifying, isCancelling: cancellation.isCancelled)
-            let inspection: APKInspectionResult
-            do {
-                inspection = try APKInspector.inspect(url: localAPK)
-            } catch let err as APKInspectionError {
-                throw APKInstallError.inspectionFailed(err)
-            }
-
-            try verifyPreInstall(
-                inspection: inspection,
-                update: update,
+            let prepared = try pipeline.inspectAndVerify(
+                localAPK: localAPK,
+                target: target,
                 deviceProperties: deviceProperties,
-                installed: installed
+                installedPackage: installed,
+                requireHigherVersionWhenInstalled: installed != nil
             )
+            // Batch updates never blindly approve unpinned TOFU apps.
+            if case .requiresTOFUConfirmation = prepared.tofuDecision {
+                throw APKInstallError.tofuRejected
+            }
 
             if cancellation.isCancelled {
                 await stateActor.update(index: index, state: .cancelled, isCancelling: true)
@@ -313,106 +299,19 @@ public struct BatchUpdateQueue: Sendable {
             }
 
             await stateActor.update(index: index, state: .installing, isCancelling: cancellation.isCancelled)
-            do {
-                try await adbClient.installAPK(serial: serial, apkURL: localAPK, replaceExisting: true)
-            } catch let adbErr as ADBError {
-                throw APKInstallError.adbError(adbErr)
-            }
-
-            // 5. Persist updated pin metadata for GitHub/Git release apps.
-            if case let .gitRelease(cfg, release, _) = update.source,
-               let signer = inspection.primarySignerSha256 {
-                try? catalogStore.updateGitInstallPin(
-                    id: cfg.id,
-                    packageName: inspection.manifest.packageName,
-                    signerSha256: signer,
-                    tag: release.tagName,
-                    releaseId: release.id,
-                    versionCode: Int(inspection.manifest.versionCode)
-                )
-            }
+            try await pipeline.installPrepared(prepared, serial: serial)
 
             await stateActor.update(
                 index: index,
                 state: .done(
-                    versionName: inspection.manifest.versionName ?? update.availableVersionLabel,
-                    versionCode: inspection.manifest.versionCode
+                    versionName: prepared.inspection.manifest.versionName ?? update.availableVersionLabel,
+                    versionCode: prepared.inspection.manifest.versionCode
                 ),
                 isCancelling: cancellation.isCancelled
             )
         } catch {
             let diagnostic = ErrorDiagnosticMapper.map(error, packageName: update.packageName)
             await stateActor.update(index: index, state: .failed(diagnostic.message), isCancelling: cancellation.isCancelled)
-        }
-    }
-
-    private func verifyPreInstall(
-        inspection: APKInspectionResult,
-        update: AvailableUpdate,
-        deviceProperties: AndroidDeviceProperties?,
-        installed: InstalledPackageInfo?
-    ) throws {
-        if let device = deviceProperties {
-            if let minSDK = inspection.manifest.minSdkVersion, device.sdkInt > 0, minSDK > device.sdkInt {
-                throw APKInstallError.sdkIncompatible(deviceSDK: device.sdkInt, minSDK: minSDK)
-            }
-            if !inspection.nativeABIs.isEmpty && !device.supportedABIs.isEmpty {
-                let supported = Set(device.supportedABIs.map { $0.lowercased() })
-                if !inspection.nativeABIs.contains(where: { supported.contains($0.lowercased()) }) {
-                    throw APKInstallError.abiIncompatible(deviceABIs: device.supportedABIs, apkABIs: inspection.nativeABIs)
-                }
-            }
-        }
-
-        switch update.source {
-        case let .fdroid(_, _, version):
-            guard inspection.manifest.packageName == version.packageName else {
-                throw APKInstallError.packageNameMismatch(expected: version.packageName, actual: inspection.manifest.packageName)
-            }
-            if let expectedSigner = version.signerSha256s.first, !inspection.matchesSigner(expectedSigner) {
-                throw APKInstallError.signerMismatch(expected: expectedSigner, actual: inspection.primarySignerSha256 ?? "none")
-            }
-            if let installed, !installed.signerSha256s.isEmpty {
-                let matches = installed.signerSha256s.contains(where: { inspection.matchesSigner($0) })
-                    || installed.pastSignerSha256s.contains(where: { inspection.matchesSigner($0) })
-                guard matches else {
-                    throw APKInstallError.installedSignerMismatch(
-                        packageName: inspection.manifest.packageName,
-                        installed: installed.signerSha256s,
-                        actual: inspection.primarySignerSha256 ?? "none"
-                    )
-                }
-            }
-        case let .gitRelease(cfg, _, _):
-            do {
-                let decision = try TOFUVerifier.evaluateBeforeInstall(
-                    apk: inspection,
-                    trackedApp: cfg,
-                    installedPackage: installed,
-                    requireHigherVersionWhenInstalled: installed != nil
-                )
-                // Batch updates never blindly approve unpinned TOFU apps.
-                if case .requiresTOFUConfirmation = decision {
-                    throw APKInstallError.tofuRejected
-                }
-            } catch let tofuErr as TOFUVerificationError {
-                switch tofuErr {
-                case .missingAPKSigner:
-                    throw APKInstallError.inspectionFailed(.signatureError(.noSigners))
-                case let .packageNameMismatch(expected, actual):
-                    throw APKInstallError.packageNameMismatch(expected: expected, actual: actual)
-                case let .pinnedSignerMismatch(expected, actual):
-                    throw APKInstallError.signerMismatch(expected: expected, actual: actual)
-                case let .installedSignerMismatch(installedSigners, actual):
-                    throw APKInstallError.installedSignerMismatch(
-                        packageName: inspection.manifest.packageName,
-                        installed: installedSigners,
-                        actual: actual
-                    )
-                case .versionNotNewer:
-                    throw APKInstallError.adbError(.installFailed(code: .versionDowngrade, rawOutput: "Candidate versionCode is not newer"))
-                }
-            }
         }
     }
 }
