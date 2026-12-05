@@ -265,7 +265,10 @@ private fun MonitoredAppCard(
                 )
             }
             Text(
-                text = "${app.packageName} • v${app.versionName} (${app.versionCode})",
+                text = buildString {
+                    append("${app.packageName} • v${app.versionName} (${app.versionCode})")
+                    if (app.isDisabled) append(" • Disabled")
+                },
                 style = MaterialTheme.typography.bodySmall,
                 fontFamily = FontFamily.Monospace,
             )

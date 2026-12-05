@@ -108,7 +108,7 @@ class UpdateCheckEngine(
         nowEpochMillis: Long = System.currentTimeMillis(),
     ): UpdateCheckRunResult {
         val installedByPkg = installedApps
-            .filter { it.packageName !in ignoredPackages }
+            .filter { !it.isDisabled && it.packageName !in ignoredPackages }
             .associateBy { it.packageName }
         if (installedByPkg.isEmpty()) {
             return UpdateCheckRunResult(emptyList(), emptyList(), emptyList(), emptySet(), null, 0, 0)

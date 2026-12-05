@@ -124,6 +124,11 @@ class UpdateCheckAndNotificationTest {
                 packageName = "org.git.app", appName = "Git App", versionCode = 1, versionName = "1.0.0",
                 signerSha256s = listOf(signerA),
             ),
+            InstalledAppInfo(
+                packageName = "org.disabled.app", appName = "Disabled App", versionCode = 1, versionName = "1.0.0",
+                signerSha256s = listOf(signerA),
+                isDisabled = true,
+            ),
         )
         val fdroidRepos = listOf(
             FDroidRepoEntity(id = "fx", name = "Fixture F-Droid", url = fdroidBase, fingerprintSha256 = repoFp),
@@ -134,6 +139,12 @@ class UpdateCheckAndNotificationTest {
                 id = "gh-ok", provider = "github", displayName = "Git App",
                 repoUrl = "https://github.com/o/ok-repo", owner = "o", repo = "ok-repo",
                 pinnedPackageName = "org.git.app", pinnedSignerSha256 = signerA,
+                lastInstalledTag = "v1.0.0", lastInstalledReleaseId = "9001001",
+            ),
+            GitReleaseAppEntity(
+                id = "gh-disabled", provider = "github", displayName = "Disabled App",
+                repoUrl = "https://github.com/o/ok-repo", owner = "o", repo = "ok-repo",
+                pinnedPackageName = "org.disabled.app", pinnedSignerSha256 = signerA,
                 lastInstalledTag = "v1.0.0", lastInstalledReleaseId = "9001001",
             ),
         )

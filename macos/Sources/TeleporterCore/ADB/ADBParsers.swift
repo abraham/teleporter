@@ -169,6 +169,7 @@ public enum ADBParsers {
         var pastSignerSha256s: [String] = []
         var isSystemApp = false
         var isUpdatedSystemApp = false
+        var isDisabled = false
 
         func flushCurrent() {
             guard let pkg = currentPkg else { return }
@@ -186,7 +187,8 @@ public enum ADBParsers {
                         signerSha256s: signerSha256s,
                         pastSignerSha256s: pastSignerSha256s,
                         isSystemApp: isSystemApp,
-                        isUpdatedSystemApp: isUpdatedSystemApp
+                        isUpdatedSystemApp: isUpdatedSystemApp,
+                        isDisabled: isDisabled
                     )
                 }
             }
@@ -216,6 +218,7 @@ public enum ADBParsers {
                 pastSignerSha256s = []
                 isSystemApp = false
                 isUpdatedSystemApp = false
+                isDisabled = false
                 continue
             }
 
@@ -247,6 +250,11 @@ public enum ADBParsers {
                 let parsed = parsePackageSignaturesLine(trimmed)
                 signerSha256s = parsed.current
                 pastSignerSha256s = parsed.past
+            } else if trimmed.hasPrefix("User 0:") {
+                if let enabledState = parseUserEnabledState(trimmed) {
+                    // PackageManager.COMPONENT_ENABLED_STATE_DISABLED (2), DISABLED_USER (3), DISABLED_UNTIL_USED (4).
+                    isDisabled = enabledState >= 2
+                }
             }
         }
 
@@ -313,6 +321,13 @@ public enum ADBParsers {
             }
         }
         return digests
+    }
+
+    private static func parseUserEnabledState(_ line: String) -> Int? {
+        for token in line.split(whereSeparator: \.isWhitespace) where token.hasPrefix("enabled=") {
+            return Int(token.dropFirst("enabled=".count))
+        }
+        return nil
     }
 
     private static func parseNullableValue(_ raw: String) -> String? {

@@ -536,6 +536,7 @@ public struct CompanionSyncClient: Sendable {
             let pastSignerSha256s: [String]
             let isSystemApp: Bool
             let isUpdatedSystemApp: Bool
+            let isDisabled: Bool?
         }
 
         do {
@@ -550,7 +551,8 @@ public struct CompanionSyncClient: Sendable {
                     signerSha256s: dto.signerSha256s,
                     pastSignerSha256s: dto.pastSignerSha256s,
                     isSystemApp: dto.isSystemApp,
-                    isUpdatedSystemApp: dto.isUpdatedSystemApp
+                    isUpdatedSystemApp: dto.isUpdatedSystemApp,
+                    isDisabled: dto.isDisabled ?? false
                 )
             }
         } catch {

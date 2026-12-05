@@ -24,6 +24,7 @@ struct UpdatesListView: View {
                     .buttonStyle(.borderedProminent)
                 }
             } else if state.updateReport.eligibleUpdates.isEmpty
+                        && state.updateReport.disabledAppUpdates.isEmpty
                         && state.updateReport.signatureMismatches.isEmpty
                         && state.ignoredPackages.isEmpty
                         && (state.batchProgress == nil || state.batchProgress?.items.isEmpty == true) {
@@ -64,6 +65,19 @@ struct UpdatesListView: View {
                                 systemImage: "checkmark.circle.fill"
                             )
                             .foregroundStyle(.green)
+                        }
+                    }
+
+                    if !state.updateReport.disabledAppUpdates.isEmpty {
+                        Section("Disabled Apps with Updates — Excluded from Update All (\(state.updateReport.disabledAppUpdates.count))") {
+                            ForEach(state.updateReport.disabledAppUpdates) { update in
+                                AvailableUpdateRowView(update: update) {
+                                    Task { await state.runBatchUpdates([update]) }
+                                } onIgnore: {
+                                    state.ignoreUpdates(for: update.packageName)
+                                }
+                                .tag(update.id)
+                            }
                         }
                     }
 
@@ -201,6 +215,14 @@ private struct AvailableUpdateRowView: View {
                         .padding(.horizontal, 5)
                         .padding(.vertical, 1)
                         .background(Color.secondary.opacity(0.15), in: Capsule())
+                    if update.isDisabled {
+                        Text("Disabled")
+                            .font(.caption2.weight(.medium))
+                            .foregroundStyle(.secondary)
+                            .padding(.horizontal, 5)
+                            .padding(.vertical, 1)
+                            .background(Color.secondary.opacity(0.18), in: Capsule())
+                    }
                 }
                 Text("\(update.installedVersionName) → \(update.availableVersionLabel)")
                     .font(.caption.monospaced())
@@ -329,6 +351,14 @@ struct UpdateDetailView: View {
                                 .padding(.horizontal, 6)
                                 .padding(.vertical, 2)
                                 .background(Color.accentColor.opacity(0.14), in: Capsule())
+                            if update.isDisabled {
+                                Text("Disabled on device")
+                                    .font(.caption.weight(.medium))
+                                    .foregroundStyle(.secondary)
+                                    .padding(.horizontal, 6)
+                                    .padding(.vertical, 2)
+                                    .background(Color.secondary.opacity(0.16), in: Capsule())
+                            }
                         }
                     }
 

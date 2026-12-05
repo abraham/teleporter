@@ -28,8 +28,31 @@ public struct AvailableUpdate: Equatable, Identifiable, Sendable {
     public let availableVersionCode: Int64?
     public let releaseNotes: String?
     public let source: UpdateSource
+    public let isDisabled: Bool
 
     public var id: String { "\(source.sourceId)::\(packageName)" }
+
+    public init(
+        packageName: String,
+        displayName: String,
+        installedVersionName: String,
+        installedVersionCode: Int64,
+        availableVersionLabel: String,
+        availableVersionCode: Int64?,
+        releaseNotes: String?,
+        source: UpdateSource,
+        isDisabled: Bool = false
+    ) {
+        self.packageName = packageName
+        self.displayName = displayName
+        self.installedVersionName = installedVersionName
+        self.installedVersionCode = installedVersionCode
+        self.availableVersionLabel = availableVersionLabel
+        self.availableVersionCode = availableVersionCode
+        self.releaseNotes = releaseNotes
+        self.source = source
+        self.isDisabled = isDisabled
+    }
 }
 
 public struct SignatureMismatchWarning: Equatable, Identifiable, Sendable {
@@ -46,17 +69,22 @@ public struct SignatureMismatchWarning: Equatable, Identifiable, Sendable {
 
 public struct UpdateDiffReport: Equatable, Sendable {
     public let eligibleUpdates: [AvailableUpdate]
+    /// Updates for installed apps that are currently disabled on Android (excluded from Update All by default,
+    /// surfaced with an explicit manual Update option).
+    public let disabledAppUpdates: [AvailableUpdate]
     public let signatureMismatches: [SignatureMismatchWarning]
     public let upToDateCount: Int
     public let ignoredCount: Int
 
     public init(
         eligibleUpdates: [AvailableUpdate] = [],
+        disabledAppUpdates: [AvailableUpdate] = [],
         signatureMismatches: [SignatureMismatchWarning] = [],
         upToDateCount: Int = 0,
         ignoredCount: Int = 0
     ) {
         self.eligibleUpdates = eligibleUpdates
+        self.disabledAppUpdates = disabledAppUpdates
         self.signatureMismatches = signatureMismatches
         self.upToDateCount = upToDateCount
         self.ignoredCount = ignoredCount
@@ -160,6 +188,7 @@ public struct UpdateDiffEngine: Sendable {
         }
 
         var eligibleUpdates: [AvailableUpdate] = []
+        var disabledAppUpdates: [AvailableUpdate] = []
         var signatureMismatches: [SignatureMismatchWarning] = []
         var upToDateCount = 0
         var ignoredCount = 0
@@ -195,7 +224,11 @@ public struct UpdateDiffEngine: Sendable {
                         supportedABIs: supportedABIs
                     ) {
                     case let .updateAvailable(update):
-                        eligibleUpdates.append(update)
+                        if installed.isDisabled {
+                            disabledAppUpdates.append(update)
+                        } else {
+                            eligibleUpdates.append(update)
+                        }
                         handledByGit = true
                     case let .signatureMismatch(warning):
                         signatureMismatches.append(warning)
@@ -231,7 +264,11 @@ public struct UpdateDiffEngine: Sendable {
             )
             switch fdroidOutcome {
             case let .updateAvailable(update):
-                eligibleUpdates.append(update)
+                if installed.isDisabled {
+                    disabledAppUpdates.append(update)
+                } else {
+                    eligibleUpdates.append(update)
+                }
             case let .signatureMismatch(warning):
                 signatureMismatches.append(warning)
             case .upToDate:
@@ -242,10 +279,12 @@ public struct UpdateDiffEngine: Sendable {
         }
 
         eligibleUpdates.sort { $0.displayName.localizedCaseInsensitiveCompare($1.displayName) == .orderedAscending }
+        disabledAppUpdates.sort { $0.displayName.localizedCaseInsensitiveCompare($1.displayName) == .orderedAscending }
         signatureMismatches.sort { $0.displayName.localizedCaseInsensitiveCompare($1.displayName) == .orderedAscending }
 
         return UpdateDiffReport(
             eligibleUpdates: eligibleUpdates,
+            disabledAppUpdates: disabledAppUpdates,
             signatureMismatches: signatureMismatches,
             upToDateCount: upToDateCount,
             ignoredCount: ignoredCount
@@ -326,7 +365,8 @@ public struct UpdateDiffEngine: Sendable {
             availableVersionLabel: release.tagName,
             availableVersionCode: nil,
             releaseNotes: release.body.isEmpty ? nil : release.body,
-            source: .gitRelease(app: stored.config, release: release, asset: bestAsset)
+            source: .gitRelease(app: stored.config, release: release, asset: bestAsset),
+            isDisabled: installed.isDisabled
         )
         return .updateAvailable(update)
     }
@@ -384,7 +424,8 @@ public struct UpdateDiffEngine: Sendable {
                         availableVersionLabel: matchedBest.versionName,
                         availableVersionCode: matchedBest.versionCode,
                         releaseNotes: matchedBest.whatsNew,
-                        source: .fdroid(repo: repoConfig, app: appMeta, version: matchedBest)
+                        source: .fdroid(repo: repoConfig, app: appMeta, version: matchedBest),
+                        isDisabled: installed.isDisabled
                     )
                     if bestMatchingUpdate == nil || (candidate.availableVersionCode ?? 0) > (bestMatchingUpdate?.availableVersionCode ?? 0) {
                         bestMatchingUpdate = candidate

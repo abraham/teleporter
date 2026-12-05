@@ -192,6 +192,7 @@ struct ADBLayerTests {
                       versionName=1.0.0
                       initiatingPackageName=com.android.shell
                       signatures=PackageSignatures{1 version:3, signatures:[\(sig)], past signatures:[]}
+                      User 0: ceDataInode=12 installed=true hidden=false enabled=3
                     """
                 )
             }
@@ -221,6 +222,7 @@ struct ADBLayerTests {
         #expect(packages.count == 1)
         #expect(packages[0].packageName == "studio.teleporter.fixtureapp")
         #expect(packages[0].isADBSideloaded)
+        #expect(packages[0].isDisabled)
         #expect(packages[0].signerSha256s == [sig])
 
         try await client.installAPK(serial: "67120DLDV004EF", apkURL: URL(fileURLWithPath: "/tmp/good.apk"))

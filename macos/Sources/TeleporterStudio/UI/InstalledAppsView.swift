@@ -159,6 +159,14 @@ private struct InstalledPackageRowView: View {
                             .padding(.vertical, 1)
                             .background(Color.orange.opacity(0.14), in: Capsule())
                     }
+                    if pkg.isDisabled {
+                        Text("Disabled")
+                            .font(.caption2.weight(.medium))
+                            .foregroundStyle(.secondary)
+                            .padding(.horizontal, 5)
+                            .padding(.vertical, 1)
+                            .background(Color.secondary.opacity(0.18), in: Capsule())
+                    }
                 }
                 HStack(spacing: 10) {
                     if displayName != pkg.packageName {
@@ -238,6 +246,14 @@ struct InstalledAppDetailView: View {
                                 .padding(.horizontal, 6)
                                 .padding(.vertical, 2)
                                 .background(Color.accentColor.opacity(0.14), in: Capsule())
+                            if pkg.isDisabled {
+                                Text("Disabled on device")
+                                    .font(.caption.weight(.medium))
+                                    .foregroundStyle(.secondary)
+                                    .padding(.horizontal, 6)
+                                    .padding(.vertical, 2)
+                                    .background(Color.secondary.opacity(0.16), in: Capsule())
+                            }
                         }
                     }
 
