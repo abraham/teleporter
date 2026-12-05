@@ -7,6 +7,7 @@ import android.net.Uri
 import android.os.Binder
 import android.os.Bundle
 import android.os.Process
+import kotlinx.coroutines.runBlocking
 import studio.teleporter.companion.TeleporterApplication
 
 /**
@@ -38,7 +39,9 @@ class SyncContentProvider : ContentProvider() {
             }.getOrElse { errorBundle(it.message ?: "Failed to start sync socket server") }
         }
 
-        val response = container.dispatchSyncRequest(SyncSocketRequest(method = method, arg = arg))
+        val response = runBlocking {
+            container.syncRequestHandler.handle(SyncSocketRequest(method = method, arg = arg))
+        }
         if (!response.ok) {
             return errorBundle(response.error ?: "Sync request failed")
         }

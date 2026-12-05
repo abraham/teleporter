@@ -311,8 +311,8 @@ class CompanionViewModel(
                 CompanionViewModel(
                     availableUpdates = container.repository.availableUpdates,
                     isCheckingNow = container.workScheduler.observeManualCheckRunning(),
-                    installedApps = container.installedApps,
-                    fdroidMatchedSources = container.fdroidMatchedSources,
+                    installedApps = container.packageReconciliationCoordinator.installedApps,
+                    fdroidMatchedSources = container.packageReconciliationCoordinator.fdroidMatchedSources,
                     fdroidRepos = container.repository.fdroidRepos,
                     gitApps = container.repository.gitReleaseApps,
                     ignoredPackages = container.repository.ignoredPackages,
@@ -324,8 +324,8 @@ class CompanionViewModel(
                     onCheckNow = { container.workScheduler.enqueueImmediateCheck(wifiOnly = false) },
                     onDismissIssues = { container.preferences.recordLastCheckIssues(emptyList()) },
                     onRefreshInstalledApps = {
-                        container.refreshInstalledApps()
-                        container.refreshFDroidMatchedSources()
+                        val scanned = container.packageReconciliationCoordinator.refreshInstalledApps()
+                        container.packageReconciliationCoordinator.refreshFDroidMatchedSources(scanned)
                     },
                     onUpdateCheckInterval = { hours ->
                         container.preferences.setCheckIntervalHours(hours)

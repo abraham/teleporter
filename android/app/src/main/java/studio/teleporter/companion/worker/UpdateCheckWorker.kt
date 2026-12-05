@@ -5,6 +5,8 @@ import android.os.Build
 import androidx.work.CoroutineWorker
 import androidx.work.WorkerParameters
 import studio.teleporter.companion.TeleporterApplication
+import studio.teleporter.companion.data.db.FDroidSyncStateUpdate
+import studio.teleporter.companion.data.db.GitReleaseCacheUpdate
 
 /**
  * Daily background update checker scheduled via WorkManager.
@@ -18,17 +20,17 @@ class UpdateCheckWorker(
     override suspend fun doWork(): Result {
         val app = applicationContext as? TeleporterApplication ?: return Result.failure()
         val container = app.container
-        val dao = container.database.dao()
+        val repository = container.repository
+        val reconciliation = container.packageReconciliationCoordinator
 
-        container.repository.seedDefaultsIfEmpty()
+        repository.seedDefaultsIfEmpty()
 
-        val installedApps = container.refreshInstalledApps()
-        val fdroidRepos = dao.getFDroidRepos()
-        val gitApps = dao.getGitReleaseApps()
-        val ignored = dao.getIgnoredPackages().toSet()
-        val pinned = dao.getPinnedSources().associate { it.packageName to it.sourceId }
-
-        val existingUpdates = dao.getAvailableUpdates()
+        val installedApps = reconciliation.refreshInstalledApps()
+        val fdroidRepos = repository.getFDroidRepos()
+        val gitApps = repository.getGitReleaseApps()
+        val ignored = repository.getIgnoredPackages().toSet()
+        val pinned = repository.getPinnedSources()
+        val existingUpdates = repository.getAvailableUpdates()
 
         val now = System.currentTimeMillis()
         val outcome = container.updateCheckEngine.runCheck(
@@ -48,27 +50,29 @@ class UpdateCheckWorker(
             return Result.retry()
         }
 
-        for (fdroidUpdate in outcome.fdroidSyncUpdates) {
-            dao.updateFDroidSyncState(fdroidUpdate.repoId, fdroidUpdate.timestamp, now)
-        }
-        for (gitUpdate in outcome.gitCacheUpdates) {
-            dao.updateGitReleaseCache(
-                id = gitUpdate.appId,
-                etag = gitUpdate.etag,
-                releaseId = gitUpdate.releaseId,
-                releaseTag = gitUpdate.releaseTag,
-                releaseNotes = gitUpdate.releaseNotes,
-                clearCachedRelease = gitUpdate.clearCachedRelease,
-                checkedAt = now,
-            )
-        }
+        repository.applyUpdateCheckResult(
+            fdroidSyncUpdates = outcome.fdroidSyncUpdates.map {
+                FDroidSyncStateUpdate(repoId = it.repoId, timestamp = it.timestamp)
+            },
+            gitCacheUpdates = outcome.gitCacheUpdates.map {
+                GitReleaseCacheUpdate(
+                    appId = it.appId,
+                    etag = it.etag,
+                    releaseId = it.releaseId,
+                    releaseTag = it.releaseTag,
+                    releaseNotes = it.releaseNotes,
+                    clearCachedRelease = it.clearCachedRelease,
+                )
+            },
+            availableUpdates = outcome.availableUpdates,
+            checkedAt = now,
+        )
 
         outcome.latestGitHubRateLimit?.let { rl ->
             container.preferences.recordGitHubRateLimit(rl.remaining, rl.limit)
         }
 
-        dao.replaceAvailableUpdates(outcome.availableUpdates)
-        container.refreshFDroidMatchedSources()
+        reconciliation.refreshFDroidMatchedSources(installedApps)
         container.preferences.recordLastCheck(now, outcome.sourceIssues)
         container.notificationManager.notifyIfNeeded(outcome.availableUpdates, now)
 

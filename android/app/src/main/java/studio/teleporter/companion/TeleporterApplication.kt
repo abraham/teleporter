@@ -15,7 +15,7 @@ class TeleporterApplication : Application() {
     // startup before Application.onCreate() finishes on the main thread.
     val container: AppContainer by lazy { AppContainer(this) }
 
-    private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    val applicationScope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val packageChangeReceiver = PackageChangeReceiver()
 
     override fun onCreate() {
@@ -23,10 +23,9 @@ class TeleporterApplication : Application() {
         val appContainer = container
         appContainer.notificationManager.ensureChannel()
         registerPackageChangeReceiver()
-        appScope.launch {
+        applicationScope.launch {
             appContainer.repository.seedDefaultsIfEmpty()
-            appContainer.reconcilePendingUpdates()
-            appContainer.refreshFDroidMatchedSources()
+            appContainer.packageReconciliationCoordinator.reconcileAndRefreshIfStale()
         }
         appContainer.workScheduler.schedulePeriodicCheck(
             settings = appContainer.preferences.settings.value,

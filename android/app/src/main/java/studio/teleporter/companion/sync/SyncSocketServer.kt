@@ -9,6 +9,7 @@ import java.io.InputStream
 import java.io.OutputStream
 import java.nio.charset.StandardCharsets
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
@@ -122,7 +123,7 @@ object SyncSocketFraming {
  */
 class SyncSocketServer(
     private val socketName: String = SyncProtocolCodec.SOCKET_NAME,
-    private val handler: (SyncSocketRequest) -> SyncSocketResponse,
+    private val handler: suspend (SyncSocketRequest) -> SyncSocketResponse,
 ) {
     private val started = AtomicBoolean(false)
     @Volatile
@@ -176,7 +177,7 @@ class SyncSocketServer(
             SyncSocketFraming.handleStreamExchange(
                 input = socket.inputStream,
                 output = socket.outputStream,
-                handler = handler,
+                handler = { request -> runBlocking { handler(request) } },
             )
         } catch (_: Exception) {
             // Connection closed or timed out cleanly.

@@ -3,8 +3,6 @@ package studio.teleporter.companion.receiver
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import studio.teleporter.companion.TeleporterApplication
 import studio.teleporter.companion.data.db.AvailableUpdateEntity
@@ -110,9 +108,12 @@ class PackageChangeReceiver : BroadcastReceiver() {
         val app = context.applicationContext as? TeleporterApplication ?: return
         val pendingResult = goAsync()
 
-        CoroutineScope(Dispatchers.IO).launch {
+        app.applicationScope.launch {
             try {
-                app.container.handlePackageChange(packageName = packageName, action = classified)
+                app.container.packageReconciliationCoordinator.handlePackageChange(
+                    packageName = packageName,
+                    action = classified,
+                )
             } finally {
                 pendingResult.finish()
             }

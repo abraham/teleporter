@@ -5,10 +5,25 @@ import kotlinx.coroutines.flow.Flow
 import studio.teleporter.companion.sync.FDroidRepoConfig
 import studio.teleporter.companion.sync.SyncConfig
 
+data class FDroidSyncStateUpdate(
+    val repoId: String,
+    val timestamp: Long,
+)
+
+data class GitReleaseCacheUpdate(
+    val appId: String,
+    val etag: String?,
+    val releaseId: String?,
+    val releaseTag: String?,
+    val releaseNotes: String?,
+    val clearCachedRelease: Boolean = false,
+)
+
 class CompanionRepository(
     private val dao: CompanionDao,
     private val readConfigUpdatedAt: () -> String? = { null },
     private val recordConfigUpdatedAt: (String) -> Unit = {},
+    private val inTransaction: suspend (suspend () -> Unit) -> Unit = { it() },
 ) {
     val fdroidRepos: Flow<List<FDroidRepoEntity>> = dao.observeFDroidRepos()
     val gitReleaseApps: Flow<List<GitReleaseAppEntity>> = dao.observeGitReleaseApps()
@@ -33,8 +48,10 @@ class CompanionRepository(
     }
 
     suspend fun deleteFDroidRepo(id: String) {
-        dao.deleteFDroidRepo(id)
-        dao.deleteAvailableUpdatesBySource(id)
+        inTransaction {
+            dao.deleteFDroidRepo(id)
+            dao.deleteAvailableUpdatesBySource(id)
+        }
         recordConfigUpdatedAt(Instant.now().toString())
     }
 
@@ -50,14 +67,23 @@ class CompanionRepository(
     }
 
     suspend fun deleteGitReleaseApp(id: String) {
-        dao.deleteGitReleaseApp(id)
-        dao.deleteAvailableUpdatesBySource(id)
+        inTransaction {
+            dao.deleteGitReleaseApp(id)
+            dao.deleteAvailableUpdatesBySource(id)
+        }
         recordConfigUpdatedAt(Instant.now().toString())
     }
 
     suspend fun getFDroidRepos(): List<FDroidRepoEntity> = dao.getFDroidRepos()
 
+    suspend fun getGitReleaseApps(): List<GitReleaseAppEntity> = dao.getGitReleaseApps()
+
     suspend fun getAvailableUpdates(): List<AvailableUpdateEntity> = dao.getAvailableUpdates()
+
+    suspend fun getIgnoredPackages(): List<String> = dao.getIgnoredPackages()
+
+    suspend fun getPinnedSources(): Map<String, String> =
+        dao.getPinnedSources().associate { it.packageName to it.sourceId }
 
     suspend fun insertAvailableUpdates(updates: List<AvailableUpdateEntity>) {
         if (updates.isNotEmpty()) {
@@ -66,17 +92,44 @@ class CompanionRepository(
     }
 
     suspend fun setIgnored(packageName: String, ignored: Boolean) {
-        if (ignored) {
-            dao.insertIgnoredPackage(IgnoredPackageEntity(packageName))
-            dao.deleteAvailableUpdate(packageName)
-        } else {
-            dao.deleteIgnoredPackage(packageName)
+        inTransaction {
+            if (ignored) {
+                dao.insertIgnoredPackage(IgnoredPackageEntity(packageName))
+                dao.deleteAvailableUpdate(packageName)
+            } else {
+                dao.deleteIgnoredPackage(packageName)
+            }
         }
         recordConfigUpdatedAt(Instant.now().toString())
     }
 
     suspend fun onPackageUpdatedOrRemoved(packageName: String) {
         dao.deleteAvailableUpdate(packageName)
+    }
+
+    suspend fun applyUpdateCheckResult(
+        fdroidSyncUpdates: List<FDroidSyncStateUpdate>,
+        gitCacheUpdates: List<GitReleaseCacheUpdate>,
+        availableUpdates: List<AvailableUpdateEntity>,
+        checkedAt: Long,
+    ) {
+        inTransaction {
+            for (fdroidUpdate in fdroidSyncUpdates) {
+                dao.updateFDroidSyncState(fdroidUpdate.repoId, fdroidUpdate.timestamp, checkedAt)
+            }
+            for (gitUpdate in gitCacheUpdates) {
+                dao.updateGitReleaseCache(
+                    id = gitUpdate.appId,
+                    etag = gitUpdate.etag,
+                    releaseId = gitUpdate.releaseId,
+                    releaseTag = gitUpdate.releaseTag,
+                    releaseNotes = gitUpdate.releaseNotes,
+                    clearCachedRelease = gitUpdate.clearCachedRelease,
+                    checkedAt = checkedAt,
+                )
+            }
+            dao.replaceAvailableUpdates(availableUpdates)
+        }
     }
 
     suspend fun exportSyncConfig(updatedAt: String? = null): SyncConfig {
@@ -96,39 +149,41 @@ class CompanionRepository(
     }
 
     suspend fun importSyncConfig(config: SyncConfig) {
-        val existingRepos = dao.getFDroidRepos().associateBy { it.id }
-        val incomingRepoIds = config.fdroidRepos.map { it.id }.toSet()
-        for (oldId in existingRepos.keys) {
-            if (oldId !in incomingRepoIds) {
-                dao.deleteFDroidRepo(oldId)
+        inTransaction {
+            val existingRepos = dao.getFDroidRepos().associateBy { it.id }
+            val incomingRepoIds = config.fdroidRepos.map { it.id }.toSet()
+            for (oldId in existingRepos.keys) {
+                if (oldId !in incomingRepoIds) {
+                    dao.deleteFDroidRepo(oldId)
+                }
             }
-        }
-        dao.upsertFDroidRepos(
-            config.fdroidRepos.map { FDroidRepoEntity.fromConfig(it, existingRepos[it.id]) }
-        )
-
-        val existingGit = dao.getGitReleaseApps().associateBy { it.id }
-        val incomingGitIds = config.gitReleaseApps.map { it.id }.toSet()
-        for (oldId in existingGit.keys) {
-            if (oldId !in incomingGitIds) {
-                dao.deleteGitReleaseApp(oldId)
-            }
-        }
-        dao.upsertGitReleaseApps(
-            config.gitReleaseApps.map { GitReleaseAppEntity.fromConfig(it, existingGit[it.id]) }
-        )
-
-        dao.clearIgnoredPackages()
-        config.ignoredPackages.forEach { pkg ->
-            dao.insertIgnoredPackage(IgnoredPackageEntity(pkg))
-            dao.deleteAvailableUpdate(pkg)
-        }
-
-        dao.clearPinnedSources()
-        if (config.pinnedPackageSources.isNotEmpty()) {
-            dao.upsertPinnedSources(
-                config.pinnedPackageSources.map { (pkg, src) -> PinnedSourceEntity(pkg, src) }
+            dao.upsertFDroidRepos(
+                config.fdroidRepos.map { FDroidRepoEntity.fromConfig(it, existingRepos[it.id]) }
             )
+
+            val existingGit = dao.getGitReleaseApps().associateBy { it.id }
+            val incomingGitIds = config.gitReleaseApps.map { it.id }.toSet()
+            for (oldId in existingGit.keys) {
+                if (oldId !in incomingGitIds) {
+                    dao.deleteGitReleaseApp(oldId)
+                }
+            }
+            dao.upsertGitReleaseApps(
+                config.gitReleaseApps.map { GitReleaseAppEntity.fromConfig(it, existingGit[it.id]) }
+            )
+
+            dao.clearIgnoredPackages()
+            config.ignoredPackages.forEach { pkg ->
+                dao.insertIgnoredPackage(IgnoredPackageEntity(pkg))
+                dao.deleteAvailableUpdate(pkg)
+            }
+
+            dao.clearPinnedSources()
+            if (config.pinnedPackageSources.isNotEmpty()) {
+                dao.upsertPinnedSources(
+                    config.pinnedPackageSources.map { (pkg, src) -> PinnedSourceEntity(pkg, src) }
+                )
+            }
         }
 
         recordConfigUpdatedAt(config.updatedAt)

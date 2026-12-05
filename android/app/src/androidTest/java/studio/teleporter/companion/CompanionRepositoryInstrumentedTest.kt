@@ -1,5 +1,6 @@
 package studio.teleporter.companion
 
+import androidx.room.withTransaction
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import kotlinx.coroutines.runBlocking
@@ -14,6 +15,8 @@ import studio.teleporter.companion.data.db.AvailableUpdateEntity
 import studio.teleporter.companion.data.db.CompanionDao
 import studio.teleporter.companion.data.db.CompanionDatabase
 import studio.teleporter.companion.data.db.CompanionRepository
+import studio.teleporter.companion.data.db.FDroidSyncStateUpdate
+import studio.teleporter.companion.data.db.GitReleaseCacheUpdate
 import studio.teleporter.companion.sync.FDroidRepoConfig
 import studio.teleporter.companion.sync.GitProviderKind
 import studio.teleporter.companion.sync.GitReleaseAppConfig
@@ -36,6 +39,7 @@ class CompanionRepositoryInstrumentedTest {
             dao = dao,
             readConfigUpdatedAt = { trackedUpdatedAt },
             recordConfigUpdatedAt = { trackedUpdatedAt = it },
+            inTransaction = { block -> database.withTransaction { block() } },
         )
     }
 
@@ -254,5 +258,60 @@ class CompanionRepositoryInstrumentedTest {
 
         repository.insertAvailableUpdates(listOf(updateA))
         assertEquals(listOf("org.example.a"), repository.getAvailableUpdates().map { it.packageName })
+    }
+
+    @Test
+    fun applyUpdateCheckResultPersistsSyncStateCachesAndUpdatesAtomically() = runBlocking {
+        repository.importSyncConfig(
+            SyncConfig(
+                schemaVersion = 1,
+                updatedAt = "2026-12-04T12:00:00Z",
+                fdroidRepos = listOf(CompanionRepository.OFFICIAL_FDROID_REPO),
+                gitReleaseApps = listOf(
+                    GitReleaseAppConfig(
+                        id = "github-o-r",
+                        provider = GitProviderKind.GITHUB,
+                        displayName = "Demo",
+                        repoUrl = "https://github.com/o/r",
+                        owner = "o",
+                        repo = "r",
+                    ),
+                ),
+            ),
+        )
+
+        val update = AvailableUpdateEntity(
+            packageName = "org.example.app",
+            appName = "App",
+            sourceId = CompanionRepository.OFFICIAL_FDROID_REPO.id,
+            sourceLabel = "F-Droid",
+            installedVersionName = "1.0",
+            installedVersionCode = 1,
+            availableVersionLabel = "2.0",
+            availableVersionCode = 2,
+            detectedAt = 1_700_000_500_000L,
+        )
+        repository.applyUpdateCheckResult(
+            fdroidSyncUpdates = listOf(
+                FDroidSyncStateUpdate(CompanionRepository.OFFICIAL_FDROID_REPO.id, 1_700_000_000_000L),
+            ),
+            gitCacheUpdates = listOf(
+                GitReleaseCacheUpdate(
+                    appId = "github-o-r",
+                    etag = "\"etag-9\"",
+                    releaseId = "99",
+                    releaseTag = "v2.0.0",
+                    releaseNotes = "Release notes",
+                ),
+            ),
+            availableUpdates = listOf(update),
+            checkedAt = 1_700_000_500_000L,
+        )
+
+        assertEquals(1_700_000_000_000L, repository.getFDroidRepos().single().lastTimestamp)
+        assertEquals(1_700_000_500_000L, repository.getFDroidRepos().single().lastSyncedAt)
+        assertEquals("v2.0.0", repository.getGitReleaseApps().single().latestReleaseTag)
+        assertEquals("\"etag-9\"", repository.getGitReleaseApps().single().etag)
+        assertEquals(listOf("org.example.app"), repository.getAvailableUpdates().map { it.packageName })
     }
 }
