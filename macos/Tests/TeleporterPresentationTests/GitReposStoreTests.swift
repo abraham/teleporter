@@ -82,7 +82,20 @@ struct GitReposStoreTests {
         #expect(store.selectedAssetIdByApp[cfg.id] == "a1")
         #expect(alerts.statusMessage == "Added Sample App (v1.0.0).")
 
-        // 2. Update settings
+        // 2. Update settings & exercise cached ABI/regex asset ranking
+        let initialApp = try #require(store.selectedApp)
+        #expect(store.displayedRelease(for: initialApp)?.id == "1")
+        store.updateRankedAssets(for: initialApp, supportedABIs: ["arm64-v8a"], regexDraft: "")
+        #expect(store.rankedAssets(for: cfg.id).ranked.map(\.asset.id) == ["a1"])
+        #expect(store.selectedAsset(for: cfg.id)?.id == "a1")
+
+        // Calling again with identical cache key is a no-op; invalid regex reports regexError
+        store.updateRankedAssets(for: initialApp, supportedABIs: ["arm64-v8a"], regexDraft: "")
+        store.updateRankedAssets(for: initialApp, supportedABIs: ["arm64-v8a"], regexDraft: "[unclosed")
+        #expect(store.rankedAssets(for: cfg.id).regexError != nil)
+        store.updateRankedAssets(for: initialApp, supportedABIs: ["arm64-v8a"], regexDraft: ".*arm64.*")
+        #expect(store.rankedAssets(for: cfg.id).regexError == nil)
+
         store.updateSettings(id: cfg.id, assetFilterRegex: "   ", includePrereleases: true)
         try await Task.sleep(for: .milliseconds(40))
         #expect(store.selectedApp?.config.assetFilterRegex == nil)

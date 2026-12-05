@@ -58,6 +58,12 @@ public struct InstalledFDroidMatch: Equatable, Sendable {
     public let repo: FDroidRepoConfig
     public let app: StoredFDroidApp
     public let signerSha256s: [String]
+
+    public init(repo: FDroidRepoConfig, app: StoredFDroidApp, signerSha256s: [String]) {
+        self.repo = repo
+        self.app = app
+        self.signerSha256s = signerSha256s
+    }
 }
 
 public protocol FDroidCatalogRepositoryProtocol: Sendable {

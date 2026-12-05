@@ -8,7 +8,7 @@ typealias LocalState<Value> = SwiftUI.State<Value>
 
 struct RemoteIconView: View {
     let url: URL?
-    let cache: IconCache
+    let cache: any ImageDataLoading
     let fallbackSymbol: String
     var size: CGFloat = 36
 
@@ -47,7 +47,7 @@ struct RemoteIconView: View {
 
 struct RemoteScreenshotView: View {
     let url: URL
-    let cache: IconCache
+    let cache: any ImageDataLoading
     var height: CGFloat = 260
 
     @LocalState private var image: NSImage?

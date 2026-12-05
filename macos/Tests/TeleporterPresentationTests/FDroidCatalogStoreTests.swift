@@ -99,6 +99,9 @@ struct FDroidCatalogStoreTests {
         try await Task.sleep(for: .milliseconds(40))
         #expect(store.selectedApp?.name == "Open Calculator")
         #expect(store.selectedAppVersions.count == 2)
+        #expect(store.selectedAppVersionOptions.count == 2)
+        #expect(store.selectedAppVersionOptions.first(where: { $0.id == vArm64.sha256 })?.isCompatible == true)
+        #expect(store.selectedAppVersionOptions.first(where: { $0.id == vArm32.sha256 })?.isCompatible == false)
         #expect(store.selectedVersionSha256 == vArm64.sha256)
 
         // Icon & screenshot URL helpers

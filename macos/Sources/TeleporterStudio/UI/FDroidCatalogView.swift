@@ -265,11 +265,11 @@ struct FDroidAppDetailView: View {
                         .foregroundStyle(.secondary)
                 } else {
                     Picker("Version", selection: $fdroid.selectedVersionSha256) {
-                        ForEach(fdroid.selectedAppVersions, id: \.sha256) { version in
+                        ForEach(fdroid.selectedAppVersionOptions) { option in
+                            let version = option.version
                             let abiText = version.nativeCode.isEmpty ? "universal" : version.nativeCode.joined(separator: ", ")
                             let sizeText = ByteCountFormatter.string(fromByteCount: version.size, countStyle: .file)
-                            let compat = FDroidVersionSelector.evaluate(version, for: state.device.deviceProperties)
-                            let suffix = compat.isCompatible ? "" : " [Incompatible]"
+                            let suffix = option.isCompatible ? "" : " [Incompatible]"
                             Text("v\(version.versionName) (code \(version.versionCode)) • \(abiText) • \(sizeText)\(suffix)")
                                 .tag(Optional(version.sha256))
                         }

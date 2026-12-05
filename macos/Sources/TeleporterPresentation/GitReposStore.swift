@@ -2,15 +2,52 @@ import Foundation
 import Observation
 import TeleporterCore
 
+/// Cached result of ABI + regex ranking for a Git release's `.apk` assets.
+public struct RankedAPKAssetsResult: Equatable, Sendable {
+    public let ranked: [RankedAPKAsset]
+    public let regexError: String?
+
+    public init(ranked: [RankedAPKAsset] = [], regexError: String? = nil) {
+        self.ranked = ranked
+        self.regexError = regexError
+    }
+
+    public static func evaluate(
+        assets: [GitReleaseAsset],
+        supportedABIs: [String],
+        assetFilterRegex: String?
+    ) -> RankedAPKAssetsResult {
+        do {
+            let ranked = try APKAssetResolver.rankedCandidates(
+                from: assets,
+                supportedABIs: supportedABIs,
+                assetFilterRegex: assetFilterRegex
+            )
+            return RankedAPKAssetsResult(ranked: ranked, regexError: nil)
+        } catch let error as GitReleaseError {
+            return RankedAPKAssetsResult(ranked: [], regexError: "\(error)")
+        } catch {
+            return RankedAPKAssetsResult(ranked: [], regexError: error.localizedDescription)
+        }
+    }
+}
+
 /// Owns tracked GitHub/Git release repositories, onboarding preview/commit, release/asset selection,
-/// and release refresh state.
+/// cached ABI/regex asset rankings, and release refresh state.
 @MainActor
 @Observable
 public final class GitReposStore {
+    private struct RankingCacheKey: Equatable {
+        let releaseId: String?
+        let supportedABIs: [String]
+        let regex: String
+    }
+
     public var apps: [StoredGitReleaseApp] = []
     public var selectedAppId: String?
     public var selectedReleaseIdByApp: [String: String] = [:]
     public var selectedAssetIdByApp: [String: String] = [:]
+    public private(set) var rankedAssetsByAppId: [String: RankedAPKAssetsResult] = [:]
     public var isRefreshing = false
     public var showingAddSheet = false
 
@@ -19,6 +56,7 @@ public final class GitReposStore {
 
     private let container: AppContainer
     private let alerts: InstallAlertsStore
+    private var rankingCacheKeyByAppId: [String: RankingCacheKey] = [:]
 
     public init(container: AppContainer, alerts: InstallAlertsStore) {
         self.container = container
@@ -28,6 +66,52 @@ public final class GitReposStore {
     public var selectedApp: StoredGitReleaseApp? {
         guard let id = selectedAppId else { return nil }
         return apps.first(where: { $0.id == id })
+    }
+
+    public func displayedRelease(for app: StoredGitReleaseApp) -> GitRelease? {
+        if let chosenId = selectedReleaseIdByApp[app.id],
+           let match = app.recentReleases.first(where: { $0.id == chosenId }) {
+            return match
+        }
+        return app.recentReleases.first ?? app.latestRelease
+    }
+
+    /// Recomputes and caches ranked APK candidates for `app` only when the release, device ABIs,
+    /// or regex filter draft actually changed.
+    public func updateRankedAssets(
+        for app: StoredGitReleaseApp,
+        supportedABIs: [String],
+        regexDraft: String
+    ) {
+        let release = displayedRelease(for: app)
+        let trimmed = regexDraft.trimmingCharacters(in: .whitespaces)
+        let key = RankingCacheKey(releaseId: release?.id, supportedABIs: supportedABIs, regex: trimmed)
+        if rankingCacheKeyByAppId[app.id] == key {
+            return
+        }
+        rankingCacheKeyByAppId[app.id] = key
+        guard let release else {
+            rankedAssetsByAppId[app.id] = RankedAPKAssetsResult()
+            return
+        }
+        rankedAssetsByAppId[app.id] = RankedAPKAssetsResult.evaluate(
+            assets: release.assets,
+            supportedABIs: supportedABIs,
+            assetFilterRegex: trimmed.isEmpty ? nil : trimmed
+        )
+    }
+
+    public func rankedAssets(for appId: String) -> RankedAPKAssetsResult {
+        rankedAssetsByAppId[appId] ?? RankedAPKAssetsResult()
+    }
+
+    public func selectedAsset(for appId: String) -> GitReleaseAsset? {
+        let ranked = rankedAssets(for: appId).ranked
+        if let chosenId = selectedAssetIdByApp[appId],
+           let match = ranked.first(where: { $0.asset.id == chosenId }) {
+            return match.asset
+        }
+        return ranked.first?.asset
     }
 
     public func reload() async {
@@ -94,6 +178,8 @@ public final class GitReposStore {
             if selectedAppId == id {
                 selectedAppId = nil
             }
+            rankedAssetsByAppId.removeValue(forKey: id)
+            rankingCacheKeyByAppId.removeValue(forKey: id)
             Task { await onReposMutated?() }
         } catch {
             alerts.errorMessage = "Failed to delete repository: \(error.localizedDescription)"

@@ -2,6 +2,21 @@ import Foundation
 import Observation
 import TeleporterCore
 
+/// Pre-evaluated F-Droid APK version paired with device compatibility status so `FDroidAppDetailView`
+/// avoids evaluating compatibility rules during SwiftUI `body` renders.
+public struct FDroidVersionOption: Equatable, Identifiable, Sendable {
+    public let version: FDroidPackageVersion
+    public let compatibility: FDroidVersionCompatibility
+
+    public var id: String { version.sha256 }
+    public var isCompatible: Bool { compatibility.isCompatible }
+
+    public init(version: FDroidPackageVersion, compatibility: FDroidVersionCompatibility) {
+        self.version = version
+        self.compatibility = compatibility
+    }
+}
+
 /// Owns F-Droid repositories, debounced async FTS5 catalog search, categories,
 /// selected app/version state, and multi-repo index synchronization.
 @MainActor
@@ -35,6 +50,7 @@ public final class FDroidCatalogStore {
         }
     }
     public var selectedAppVersions: [FDroidPackageVersion] = []
+    public private(set) var selectedAppVersionOptions: [FDroidVersionOption] = []
     public var selectedVersionSha256: String?
     public var isSyncing = false
 
@@ -94,6 +110,7 @@ public final class FDroidCatalogStore {
     public func reloadSelectedVersions() async {
         guard let app = selectedApp else {
             selectedAppVersions = []
+            selectedAppVersionOptions = []
             selectedVersionSha256 = nil
             return
         }
@@ -101,13 +118,19 @@ public final class FDroidCatalogStore {
         do {
             let versions = try await container.store.versionsAsync(forPackage: app.packageName, repoId: app.repoId)
             guard !Task.isCancelled, selectedAppId == targetAppId else { return }
-            selectedAppVersions = versions
-            if let current = selectedVersionSha256, versions.contains(where: { $0.sha256 == current }) {
-                return
-            }
             let context = deviceContextProvider?()
             let deviceProps = context?.properties
             let installed = context?.installed[app.packageName]
+            selectedAppVersions = versions
+            selectedAppVersionOptions = versions.map { version in
+                FDroidVersionOption(
+                    version: version,
+                    compatibility: FDroidVersionSelector.evaluate(version, for: deviceProps)
+                )
+            }
+            if let current = selectedVersionSha256, versions.contains(where: { $0.sha256 == current }) {
+                return
+            }
             let best = FDroidVersionSelector.bestCompatible(
                 from: versions,
                 for: deviceProps,
@@ -118,6 +141,7 @@ public final class FDroidCatalogStore {
             return
         } catch {
             selectedAppVersions = []
+            selectedAppVersionOptions = []
         }
     }
 

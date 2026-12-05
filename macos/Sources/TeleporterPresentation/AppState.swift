@@ -21,6 +21,7 @@ public final class AppState {
     public let fdroid: FDroidCatalogStore
     public let gitRepos: GitReposStore
     public let updates: UpdatesStore
+    public let installedApps: InstalledAppsStore
 
     private var initialLoadTask: Task<Void, Never>?
 
@@ -49,6 +50,7 @@ public final class AppState {
         )
         self.gitRepos = GitReposStore(container: container, alerts: alerts)
         self.updates = UpdatesStore(container: container, alerts: alerts)
+        self.installedApps = InstalledAppsStore()
 
         wireStoreCallbacks()
         seedDefaultsIfNeeded()
@@ -80,9 +82,18 @@ public final class AppState {
         async let ignoredReload: Void = updates.reloadIgnoredPackages()
         async let matchesReload: Void = device.refreshInstalledFDroidMatches()
         _ = await (fdroidReload, gitReload, ignoredReload, matchesReload)
+        rebuildInstalledAppsCatalog()
         await updates.recomputeReport(
             installedPackages: device.installedPackages,
             deviceProperties: device.deviceProperties
+        )
+    }
+
+    public func rebuildInstalledAppsCatalog() {
+        installedApps.rebuild(
+            installedPackages: device.installedPackages,
+            gitApps: gitRepos.apps,
+            fdroidMatches: device.installedFDroidMatches
         )
     }
 
@@ -323,6 +334,7 @@ public final class AppState {
         }
         device.onDeviceContextChanged = { [weak self] in
             guard let self else { return }
+            self.rebuildInstalledAppsCatalog()
             await self.updates.recomputeReport(
                 installedPackages: self.device.installedPackages,
                 deviceProperties: self.device.deviceProperties

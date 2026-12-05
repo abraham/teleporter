@@ -4,7 +4,6 @@ import TeleporterPresentation
 
 struct SourcesSettingsView: View {
     @Bindable var state: AppState
-    @LocalState private var githubTokenInput = ""
     @LocalState private var showingAddFDroidRepo = false
 
     var body: some View {
@@ -44,7 +43,7 @@ struct SourcesSettingsView: View {
                                 Text(repo.config.url)
                                     .font(.caption.monospaced())
                                     .foregroundStyle(.secondary)
-                                Text("Pinned SHA-256: \(FingerprintValidator.formatColonSeparated(repo.config.fingerprintSha256))")
+                                Text("Pinned SHA-256: \(CertificateFingerprint.formatColonSeparated(repo.config.fingerprintSha256))")
                                     .font(.caption2.monospaced())
                                     .foregroundStyle(.secondary)
                                     .textSelection(.enabled)
@@ -79,22 +78,11 @@ struct SourcesSettingsView: View {
                                 .foregroundStyle(.secondary)
                         } else {
                             ForEach(state.updates.ignoredPackages.sorted(), id: \.self) { pkg in
-                                HStack {
-                                    VStack(alignment: .leading, spacing: 2) {
-                                        Text(state.displayName(forPackage: pkg))
-                                            .font(.subheadline.weight(.medium))
-                                        if state.displayName(forPackage: pkg) != pkg {
-                                            Text(pkg)
-                                                .font(.caption2.monospaced())
-                                                .foregroundStyle(.secondary)
-                                        }
-                                    }
-                                    Spacer()
-                                    Button("Resume Updates") {
-                                        state.updates.setIgnored(false, for: pkg)
-                                    }
-                                    .controlSize(.small)
-                                }
+                                IgnoredPackageRowView(
+                                    packageName: pkg,
+                                    displayName: state.displayName(forPackage: pkg),
+                                    onResume: { state.updates.setIgnored(false, for: pkg) }
+                                )
                             }
                         }
                     }
@@ -104,38 +92,21 @@ struct SourcesSettingsView: View {
 
                 GroupBox("GitHub Personal Access Token (Optional)") {
                     VStack(alignment: .leading, spacing: 8) {
-                        Text("Stored securely in macOS Keychain. Raises GitHub API quota from 60 to 5,000 requests/hour and enables private repositories.")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                        HStack {
-                            SecureField(
-                                state.hasGitHubToken ? "Token saved in Keychain (enter new to replace)" : "ghp_…",
-                                text: $githubTokenInput
-                            )
-                            .textFieldStyle(.roundedBorder)
-                            Button("Save") {
-                                state.saveGitHubToken(githubTokenInput)
-                                githubTokenInput = ""
-                            }
-                            .disabled(githubTokenInput.trimmingCharacters(in: .whitespaces).isEmpty)
-                            if state.hasGitHubToken {
-                                Button("Remove", role: .destructive) {
-                                    state.saveGitHubToken("")
-                                }
-                            }
-                        }
+                        GitHubTokenSettingsContent(
+                            hasToken: state.hasGitHubToken,
+                            onSaveToken: { state.saveGitHubToken($0) },
+                            roundedBorder: true
+                        )
                     }
                     .padding(6)
                 }
 
                 GroupBox("Teleporter Companion Release Source") {
                     VStack(alignment: .leading, spacing: 8) {
-                        Text("Teleporter Studio fetches and updates Teleporter Companion APKs directly from GitHub Releases.")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                        TextField("owner/repo (e.g. abraham/teleporter)", text: $device.companionRepoSlug)
-                            .textFieldStyle(.roundedBorder)
-                            .font(.caption.monospaced())
+                        CompanionSourceSettingsContent(
+                            companionRepoSlug: $device.companionRepoSlug,
+                            roundedBorder: true
+                        )
                     }
                     .padding(6)
                 }
@@ -154,14 +125,11 @@ struct SourcesSettingsView: View {
 
                 GroupBox("ADB Binary (Homebrew)") {
                     VStack(alignment: .leading, spacing: 8) {
-                        LabeledContent("Resolved Path") {
-                            Text(device.resolvedADBPath ?? "Not found")
-                                .font(.caption.monospaced())
-                                .foregroundStyle(device.resolvedADBPath == nil ? .orange : .secondary)
-                        }
-                        TextField("Optional custom adb path override", text: $device.adbOverridePath)
-                            .textFieldStyle(.roundedBorder)
-                            .font(.caption.monospaced())
+                        ADBBinarySettingsContent(
+                            resolvedADBPath: device.resolvedADBPath,
+                            adbOverridePath: $device.adbOverridePath,
+                            roundedBorder: true
+                        )
                     }
                     .padding(6)
                 }
@@ -174,50 +142,27 @@ struct SourcesSettingsView: View {
 /// Native macOS Settings window (`⌘,`) for credentials, Companion release source, and ADB overrides.
 struct PreferencesSettingsView: View {
     @Bindable var state: AppState
-    @LocalState private var githubTokenInput = ""
 
     var body: some View {
         @Bindable var device = state.device
 
         Form {
             Section("GitHub Personal Access Token") {
-                Text("Stored securely in macOS Keychain. Raises GitHub API quota from 60 to 5,000 requests/hour and enables private repositories.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                HStack {
-                    SecureField(
-                        state.hasGitHubToken ? "Token saved in Keychain (enter new to replace)" : "ghp_…",
-                        text: $githubTokenInput
-                    )
-                    Button("Save") {
-                        state.saveGitHubToken(githubTokenInput)
-                        githubTokenInput = ""
-                    }
-                    .disabled(githubTokenInput.trimmingCharacters(in: .whitespaces).isEmpty)
-                    if state.hasGitHubToken {
-                        Button("Remove", role: .destructive) {
-                            state.saveGitHubToken("")
-                        }
-                    }
-                }
+                GitHubTokenSettingsContent(
+                    hasToken: state.hasGitHubToken,
+                    onSaveToken: { state.saveGitHubToken($0) }
+                )
             }
 
             Section("Teleporter Companion") {
-                TextField("GitHub Repo (owner/repo)", text: $device.companionRepoSlug)
-                    .font(.body.monospaced())
-                Text("Teleporter Studio fetches and updates Teleporter Companion APKs directly from GitHub Releases.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                CompanionSourceSettingsContent(companionRepoSlug: $device.companionRepoSlug)
             }
 
             Section("ADB Binary") {
-                LabeledContent("Resolved Path") {
-                    Text(device.resolvedADBPath ?? "Not found")
-                        .font(.caption.monospaced())
-                        .foregroundStyle(device.resolvedADBPath == nil ? .orange : .secondary)
-                }
-                TextField("Custom adb path override", text: $device.adbOverridePath)
-                    .font(.body.monospaced())
+                ADBBinarySettingsContent(
+                    resolvedADBPath: device.resolvedADBPath,
+                    adbOverridePath: $device.adbOverridePath
+                )
             }
 
             Section("About") {

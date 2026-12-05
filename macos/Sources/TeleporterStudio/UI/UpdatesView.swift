@@ -95,22 +95,11 @@ struct UpdatesListView: View {
                     if !updates.ignoredPackages.isEmpty {
                         Section("Ignored Apps (\(updates.ignoredPackages.count))") {
                             ForEach(updates.ignoredPackages.sorted(), id: \.self) { pkg in
-                                HStack {
-                                    VStack(alignment: .leading, spacing: 2) {
-                                        Text(state.displayName(forPackage: pkg))
-                                            .font(.subheadline.weight(.medium))
-                                        if state.displayName(forPackage: pkg) != pkg {
-                                            Text(pkg)
-                                                .font(.caption2.monospaced())
-                                                .foregroundStyle(.secondary)
-                                        }
-                                    }
-                                    Spacer()
-                                    Button("Resume Updates") {
-                                        updates.setIgnored(false, for: pkg)
-                                    }
-                                    .controlSize(.small)
-                                }
+                                IgnoredPackageRowView(
+                                    packageName: pkg,
+                                    displayName: state.displayName(forPackage: pkg),
+                                    onResume: { updates.setIgnored(false, for: pkg) }
+                                )
                             }
                         }
                     }
