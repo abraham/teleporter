@@ -21,4 +21,4 @@ dependencyResolutionManagement {
 }
 
 rootProject.name = "TeleporterCompanion"
-include(":app")
+include(":core", ":app")

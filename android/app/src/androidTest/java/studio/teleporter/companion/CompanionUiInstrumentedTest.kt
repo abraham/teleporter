@@ -17,14 +17,18 @@ import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
-import studio.teleporter.companion.data.db.AvailableUpdateEntity
 import studio.teleporter.companion.data.db.CompanionSettings
-import studio.teleporter.companion.data.db.GitReleaseAppEntity
 import studio.teleporter.companion.data.scanner.AdvancedProtectionStatus
-import studio.teleporter.companion.data.scanner.InstalledAppInfo
+import studio.teleporter.companion.domain.model.AvailableUpdate
+import studio.teleporter.companion.domain.model.GitProvider
+import studio.teleporter.companion.domain.model.GitReleaseApp
+import studio.teleporter.companion.domain.model.InstalledApp
+import studio.teleporter.companion.ui.AsyncState
 import studio.teleporter.companion.ui.MonitoredAppsScreen
 import studio.teleporter.companion.ui.SettingsScreen
+import studio.teleporter.companion.ui.SourcesData
 import studio.teleporter.companion.ui.SourcesScreen
+import studio.teleporter.companion.ui.UpdateCheckStatus
 import studio.teleporter.companion.ui.UpdatesScreen
 import studio.teleporter.companion.ui.theme.TeleporterTheme
 
@@ -37,7 +41,7 @@ class CompanionUiInstrumentedTest {
     fun updatesScreenShowsNonClickableSourceBadgeAndDismissibleIssues() {
         var dismissedIssues = false
         var checkClicked = false
-        val update = AvailableUpdateEntity(
+        val update = AvailableUpdate(
             packageName = "org.example.notes",
             appName = "Notes",
             sourceId = "fdroid-official",
@@ -52,10 +56,10 @@ class CompanionUiInstrumentedTest {
         composeRule.setContent {
             TeleporterTheme {
                 UpdatesScreen(
-                    updates = listOf(update),
+                    updatesState = AsyncState.Success(listOf(update)),
                     lastCheckEpochMillis = 1_700_000_000_000L,
                     lastCheckIssues = listOf("GitHub App: API rate limit exceeded"),
-                    isCheckingNow = false,
+                    updateCheckStatus = UpdateCheckStatus.Idle,
                     notificationsGranted = true,
                     onRequestNotifications = {},
                     onCheckNow = { checkClicked = true },
@@ -81,9 +85,9 @@ class CompanionUiInstrumentedTest {
         var addedCalled = false
         var addedFDroidUrl: String? = null
         var deletedId: String? = null
-        val trackedApp = GitReleaseAppEntity(
+        val trackedApp = GitReleaseApp(
             id = "github-o-r",
-            provider = "github",
+            provider = GitProvider.GITHUB,
             displayName = "Demo App",
             repoUrl = "https://github.com/o/r",
             owner = "o",
@@ -95,8 +99,12 @@ class CompanionUiInstrumentedTest {
         composeRule.setContent {
             TeleporterTheme {
                 SourcesScreen(
-                    fdroidRepos = emptyList(),
-                    gitApps = listOf(trackedApp),
+                    sourcesState = AsyncState.Success(
+                        SourcesData(
+                            fdroidRepos = emptyList(),
+                            gitApps = listOf(trackedApp),
+                        ),
+                    ),
                     onToggleFDroidRepo = { _, _ -> },
                     onToggleGitApp = { _, _ -> },
                     onDeleteGitApp = { deletedId = it.id },
@@ -160,7 +168,7 @@ class CompanionUiInstrumentedTest {
                 SettingsScreen(
                     settings = settingsState,
                     advancedProtectionStatus = AdvancedProtectionStatus.ENABLED,
-                    hasGitHubToken = false,
+                    githubTokenState = AsyncState.Success(false),
                     notificationsGranted = true,
                     companionVersionLabel = "v0.1.1 (101)",
                     onIntervalChange = { settingsState = settingsState.copy(checkIntervalHours = it) },
@@ -184,25 +192,25 @@ class CompanionUiInstrumentedTest {
 
     @Test
     fun monitoredAppsScreenShowsFDroidBadgeAndCollapsibleUnmatchedSideloaded() {
-        val fdroidApp = InstalledAppInfo(
+        val fdroidApp = InstalledApp(
             packageName = "org.fdroid.calc",
             appName = "OpenCalc",
             versionCode = 53L,
             versionName = "3.2.0",
-            initiatingPackageName = InstalledAppInfo.SHELL_PACKAGE,
+            initiatingPackageName = InstalledApp.SHELL_PACKAGE,
         )
-        val unmatchedApp = InstalledAppInfo(
+        val unmatchedApp = InstalledApp(
             packageName = "org.custom.unmatched",
             appName = "Unmatched Tool",
             versionCode = 1L,
             versionName = "1.0.0",
-            initiatingPackageName = InstalledAppInfo.SHELL_PACKAGE,
+            initiatingPackageName = InstalledApp.SHELL_PACKAGE,
         )
 
         composeRule.setContent {
             TeleporterTheme {
                 MonitoredAppsScreen(
-                    installedApps = listOf(fdroidApp, unmatchedApp),
+                    installedAppsState = AsyncState.Success(listOf(fdroidApp, unmatchedApp)),
                     gitApps = emptyList(),
                     ignoredPackages = emptySet(),
                     fdroidMatchedSources = mapOf("org.fdroid.calc" to "F-Droid"),
@@ -217,5 +225,30 @@ class CompanionUiInstrumentedTest {
         composeRule.onNodeWithText("F-Droid").assertIsDisplayed()
         composeRule.onNodeWithText("Unmatched Sideloaded (1)").performClick()
         composeRule.onNodeWithText("Unmatched Tool").assertIsDisplayed()
+    }
+
+    @Test
+    fun screensRenderLoadingQueuedAndErrorRetryStates() {
+        var retried = false
+        composeRule.setContent {
+            TeleporterTheme {
+                UpdatesScreen(
+                    updatesState = AsyncState.Error("Database unavailable"),
+                    lastCheckEpochMillis = null,
+                    lastCheckIssues = emptyList(),
+                    updateCheckStatus = UpdateCheckStatus.Queued,
+                    notificationsGranted = true,
+                    onRequestNotifications = {},
+                    onCheckNow = { retried = true },
+                    onDismissIssues = {},
+                    onIgnorePackage = {},
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("Couldn't load saved updates").assertIsDisplayed()
+        composeRule.onNodeWithText("Database unavailable").assertIsDisplayed()
+        composeRule.onNodeWithText("Waiting for network…").assertIsDisplayed()
+        assertFalse(retried)
     }
 }

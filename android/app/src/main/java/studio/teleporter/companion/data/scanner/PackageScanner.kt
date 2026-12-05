@@ -5,73 +5,13 @@ import android.content.pm.ApplicationInfo
 import android.content.pm.PackageInfo
 import android.content.pm.PackageManager
 import android.os.Build
-import java.security.MessageDigest
-import kotlinx.serialization.Serializable
-
-@Serializable
-data class InstalledAppInfo(
-    val packageName: String,
-    val appName: String,
-    val versionCode: Long,
-    val versionName: String,
-    val installerPackageName: String? = null,
-    val initiatingPackageName: String? = null,
-    val signerSha256s: List<String> = emptyList(),
-    val pastSignerSha256s: List<String> = emptyList(),
-    val isSystemApp: Boolean = false,
-    val isUpdatedSystemApp: Boolean = false,
-    val isDisabled: Boolean = false,
-) {
-    val isADBSideloaded: Boolean
-        get() = initiatingPackageName == SHELL_PACKAGE
-
-    fun matchesSigner(expectedSha256: String): Boolean {
-        val normalized = SigningCertExtractor.normalizeFingerprint(expectedSha256)
-        if (normalized.isEmpty()) return false
-        return signerSha256s.any { it.equals(normalized, ignoreCase = true) } ||
-            pastSignerSha256s.any { it.equals(normalized, ignoreCase = true) }
-    }
-
-    companion object {
-        const val SHELL_PACKAGE = "com.android.shell"
-    }
-}
-
-object SigningCertExtractor {
-    fun sha256Hex(bytes: ByteArray): String {
-        val digest = MessageDigest.getInstance("SHA-256").digest(bytes)
-        return buildString(digest.size * 2) {
-            for (b in digest) {
-                append(String.format("%02X", b))
-            }
-        }
-    }
-
-    fun normalizeFingerprint(raw: String): String =
-        raw.replace(":", "").replace(" ", "").trim().uppercase()
-
-    /**
-     * Computes uppercase 64-char SHA-256 digests for current leaf signers and rotated past signers
-     * (deduplicated, with current signers excluded from the past-signers list).
-     */
-    fun extractSha256Digests(
-        currentCertBytes: List<ByteArray>,
-        historyCertBytes: List<ByteArray> = emptyList(),
-    ): Pair<List<String>, List<String>> {
-        val current = currentCertBytes.map(::sha256Hex).distinct()
-        val currentSet = current.toSet()
-        val past = historyCertBytes
-            .map(::sha256Hex)
-            .distinct()
-            .filter { it !in currentSet }
-        return current to past
-    }
-}
+import studio.teleporter.companion.domain.crypto.SigningCertExtractor
+import studio.teleporter.companion.domain.model.InstalledApp
 
 class PackageScanner(context: Context) {
     private val packageManager: PackageManager = context.applicationContext.packageManager
 
-    fun scanInstalledApps(includeUpdatedSystemApps: Boolean = true): List<InstalledAppInfo> {
+    fun scanInstalledApps(includeUpdatedSystemApps: Boolean = true): List<InstalledApp> {
         val packages = getInstalledPackagesWithSignatures()
         return packages
             .mapNotNull { info ->
@@ -81,15 +21,15 @@ class PackageScanner(context: Context) {
                 if (!shouldInclude(isSystem, isUpdatedSystem, includeUpdatedSystemApps)) {
                     return@mapNotNull null
                 }
-                toInstalledAppInfo(info, appInfo, isSystem, isUpdatedSystem)
+                toInstalledApp(info, appInfo, isSystem, isUpdatedSystem)
             }
             .sortedWith(
-                compareByDescending<InstalledAppInfo> { it.isADBSideloaded }
+                compareByDescending<InstalledApp> { it.isADBSideloaded }
                     .thenBy(String.CASE_INSENSITIVE_ORDER) { it.appName }
             )
     }
 
-    fun inspectPackage(packageName: String): InstalledAppInfo? {
+    fun inspectPackage(packageName: String): InstalledApp? {
         val info = try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 packageManager.getPackageInfo(
@@ -107,7 +47,7 @@ class PackageScanner(context: Context) {
         val appInfo = info.applicationInfo ?: return null
         val isSystem = (appInfo.flags and ApplicationInfo.FLAG_SYSTEM) != 0
         val isUpdatedSystem = (appInfo.flags and ApplicationInfo.FLAG_UPDATED_SYSTEM_APP) != 0
-        return toInstalledAppInfo(info, appInfo, isSystem, isUpdatedSystem)
+        return toInstalledApp(info, appInfo, isSystem, isUpdatedSystem)
     }
 
     private fun getInstalledPackagesWithSignatures(): List<PackageInfo> =
@@ -120,12 +60,12 @@ class PackageScanner(context: Context) {
             packageManager.getInstalledPackages(PackageManager.GET_SIGNING_CERTIFICATES)
         }
 
-    private fun toInstalledAppInfo(
+    private fun toInstalledApp(
         info: PackageInfo,
         appInfo: ApplicationInfo,
         isSystem: Boolean,
         isUpdatedSystem: Boolean,
-    ): InstalledAppInfo {
+    ): InstalledApp {
         val label = runCatching { packageManager.getApplicationLabel(appInfo).toString() }
             .getOrDefault(info.packageName)
             .ifBlank { info.packageName }
@@ -133,7 +73,7 @@ class PackageScanner(context: Context) {
         val (installer, initiator) = readInstallSource(info.packageName)
         val (signers, pastSigners) = extractSignatures(info)
 
-        return InstalledAppInfo(
+        return InstalledApp(
             packageName = info.packageName,
             appName = label,
             versionCode = info.longVersionCode,

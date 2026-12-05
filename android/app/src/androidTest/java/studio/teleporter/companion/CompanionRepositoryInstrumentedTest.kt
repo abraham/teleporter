@@ -1,5 +1,6 @@
 package studio.teleporter.companion
 
+import androidx.room.withTransaction
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import kotlinx.coroutines.runBlocking
@@ -14,6 +15,10 @@ import studio.teleporter.companion.data.db.AvailableUpdateEntity
 import studio.teleporter.companion.data.db.CompanionDao
 import studio.teleporter.companion.data.db.CompanionDatabase
 import studio.teleporter.companion.data.db.CompanionRepository
+import studio.teleporter.companion.domain.engine.FDroidSyncUpdate
+import studio.teleporter.companion.domain.engine.GitCacheUpdate
+import studio.teleporter.companion.domain.model.AvailableUpdate
+import studio.teleporter.companion.domain.model.FDroidRepo
 import studio.teleporter.companion.sync.FDroidRepoConfig
 import studio.teleporter.companion.sync.GitProviderKind
 import studio.teleporter.companion.sync.GitReleaseAppConfig
@@ -36,6 +41,7 @@ class CompanionRepositoryInstrumentedTest {
             dao = dao,
             readConfigUpdatedAt = { trackedUpdatedAt },
             recordConfigUpdatedAt = { trackedUpdatedAt = it },
+            inTransaction = { block -> database.withTransaction { block() } },
         )
     }
 
@@ -187,5 +193,127 @@ class CompanionRepositoryInstrumentedTest {
         assertNull(cleared.latestReleaseTag)
         assertNull(cleared.latestReleaseNotes)
         assertTrue(cleared.lastCheckedAt == 3000L)
+    }
+
+    @Test
+    fun deletingSourcesPrunesOnlyMatchingAvailableUpdatesAndAllowsRestore() = runBlocking {
+        repository.importSyncConfig(
+            SyncConfig(
+                schemaVersion = 1,
+                updatedAt = "2026-12-04T12:00:00Z",
+                fdroidRepos = listOf(
+                    FDroidRepoConfig(
+                        id = "fdroid-a",
+                        name = "Repo A",
+                        url = "https://a.example.org/repo",
+                        fingerprintSha256 = "A".repeat(64),
+                    ),
+                ),
+                gitReleaseApps = listOf(
+                    GitReleaseAppConfig(
+                        id = "github-o-b",
+                        provider = GitProviderKind.GITHUB,
+                        displayName = "App B",
+                        repoUrl = "https://github.com/o/b",
+                        owner = "o",
+                        repo = "b",
+                    ),
+                ),
+            ),
+        )
+        val updateA = AvailableUpdate(
+            packageName = "org.example.a",
+            appName = "App A",
+            sourceId = "fdroid-a",
+            sourceLabel = "Repo A",
+            installedVersionName = "1.0",
+            installedVersionCode = 1,
+            availableVersionLabel = "2.0",
+            availableVersionCode = 2,
+            detectedAt = 1_700_000_000_000L,
+        )
+        val updateB = AvailableUpdate(
+            packageName = "org.example.b",
+            appName = "App B",
+            sourceId = "github-o-b",
+            sourceLabel = "GitHub (o/b)",
+            installedVersionName = "1.0",
+            installedVersionCode = 1,
+            availableVersionLabel = "v2.0",
+            availableVersionCode = null,
+            detectedAt = 1_700_000_000_000L,
+        )
+        repository.insertAvailableUpdates(listOf(updateA, updateB))
+        assertEquals(2, repository.getAvailableUpdates().size)
+
+        repository.deleteFDroidRepo("fdroid-a")
+        assertTrue(repository.getFDroidRepos().isEmpty())
+        assertEquals(listOf("org.example.b"), repository.getAvailableUpdates().map { it.packageName })
+        assertTrue(trackedUpdatedAt != "2026-12-04T12:00:00Z")
+
+        repository.deleteGitReleaseApp("github-o-b")
+        assertTrue(dao.getGitReleaseApps().isEmpty())
+        assertTrue(repository.getAvailableUpdates().isEmpty())
+
+        repository.insertAvailableUpdates(emptyList())
+        assertTrue(repository.getAvailableUpdates().isEmpty())
+
+        repository.insertAvailableUpdates(listOf(updateA))
+        assertEquals(listOf("org.example.a"), repository.getAvailableUpdates().map { it.packageName })
+    }
+
+    @Test
+    fun applyUpdateCheckResultPersistsSyncStateCachesAndUpdatesAtomically() = runBlocking {
+        repository.importSyncConfig(
+            SyncConfig(
+                schemaVersion = 1,
+                updatedAt = "2026-12-04T12:00:00Z",
+                fdroidRepos = listOf(FDroidRepoConfig.fromDomain(FDroidRepo.OFFICIAL_FDROID_REPO)),
+                gitReleaseApps = listOf(
+                    GitReleaseAppConfig(
+                        id = "github-o-r",
+                        provider = GitProviderKind.GITHUB,
+                        displayName = "Demo",
+                        repoUrl = "https://github.com/o/r",
+                        owner = "o",
+                        repo = "r",
+                    ),
+                ),
+            ),
+        )
+
+        val update = AvailableUpdate(
+            packageName = "org.example.app",
+            appName = "App",
+            sourceId = CompanionRepository.OFFICIAL_FDROID_REPO.id,
+            sourceLabel = "F-Droid",
+            installedVersionName = "1.0",
+            installedVersionCode = 1,
+            availableVersionLabel = "2.0",
+            availableVersionCode = 2,
+            detectedAt = 1_700_000_500_000L,
+        )
+        repository.applyUpdateCheckResult(
+            fdroidSyncUpdates = listOf(
+                FDroidSyncUpdate(CompanionRepository.OFFICIAL_FDROID_REPO.id, 1_700_000_000_000L),
+            ),
+            gitCacheUpdates = listOf(
+                GitCacheUpdate(
+                    appId = "github-o-r",
+                    etag = "\"etag-9\"",
+                    releaseId = "99",
+                    releaseTag = "v2.0.0",
+                    releaseNotes = "Release notes",
+                ),
+            ),
+            availableUpdates = listOf(update),
+            checkedAt = 1_700_000_500_000L,
+        )
+
+        assertEquals(1_700_000_000_000L, repository.getFDroidRepos().single().lastTimestamp)
+        assertEquals(1_700_000_500_000L, repository.getFDroidRepos().single().lastSyncedAt)
+        assertEquals("v2.0.0", repository.getGitReleaseApps().single().latestReleaseTag)
+        assertEquals("\"etag-9\"", repository.getGitReleaseApps().single().etag)
+        assertEquals(listOf("org.example.app"), repository.getAvailableUpdates().map { it.packageName })
     }
 }

@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.text.KeyboardActions
@@ -18,6 +19,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -26,6 +28,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -34,10 +37,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.ImeAction
@@ -57,7 +62,7 @@ import studio.teleporter.companion.ui.theme.TeleporterTheme
 fun SettingsScreen(
     settings: CompanionSettings,
     advancedProtectionStatus: AdvancedProtectionStatus,
-    hasGitHubToken: Boolean,
+    githubTokenState: AsyncState<Boolean>,
     notificationsGranted: Boolean,
     companionVersionLabel: String,
     onIntervalChange: (Long) -> Unit,
@@ -66,10 +71,23 @@ fun SettingsScreen(
     onSaveGitHubToken: (String) -> Unit,
     onClearGitHubToken: () -> Unit,
     onRequestNotifications: () -> Unit,
+    isTokenActionInFlight: Boolean = false,
+    tokenSavedVersion: Int = 0,
 ) {
     val focusManager = LocalFocusManager.current
     val dateFormat = remember { DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT) }
     var tokenInput by remember { mutableStateOf("") }
+    val hasGitHubToken = githubTokenState.dataOrNull ?: false
+    val isTokenInitialLoading = githubTokenState is AsyncState.Initial ||
+        (githubTokenState is AsyncState.Loading && githubTokenState.previousData == null)
+    val tokenControlsEnabled = !isTokenInitialLoading && !isTokenActionInFlight
+
+    LaunchedEffect(tokenSavedVersion) {
+        if (tokenSavedVersion > 0) {
+            tokenInput = ""
+            focusManager.clearFocus()
+        }
+    }
 
     Column(
         modifier = Modifier
@@ -198,41 +216,74 @@ fun SettingsScreen(
                     )
                 }
                 val saveToken: () -> Unit = {
-                    if (tokenInput.trim().isNotEmpty()) {
+                    if (tokenControlsEnabled && tokenInput.trim().isNotEmpty()) {
                         onSaveGitHubToken(tokenInput)
-                        tokenInput = ""
-                        focusManager.clearFocus()
                     }
                 }
-                OutlinedTextField(
-                    value = tokenInput,
-                    onValueChange = { tokenInput = it },
-                    label = {
-                        Text(if (hasGitHubToken) "Token saved (enter new to replace)" else "ghp_…")
-                    },
-                    singleLine = true,
-                    visualTransformation = PasswordVisualTransformation(),
-                    keyboardOptions = KeyboardOptions(
-                        capitalization = KeyboardCapitalization.None,
-                        autoCorrectEnabled = false,
-                        keyboardType = KeyboardType.Password,
-                        imeAction = ImeAction.Done,
-                    ),
-                    keyboardActions = KeyboardActions(
-                        onDone = { saveToken() },
-                    ),
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(
-                        onClick = saveToken,
-                        enabled = tokenInput.trim().isNotEmpty(),
+                if (isTokenInitialLoading) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.padding(vertical = 8.dp),
                     ) {
-                        Text("Save Token")
+                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                        Text(
+                            text = "Checking saved token…",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
                     }
-                    if (hasGitHubToken) {
-                        OutlinedButton(onClick = onClearGitHubToken) {
-                            Text("Remove")
+                } else {
+                    OutlinedTextField(
+                        value = tokenInput,
+                        onValueChange = { tokenInput = it },
+                        enabled = tokenControlsEnabled,
+                        label = {
+                            Text(if (hasGitHubToken) "Token saved (enter new to replace)" else "ghp_…")
+                        },
+                        singleLine = true,
+                        visualTransformation = PasswordVisualTransformation(),
+                        keyboardOptions = KeyboardOptions(
+                            capitalization = KeyboardCapitalization.None,
+                            autoCorrectEnabled = false,
+                            keyboardType = KeyboardType.Password,
+                            imeAction = ImeAction.Done,
+                        ),
+                        keyboardActions = KeyboardActions(
+                            onDone = { saveToken() },
+                        ),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    if (githubTokenState is AsyncState.Error) {
+                        Text(
+                            text = githubTokenState.message,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error,
+                            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                        )
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(
+                            onClick = saveToken,
+                            enabled = tokenControlsEnabled && tokenInput.trim().isNotEmpty(),
+                        ) {
+                            if (isTokenActionInFlight) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(16.dp),
+                                    strokeWidth = 2.dp,
+                                )
+                                Text("Saving…", modifier = Modifier.padding(start = 8.dp))
+                            } else {
+                                Text("Save Token")
+                            }
+                        }
+                        if (hasGitHubToken) {
+                            OutlinedButton(
+                                onClick = onClearGitHubToken,
+                                enabled = tokenControlsEnabled,
+                            ) {
+                                Text("Remove")
+                            }
                         }
                     }
                 }
@@ -316,7 +367,7 @@ private fun SettingsScreenPreview() {
                 githubRateLimitTotal = 5000,
             ),
             advancedProtectionStatus = AdvancedProtectionStatus.ENABLED,
-            hasGitHubToken = true,
+            githubTokenState = AsyncState.Success(true),
             notificationsGranted = true,
             companionVersionLabel = "v0.1.1 (101)",
             onIntervalChange = {},

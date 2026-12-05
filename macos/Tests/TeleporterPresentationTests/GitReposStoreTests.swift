@@ -76,7 +76,7 @@ struct GitReposStoreTests {
             includePrereleases: false,
             expectedCertFingerprint: ""
         )
-        try await Task.sleep(for: .milliseconds(40))
+        await PresentationTestFixtures.waitUntil { store.apps.count == 1 }
         #expect(store.apps.count == 1)
         #expect(store.selectedApp?.id == cfg.id)
         #expect(store.selectedAssetIdByApp[cfg.id] == "a1")
@@ -97,7 +97,7 @@ struct GitReposStoreTests {
         #expect(store.rankedAssets(for: cfg.id).regexError == nil)
 
         store.updateSettings(id: cfg.id, assetFilterRegex: "   ", includePrereleases: true)
-        try await Task.sleep(for: .milliseconds(40))
+        await PresentationTestFixtures.waitUntil { store.selectedApp?.config.includePrereleases == true }
         #expect(store.selectedApp?.config.assetFilterRegex == nil)
         #expect(store.selectedApp?.config.includePrereleases == true)
 
@@ -138,7 +138,7 @@ struct GitReposStoreTests {
 
         // 8. Delete repo clears selection
         store.deleteRepo(id: cfg.id)
-        try await Task.sleep(for: .milliseconds(40))
+        await PresentationTestFixtures.waitUntil { store.selectedAppId == nil && mutationCount == 3 }
         #expect(store.selectedAppId == nil)
         #expect(mutationCount == 3)
     }

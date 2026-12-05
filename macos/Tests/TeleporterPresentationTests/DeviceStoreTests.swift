@@ -68,7 +68,11 @@ struct DeviceStoreTests {
         #expect(prefs.companionRepoSlug == "custom/companion")
 
         store.startMonitoringDevices()
-        try await Task.sleep(for: .milliseconds(60))
+        await PresentationTestFixtures.waitUntil {
+            store.connectedDevices == [device] &&
+            store.deviceProperties?.sdkInt == 37 &&
+            store.installedPackages["org.example.app"]?.versionCode == 5
+        }
 
         #expect(store.connectedDevices == [device])
         #expect(store.selectedDeviceSerial == "PIX001")
@@ -83,7 +87,7 @@ struct DeviceStoreTests {
         // Changing adbOverridePath persists and updates resolvedADBPath after debounce
         store.adbOverridePath = "/usr/local/bin/custom-adb"
         #expect(prefs.adbOverridePath == "/usr/local/bin/custom-adb")
-        try await Task.sleep(for: .milliseconds(40))
+        await PresentationTestFixtures.waitUntil { store.resolvedADBPath == "/usr/local/bin/custom-adb" }
         #expect(store.resolvedADBPath == "/usr/local/bin/custom-adb")
 
         // Restarting ADB server delegates through ADBClient.restartServer()
@@ -200,7 +204,7 @@ struct DeviceStoreTests {
 
         // Device tracker failure clears connected device state cleanly.
         deviceStore.startMonitoringDevices()
-        try await Task.sleep(for: .milliseconds(40))
+        await PresentationTestFixtures.waitUntil { deviceStore.connectedDevices.isEmpty && deviceStore.installedPackages.isEmpty }
         #expect(deviceStore.connectedDevices.isEmpty)
         #expect(deviceStore.installedPackages.isEmpty)
 

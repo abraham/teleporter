@@ -2,6 +2,7 @@ package studio.teleporter.companion.ui
 
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -9,6 +10,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.selection.toggleable
@@ -16,10 +18,14 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -27,6 +33,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -51,28 +58,45 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import studio.teleporter.companion.R
-import studio.teleporter.companion.data.db.GitReleaseAppEntity
-import studio.teleporter.companion.data.gitreleases.GitRepoUrlParser
-import studio.teleporter.companion.data.scanner.InstalledAppInfo
+import studio.teleporter.companion.domain.model.GitReleaseApp
+import studio.teleporter.companion.domain.model.InstalledApp
+import studio.teleporter.companion.domain.validation.GitRepoValidationResult
+import studio.teleporter.companion.domain.validation.SourceInputValidator
 import studio.teleporter.companion.ui.theme.TeleporterTheme
 
 @Composable
 fun MonitoredAppsScreen(
-    installedApps: List<InstalledAppInfo>,
-    gitApps: List<GitReleaseAppEntity>,
+    installedAppsState: AsyncState<List<InstalledApp>>,
+    gitApps: List<GitReleaseApp>,
     ignoredPackages: Set<String>,
     onRefresh: () -> Unit,
     onToggleIgnored: (String, Boolean) -> Unit,
-    onLinkGitRepo: (InstalledAppInfo, String) -> String?,
+    onLinkGitRepo: (InstalledApp, String) -> String?,
     fdroidMatchedSources: Map<String, String> = emptyMap(),
+    inFlightActions: Set<String> = emptySet(),
+    dialogSubmitState: DialogSubmitState? = null,
+    onResetDialogSubmitState: () -> Unit = {},
 ) {
     val focusManager = LocalFocusManager.current
+    val installedApps = installedAppsState.dataOrNull.orEmpty()
+    val isRefreshing = installedAppsState.isLoading ||
+        CompanionActionKeys.REFRESH_INSTALLED_APPS in inFlightActions
+    val isInitialLoad = installedAppsState is AsyncState.Initial ||
+        (installedAppsState is AsyncState.Loading && installedAppsState.previousData == null)
+
     var filterQuery by rememberSaveable { mutableStateOf("") }
     var showUnmatchedSideloaded by rememberSaveable { mutableStateOf(false) }
     var showOtherApps by rememberSaveable { mutableStateOf(false) }
     var linkingPackageName by rememberSaveable { mutableStateOf<String?>(null) }
     val linkingApp = remember(installedApps, linkingPackageName) {
         linkingPackageName?.let { pkg -> installedApps.firstOrNull { it.packageName == pkg } }
+    }
+
+    LaunchedEffect(dialogSubmitState) {
+        if (dialogSubmitState is DialogSubmitState.Succeeded && linkingPackageName != null) {
+            linkingPackageName = null
+            onResetDialogSubmitState()
+        }
     }
 
     val gitByPackage = remember(gitApps) {
@@ -132,133 +156,232 @@ fun MonitoredAppsScreen(
                     ),
                     modifier = Modifier.weight(1f),
                 )
-                IconButton(onClick = onRefresh) {
-                    Icon(Icons.Filled.Refresh, contentDescription = "Rescan installed apps")
+                IconButton(onClick = onRefresh, enabled = !isRefreshing) {
+                    if (isRefreshing) {
+                        CircularProgressIndicator(
+                            modifier = Modifier
+                                .size(20.dp)
+                                .clearAndSetSemantics { contentDescription = "Scanning installed apps" },
+                            strokeWidth = 2.dp,
+                        )
+                    } else {
+                        Icon(Icons.Filled.Refresh, contentDescription = "Rescan installed apps")
+                    }
                 }
             }
         }
 
-        item {
-            Text(
-                text = "Monitored Apps (${monitoredApps.size})",
-                style = MaterialTheme.typography.titleSmall,
-                modifier = Modifier.semantics { heading() },
-            )
+        if (isRefreshing && !isInitialLoad) {
+            item {
+                LinearProgressIndicator(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .semantics { contentDescription = "Refreshing installed apps" },
+                )
+            }
         }
 
-        if (monitoredApps.isEmpty()) {
+        if (installedAppsState is AsyncState.Error) {
             item {
-                Text(
-                    text = "No apps matched to F-Droid or tracked GitHub repositories yet. Run Check Now or link an unmatched sideloaded app below.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = CardDefaults.cardColors(
+                        containerColor = MaterialTheme.colorScheme.errorContainer,
+                    ),
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(14.dp)
+                            .semantics { liveRegion = LiveRegionMode.Polite },
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Icon(
+                                Icons.Filled.Warning,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onErrorContainer,
+                            )
+                            Text(
+                                text = installedAppsState.message,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onErrorContainer,
+                            )
+                        }
+                        TextButton(onClick = onRefresh, enabled = !isRefreshing) {
+                            Text("Retry", color = MaterialTheme.colorScheme.onErrorContainer)
+                        }
+                    }
+                }
+            }
+        }
+
+        if (isInitialLoad) {
+            item {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 32.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        CircularProgressIndicator()
+                        Text(
+                            text = "Scanning installed apps…",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
             }
         } else {
-            items(monitoredApps, key = { it.packageName }) { app ->
-                MonitoredAppCard(
-                    app = app,
-                    linkedGit = gitByPackage[app.packageName],
-                    matchedFDroidRepoName = fdroidMatchedSources[app.packageName],
-                    isIgnored = app.packageName in ignoredPackages,
-                    onToggleIgnored = { onToggleIgnored(app.packageName, it) },
-                    onLinkGitRepo = { linkingPackageName = app.packageName },
+            item {
+                Text(
+                    text = "Monitored Apps (${monitoredApps.size})",
+                    style = MaterialTheme.typography.titleSmall,
+                    modifier = Modifier.semantics { heading() },
                 )
             }
-        }
 
-        if (unmatchedSideloaded.isNotEmpty()) {
-            item {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 48.dp)
-                        .semantics {
-                            heading()
-                            stateDescription = if (showUnmatchedSideloaded) "Expanded" else "Collapsed"
-                        }
-                        .clickable(
-                            role = Role.Button,
-                            onClickLabel = if (showUnmatchedSideloaded) {
-                                "Collapse unmatched sideloaded apps"
-                            } else {
-                                "Expand unmatched sideloaded apps"
-                            },
-                        ) { showUnmatchedSideloaded = !showUnmatchedSideloaded }
-                        .padding(vertical = 8.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
+            if (monitoredApps.isEmpty()) {
+                item {
+                    val emptyMessage = if (filterQuery.trim().isNotEmpty()) {
+                        "No monitored apps match \"${filterQuery.trim()}\"."
+                    } else {
+                        "No apps matched to F-Droid or tracked GitHub repositories yet. Run Check Now or link an unmatched sideloaded app below."
+                    }
                     Text(
-                        text = "Unmatched Sideloaded (${unmatchedSideloaded.size})",
-                        style = MaterialTheme.typography.titleSmall,
-                    )
-                    Icon(
-                        painter = painterResource(
-                            if (showUnmatchedSideloaded) R.drawable.ic_expand_less else R.drawable.ic_expand_more
-                        ),
-                        contentDescription = null,
+                        text = emptyMessage,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
-            }
-            if (showUnmatchedSideloaded) {
-                items(unmatchedSideloaded, key = { it.packageName }) { app ->
-                    MonitoredAppCard(
-                        app = app,
-                        linkedGit = null,
-                        matchedFDroidRepoName = null,
-                        isIgnored = app.packageName in ignoredPackages,
-                        onToggleIgnored = { onToggleIgnored(app.packageName, it) },
-                        onLinkGitRepo = { linkingPackageName = app.packageName },
-                    )
-                }
-            }
-        }
-
-        if (playStoreApps.isNotEmpty()) {
-            item {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 48.dp)
-                        .semantics {
-                            heading()
-                            stateDescription = if (showOtherApps) "Expanded" else "Collapsed"
-                        }
-                        .clickable(
-                            role = Role.Button,
-                            onClickLabel = if (showOtherApps) {
-                                "Collapse Google Play apps"
-                            } else {
-                                "Expand Google Play apps"
-                            },
-                        ) { showOtherApps = !showOtherApps }
-                        .padding(vertical = 8.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        text = "Google Play Apps (${playStoreApps.size})",
-                        style = MaterialTheme.typography.titleSmall,
-                    )
-                    Icon(
-                        painter = painterResource(
-                            if (showOtherApps) R.drawable.ic_expand_less else R.drawable.ic_expand_more
-                        ),
-                        contentDescription = null,
-                    )
-                }
-            }
-            if (showOtherApps) {
-                items(playStoreApps, key = { it.packageName }) { app ->
+            } else {
+                items(monitoredApps, key = { it.packageName }) { app ->
                     MonitoredAppCard(
                         app = app,
                         linkedGit = gitByPackage[app.packageName],
                         matchedFDroidRepoName = fdroidMatchedSources[app.packageName],
                         isIgnored = app.packageName in ignoredPackages,
+                        isToggleInFlight = CompanionActionKeys.ignorePackage(app.packageName) in inFlightActions,
                         onToggleIgnored = { onToggleIgnored(app.packageName, it) },
-                        onLinkGitRepo = { linkingPackageName = app.packageName },
+                        onLinkGitRepo = {
+                            onResetDialogSubmitState()
+                            linkingPackageName = app.packageName
+                        },
                     )
+                }
+            }
+
+            if (unmatchedSideloaded.isNotEmpty()) {
+                item {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .semantics {
+                                heading()
+                                stateDescription = if (showUnmatchedSideloaded) "Expanded" else "Collapsed"
+                            }
+                            .clickable(
+                                role = Role.Button,
+                                onClickLabel = if (showUnmatchedSideloaded) {
+                                    "Collapse unmatched sideloaded apps"
+                                } else {
+                                    "Expand unmatched sideloaded apps"
+                                },
+                            ) { showUnmatchedSideloaded = !showUnmatchedSideloaded }
+                            .padding(vertical = 8.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = "Unmatched Sideloaded (${unmatchedSideloaded.size})",
+                            style = MaterialTheme.typography.titleSmall,
+                        )
+                        Icon(
+                            painter = painterResource(
+                                if (showUnmatchedSideloaded) R.drawable.ic_expand_less else R.drawable.ic_expand_more
+                            ),
+                            contentDescription = null,
+                        )
+                    }
+                }
+                if (showUnmatchedSideloaded) {
+                    items(unmatchedSideloaded, key = { it.packageName }) { app ->
+                        MonitoredAppCard(
+                            app = app,
+                            linkedGit = null,
+                            matchedFDroidRepoName = null,
+                            isIgnored = app.packageName in ignoredPackages,
+                            isToggleInFlight = CompanionActionKeys.ignorePackage(app.packageName) in inFlightActions,
+                            onToggleIgnored = { onToggleIgnored(app.packageName, it) },
+                            onLinkGitRepo = {
+                                onResetDialogSubmitState()
+                                linkingPackageName = app.packageName
+                            },
+                        )
+                    }
+                }
+            }
+
+            if (playStoreApps.isNotEmpty()) {
+                item {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .semantics {
+                                heading()
+                                stateDescription = if (showOtherApps) "Expanded" else "Collapsed"
+                            }
+                            .clickable(
+                                role = Role.Button,
+                                onClickLabel = if (showOtherApps) {
+                                    "Collapse Google Play apps"
+                                } else {
+                                    "Expand Google Play apps"
+                                },
+                            ) { showOtherApps = !showOtherApps }
+                            .padding(vertical = 8.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = "Google Play Apps (${playStoreApps.size})",
+                            style = MaterialTheme.typography.titleSmall,
+                        )
+                        Icon(
+                            painter = painterResource(
+                                if (showOtherApps) R.drawable.ic_expand_less else R.drawable.ic_expand_more
+                            ),
+                            contentDescription = null,
+                        )
+                    }
+                }
+                if (showOtherApps) {
+                    items(playStoreApps, key = { it.packageName }) { app ->
+                        MonitoredAppCard(
+                            app = app,
+                            linkedGit = gitByPackage[app.packageName],
+                            matchedFDroidRepoName = fdroidMatchedSources[app.packageName],
+                            isIgnored = app.packageName in ignoredPackages,
+                            isToggleInFlight = CompanionActionKeys.ignorePackage(app.packageName) in inFlightActions,
+                            onToggleIgnored = { onToggleIgnored(app.packageName, it) },
+                            onLinkGitRepo = {
+                                onResetDialogSubmitState()
+                                linkingPackageName = app.packageName
+                            },
+                        )
+                    }
                 }
             }
         }
@@ -267,10 +390,16 @@ fun MonitoredAppsScreen(
     linkingApp?.let { target ->
         LinkGitRepoDialog(
             app = target,
-            onDismiss = { linkingPackageName = null },
+            submitState = dialogSubmitState,
+            onDismiss = {
+                if (dialogSubmitState !is DialogSubmitState.Submitting) {
+                    linkingPackageName = null
+                    onResetDialogSubmitState()
+                }
+            },
             onConfirm = { repoInput ->
                 val error = onLinkGitRepo(target, repoInput)
-                if (error == null) {
+                if (error == null && dialogSubmitState == null) {
                     linkingPackageName = null
                 }
                 error
@@ -281,10 +410,11 @@ fun MonitoredAppsScreen(
 
 @Composable
 private fun MonitoredAppCard(
-    app: InstalledAppInfo,
-    linkedGit: GitReleaseAppEntity?,
+    app: InstalledApp,
+    linkedGit: GitReleaseApp?,
     matchedFDroidRepoName: String?,
     isIgnored: Boolean,
+    isToggleInFlight: Boolean,
     onToggleIgnored: (Boolean) -> Unit,
     onLinkGitRepo: () -> Unit,
 ) {
@@ -352,6 +482,7 @@ private fun MonitoredAppCard(
                         .heightIn(min = 48.dp)
                         .toggleable(
                             value = isIgnored,
+                            enabled = !isToggleInFlight,
                             role = Role.Switch,
                             onValueChange = onToggleIgnored,
                         )
@@ -366,7 +497,7 @@ private fun MonitoredAppCard(
                         style = MaterialTheme.typography.bodyMedium,
                         modifier = Modifier.clearAndSetSemantics {},
                     )
-                    Switch(checked = isIgnored, onCheckedChange = null)
+                    Switch(checked = isIgnored, onCheckedChange = null, enabled = !isToggleInFlight)
                 }
                 if (linkedGit == null) {
                     OutlinedButton(onClick = onLinkGitRepo) {
@@ -381,21 +512,26 @@ private fun MonitoredAppCard(
 
 @Composable
 private fun LinkGitRepoDialog(
-    app: InstalledAppInfo,
+    app: InstalledApp,
+    submitState: DialogSubmitState?,
     onDismiss: () -> Unit,
     onConfirm: (String) -> String?,
 ) {
     var input by rememberSaveable(app.packageName) { mutableStateOf("") }
     var errorText by rememberSaveable(app.packageName) { mutableStateOf<String?>(null) }
+    val isSubmitting = submitState is DialogSubmitState.Submitting
+    val displayError = errorText ?: (submitState as? DialogSubmitState.Failed)?.message
 
     val submit: () -> Unit = {
-        val parsed = GitRepoUrlParser.parse(input)
-        if (parsed == null) {
-            errorText = "Enter owner/repo or an https://github.com/owner/repo URL."
-        } else if (!parsed.isSupportedInV1) {
-            errorText = GitRepoUrlParser.UNSUPPORTED_NON_GITHUB_MESSAGE
-        } else {
-            errorText = onConfirm(input)
+        if (!isSubmitting) {
+            when (val result = SourceInputValidator.validateGitRepo(repoInput = input, displayName = app.appName)) {
+                is GitRepoValidationResult.Invalid -> {
+                    errorText = result.primaryError
+                }
+                is GitRepoValidationResult.Valid -> {
+                    errorText = onConfirm(result.input.parsed.canonicalUrl)
+                }
+            }
         }
     }
 
@@ -414,9 +550,10 @@ private fun LinkGitRepoDialog(
                         input = it
                         errorText = null
                     },
+                    enabled = !isSubmitting,
                     label = { Text("owner/repo or HTTPS URL") },
                     singleLine = true,
-                    isError = errorText != null,
+                    isError = displayError != null,
                     keyboardOptions = KeyboardOptions(
                         capitalization = KeyboardCapitalization.None,
                         autoCorrectEnabled = false,
@@ -427,7 +564,7 @@ private fun LinkGitRepoDialog(
                         onDone = { submit() },
                     ),
                 )
-                errorText?.let {
+                displayError?.let {
                     Text(
                         text = it,
                         style = MaterialTheme.typography.bodySmall,
@@ -438,12 +575,17 @@ private fun LinkGitRepoDialog(
             }
         },
         confirmButton = {
-            TextButton(onClick = submit) {
-                Text("Link")
+            TextButton(onClick = submit, enabled = !isSubmitting) {
+                if (isSubmitting) {
+                    CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                    Text("Linking…", modifier = Modifier.padding(start = 6.dp))
+                } else {
+                    Text("Link")
+                }
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Cancel") }
+            TextButton(onClick = onDismiss, enabled = !isSubmitting) { Text("Cancel") }
         },
     )
 }
@@ -453,13 +595,15 @@ private fun LinkGitRepoDialog(
 private fun MonitoredAppsScreenPreview() {
     TeleporterTheme {
         MonitoredAppsScreen(
-            installedApps = listOf(
-                InstalledAppInfo(
-                    packageName = "org.example.notes",
-                    appName = "Notes",
-                    versionCode = 140,
-                    versionName = "1.4.0",
-                    initiatingPackageName = InstalledAppInfo.SHELL_PACKAGE,
+            installedAppsState = AsyncState.Success(
+                listOf(
+                    InstalledApp(
+                        packageName = "org.example.notes",
+                        appName = "Notes",
+                        versionCode = 140,
+                        versionName = "1.4.0",
+                        initiatingPackageName = InstalledApp.SHELL_PACKAGE,
+                    ),
                 ),
             ),
             gitApps = emptyList(),

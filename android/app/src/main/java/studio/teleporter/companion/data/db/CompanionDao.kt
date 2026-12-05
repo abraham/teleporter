@@ -72,6 +72,9 @@ interface CompanionDao {
     @Query("DELETE FROM available_updates WHERE packageName = :packageName")
     suspend fun deleteAvailableUpdate(packageName: String)
 
+    @Query("DELETE FROM available_updates WHERE sourceId = :sourceId")
+    suspend fun deleteAvailableUpdatesBySource(sourceId: String)
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertAvailableUpdates(updates: List<AvailableUpdateEntity>)
 

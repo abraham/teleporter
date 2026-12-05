@@ -11,17 +11,26 @@ import androidx.work.WorkInfo
 import androidx.work.WorkManager
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.map
 import studio.teleporter.companion.data.db.CompanionSettings
+import studio.teleporter.companion.ui.UpdateCheckStatus
 
 class UpdateWorkScheduler(context: Context) {
     private val workManager = WorkManager.getInstance(context.applicationContext)
 
+    fun observeUpdateCheckStatus(): Flow<UpdateCheckStatus> = combine(
+        workManager.getWorkInfosForUniqueWorkFlow(IMMEDIATE_WORK_NAME),
+        workManager.getWorkInfosForUniqueWorkFlow(PERIODIC_WORK_NAME),
+    ) { immediateInfos, periodicInfos ->
+        mapWorkStates(
+            immediateStates = immediateInfos.map { it.state },
+            periodicStates = periodicInfos.map { it.state },
+        )
+    }
+
     fun observeManualCheckRunning(): Flow<Boolean> =
-        workManager.getWorkInfosForUniqueWorkFlow(IMMEDIATE_WORK_NAME)
-            .map { infos ->
-                infos.any { it.state == WorkInfo.State.RUNNING || it.state == WorkInfo.State.ENQUEUED }
-            }
+        observeUpdateCheckStatus().map { it.isActive }
 
     fun schedulePeriodicCheck(
         settings: CompanionSettings,
@@ -64,5 +73,20 @@ class UpdateWorkScheduler(context: Context) {
                 .setRequiredNetworkType(if (wifiOnly) NetworkType.UNMETERED else NetworkType.CONNECTED)
                 .setRequiresBatteryNotLow(requireBatteryNotLow)
                 .build()
+
+        fun mapWorkStates(
+            immediateStates: List<WorkInfo.State>,
+            periodicStates: List<WorkInfo.State>,
+        ): UpdateCheckStatus = when {
+            immediateStates.any { it == WorkInfo.State.RUNNING } ||
+                periodicStates.any { it == WorkInfo.State.RUNNING } -> UpdateCheckStatus.Running
+            immediateStates.any { it == WorkInfo.State.ENQUEUED || it == WorkInfo.State.BLOCKED } ->
+                UpdateCheckStatus.Queued
+            immediateStates.lastOrNull() == WorkInfo.State.FAILED ->
+                UpdateCheckStatus.Failed("Update check failed. Check your connection and try again.")
+            immediateStates.lastOrNull() == WorkInfo.State.CANCELLED ->
+                UpdateCheckStatus.Failed("Update check was cancelled.")
+            else -> UpdateCheckStatus.Idle
+        }
     }
 }
