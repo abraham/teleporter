@@ -13,47 +13,70 @@ struct SourcesSettingsView: View {
             VStack(alignment: .leading, spacing: 20) {
                 GroupBox("F-Droid Repositories") {
                     VStack(alignment: .leading, spacing: 10) {
-                        ForEach(state.fdroid.repos) { repo in
-                            VStack(alignment: .leading, spacing: 4) {
-                                HStack {
-                                    Toggle(
-                                        repo.config.name,
-                                        isOn: Binding(
-                                            get: { repo.config.enabled },
-                                            set: { state.fdroid.toggleRepo(id: repo.id, enabled: $0) }
-                                        )
-                                    )
-                                    .font(.headline)
-
-                                    Spacer()
-
-                                    if let synced = repo.lastSyncedAt {
-                                        Text("Synced \(synced)")
-                                            .font(.caption2)
-                                            .foregroundStyle(.secondary)
-                                    }
-
-                                    if repo.id != AppState.officialFDroidRepo.id {
-                                        Button("Remove", role: .destructive) {
-                                            state.fdroid.deleteRepo(id: repo.id)
-                                        }
-                                        .controlSize(.small)
-                                    }
-                                }
-                                Text(repo.config.url)
-                                    .font(.caption.monospaced())
+                        switch state.fdroid.reposState {
+                        case .initial:
+                            Text("F-Droid repositories have not been loaded yet.")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        case .loading(previous: nil):
+                            HStack(spacing: 8) {
+                                ProgressView().controlSize(.small)
+                                Text("Loading F-Droid repositories…")
+                                    .font(.caption)
                                     .foregroundStyle(.secondary)
-                                Text("Pinned SHA-256: \(CertificateFingerprint.formatColonSeparated(repo.config.fingerprintSha256))")
-                                    .font(.caption2.monospaced())
-                                    .foregroundStyle(.secondary)
-                                    .textSelection(.enabled)
                             }
-                            .padding(.vertical, 4)
-                            Divider()
+                        case let .error(message, previous: nil):
+                            AsyncErrorBanner(message: message) {
+                                Task { await state.fdroid.reload() }
+                            }
+                        case .loading(previous: .some), .error(_, previous: .some), .success:
+                            if let errorMessage = state.fdroid.reposState.errorMessage {
+                                AsyncErrorBanner(message: errorMessage) {
+                                    Task { await state.fdroid.reload() }
+                                }
+                            }
+                            ForEach(state.fdroid.repos) { repo in
+                                VStack(alignment: .leading, spacing: 4) {
+                                    HStack {
+                                        Toggle(
+                                            repo.config.name,
+                                            isOn: Binding(
+                                                get: { repo.config.enabled },
+                                                set: { state.fdroid.toggleRepo(id: repo.id, enabled: $0) }
+                                            )
+                                        )
+                                        .font(.headline)
+
+                                        Spacer()
+
+                                        if let synced = repo.lastSyncedAt {
+                                            Text("Synced \(synced)")
+                                                .font(.caption2)
+                                                .foregroundStyle(.secondary)
+                                        }
+
+                                        if repo.id != AppState.officialFDroidRepo.id {
+                                            Button("Remove", role: .destructive) {
+                                                state.fdroid.deleteRepo(id: repo.id)
+                                            }
+                                            .controlSize(.small)
+                                        }
+                                    }
+                                    Text(repo.config.url)
+                                        .font(.caption.monospaced())
+                                        .foregroundStyle(.secondary)
+                                    Text("Pinned SHA-256: \(CertificateFingerprint.formatColonSeparated(repo.config.fingerprintSha256))")
+                                        .font(.caption2.monospaced())
+                                        .foregroundStyle(.secondary)
+                                        .textSelection(.enabled)
+                                }
+                                .padding(.vertical, 4)
+                                Divider()
+                            }
                         }
 
                         HStack {
-                            Button("Sync All F-Droid Repositories") {
+                            Button(state.fdroid.isSyncing ? "Syncing…" : "Sync All F-Droid Repositories") {
                                 Task { await state.fdroid.syncRepos() }
                             }
                             .disabled(state.fdroid.isSyncing)
@@ -72,17 +95,40 @@ struct SourcesSettingsView: View {
 
                 GroupBox("Ignored Packages (\(state.updates.ignoredPackages.count))") {
                     VStack(alignment: .leading, spacing: 8) {
-                        if state.updates.ignoredPackages.isEmpty {
-                            Text("No apps are currently ignored from update checks.")
+                        switch state.updates.ignoredPackagesState {
+                        case .initial:
+                            Text("Ignored packages have not been loaded yet.")
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
-                        } else {
-                            ForEach(state.updates.ignoredPackages.sorted(), id: \.self) { pkg in
-                                IgnoredPackageRowView(
-                                    packageName: pkg,
-                                    displayName: state.displayName(forPackage: pkg),
-                                    onResume: { state.updates.setIgnored(false, for: pkg) }
-                                )
+                        case .loading(previous: nil):
+                            HStack(spacing: 8) {
+                                ProgressView().controlSize(.small)
+                                Text("Loading ignored packages…")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+                        case let .error(message, previous: nil):
+                            AsyncErrorBanner(message: message) {
+                                Task { await state.updates.reloadIgnoredPackages() }
+                            }
+                        case .loading(previous: .some), .error(_, previous: .some), .success:
+                            if let errorMessage = state.updates.ignoredPackagesState.errorMessage {
+                                AsyncErrorBanner(message: errorMessage) {
+                                    Task { await state.updates.reloadIgnoredPackages() }
+                                }
+                            }
+                            if state.updates.ignoredPackages.isEmpty {
+                                Text("No apps are currently ignored from update checks.")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            } else {
+                                ForEach(state.updates.ignoredPackages.sorted(), id: \.self) { pkg in
+                                    IgnoredPackageRowView(
+                                        packageName: pkg,
+                                        displayName: state.displayName(forPackage: pkg),
+                                        onResume: { state.updates.setIgnored(false, for: pkg) }
+                                    )
+                                }
                             }
                         }
                     }

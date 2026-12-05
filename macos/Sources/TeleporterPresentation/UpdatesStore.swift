@@ -7,8 +7,10 @@ import TeleporterCore
 @Observable
 public final class UpdatesStore {
     public var report = UpdateDiffReport()
+    public private(set) var reportState: AsyncLoadState<UpdateDiffReport> = .initial
     public var selectedUpdateId: String?
     public var ignoredPackages: Set<String> = []
+    public private(set) var ignoredPackagesState: AsyncLoadState<Set<String>> = .initial
     public var batchProgress: BatchUpdateProgress?
 
     public var onIgnoredPackagesChanged: (@MainActor () async -> Void)?
@@ -34,12 +36,17 @@ public final class UpdatesStore {
     }
 
     public func reloadIgnoredPackages() async {
+        ignoredPackagesState.beginLoading()
         do {
-            ignoredPackages = Set(try await container.store.listIgnoredPackagesAsync())
+            let loaded = Set(try await container.store.listIgnoredPackagesAsync())
+            ignoredPackages = loaded
+            ignoredPackagesState.succeed(loaded)
         } catch is CancellationError {
             return
         } catch {
-            alerts.errorMessage = "Database error: \(error.localizedDescription)"
+            let message = "Database error: \(error.localizedDescription)"
+            ignoredPackagesState.fail(message)
+            alerts.errorMessage = message
         }
     }
 
@@ -49,12 +56,28 @@ public final class UpdatesStore {
     ) async {
         guard !installedPackages.isEmpty else {
             report = UpdateDiffReport()
+            if deviceProperties != nil {
+                reportState.succeed(report)
+            } else {
+                reportState.reset()
+            }
             return
         }
-        report = (try? await container.updateDiffEngine.computeReportAsync(
-            installedPackages: installedPackages,
-            deviceProperties: deviceProperties
-        )) ?? UpdateDiffReport()
+        reportState.beginLoading()
+        do {
+            let computed = try await container.updateDiffEngine.computeReportAsync(
+                installedPackages: installedPackages,
+                deviceProperties: deviceProperties
+            )
+            report = computed
+            reportState.succeed(computed)
+        } catch is CancellationError {
+            return
+        } catch {
+            let message = "Failed to compute updates: \(error.localizedDescription)"
+            reportState.fail(message)
+            alerts.errorMessage = message
+        }
     }
 
     public func setIgnored(_ ignored: Bool, for packageName: String) {

@@ -9,35 +9,75 @@ struct GitReposListView: View {
         @Bindable var gitRepos = state.gitRepos
 
         Group {
-            if gitRepos.apps.isEmpty {
+            switch gitRepos.reposState {
+            case .initial:
                 ContentUnavailableView {
-                    Label("No Git Repositories Tracked", systemImage: "shippingbox")
+                    Label("GitHub / Git Repositories", systemImage: "shippingbox")
                 } description: {
-                    Text("Add a GitHub repository (e.g. owner/repo or URL) to browse its releases, pick a compatible APK asset, and install via USB.")
+                    Text("Load tracked repositories or add a GitHub repo to track APK releases.")
                 } actions: {
                     Button("Add Git Repo…") {
                         gitRepos.showingAddSheet = true
                     }
                     .buttonStyle(.borderedProminent)
                 }
-            } else {
-                List(gitRepos.apps, selection: $gitRepos.selectedAppId) { app in
-                    GitRepoRowView(
-                        app: app,
-                        installed: app.config.pinnedPackageName.flatMap { state.device.installedPackages[$0] }
-                    )
-                    .tag(app.id)
-                    .contextMenu {
-                        Button("Check for Release") {
-                            Task { await gitRepos.refreshRepo(id: app.id) }
+
+            case .loading(previous: nil):
+                AsyncLoadingView(title: "Loading Tracked Repositories…")
+
+            case let .error(message, previous: nil):
+                ContentUnavailableView {
+                    Label("Could Not Load Repositories", systemImage: "exclamationmark.triangle")
+                } description: {
+                    Text(message)
+                } actions: {
+                    Button("Retry") {
+                        Task { await gitRepos.reload() }
+                    }
+                    .buttonStyle(.borderedProminent)
+                }
+
+            case .loading(previous: .some), .error(_, previous: .some), .success:
+                VStack(spacing: 0) {
+                    if let errorMessage = gitRepos.reposState.errorMessage {
+                        AsyncErrorBanner(message: errorMessage) {
+                            Task { await gitRepos.reload() }
                         }
-                        Divider()
-                        Button("Remove Repository", role: .destructive) {
-                            gitRepos.deleteRepo(id: app.id)
+                        .padding(.horizontal, 12)
+                        .padding(.top, 8)
+                    }
+
+                    if gitRepos.apps.isEmpty {
+                        ContentUnavailableView {
+                            Label("No Git Repositories Tracked", systemImage: "shippingbox")
+                        } description: {
+                            Text("Add a GitHub repository (e.g. owner/repo or URL) to browse its releases, pick a compatible APK asset, and install via USB.")
+                        } actions: {
+                            Button("Add Git Repo…") {
+                                gitRepos.showingAddSheet = true
+                            }
+                            .buttonStyle(.borderedProminent)
                         }
+                    } else {
+                        List(gitRepos.apps, selection: $gitRepos.selectedAppId) { app in
+                            GitRepoRowView(
+                                app: app,
+                                installed: app.config.pinnedPackageName.flatMap { state.device.installedPackages[$0] }
+                            )
+                            .tag(app.id)
+                            .contextMenu {
+                                Button("Check for Release") {
+                                    Task { await gitRepos.refreshRepo(id: app.id) }
+                                }
+                                Divider()
+                                Button("Remove Repository", role: .destructive) {
+                                    gitRepos.deleteRepo(id: app.id)
+                                }
+                            }
+                        }
+                        .listStyle(.inset)
                     }
                 }
-                .listStyle(.inset)
             }
         }
         .toolbar {

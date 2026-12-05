@@ -15,97 +15,7 @@ struct UpdatesListView: View {
 
             Divider()
 
-            if state.device.selectedDevice?.state.isReady != true {
-                ContentUnavailableView {
-                    Label("Connect Device to Check Updates", systemImage: "iphone.slash")
-                } description: {
-                    Text("Connect an unlocked Android phone via USB to compare installed apps against F-Droid and tracked GitHub repositories.")
-                } actions: {
-                    Button("Open USB Setup Guide") {
-                        state.alerts.showingUSBOnboarding = true
-                    }
-                    .buttonStyle(.borderedProminent)
-                }
-            } else if updates.report.eligibleUpdates.isEmpty
-                        && updates.report.disabledAppUpdates.isEmpty
-                        && updates.report.signatureMismatches.isEmpty
-                        && updates.ignoredPackages.isEmpty
-                        && (updates.batchProgress == nil || updates.batchProgress?.items.isEmpty == true) {
-                ContentUnavailableView {
-                    Label("All Apps Are Up to Date", systemImage: "checkmark.circle")
-                } description: {
-                    Text("\(updates.report.upToDateCount) managed app(s) up to date.")
-                } actions: {
-                    Button("Refresh All Sources") {
-                        Task { await state.refreshAllSourcesAndDevice() }
-                    }
-                    .disabled(state.fdroid.isSyncing || state.gitRepos.isRefreshing || state.device.isLoadingDevice)
-                }
-            } else {
-                List(selection: $updates.selectedUpdateId) {
-                    if let progress = updates.batchProgress, !progress.items.isEmpty {
-                        Section("Batch Update Progress") {
-                            ForEach(progress.items) { item in
-                                BatchUpdateRowView(item: item)
-                                    .tag(item.update.id)
-                            }
-                        }
-                    } else if !updates.report.eligibleUpdates.isEmpty {
-                        Section("Available Updates (\(updates.report.eligibleUpdates.count))") {
-                            ForEach(updates.report.eligibleUpdates) { update in
-                                AvailableUpdateRowView(update: update) {
-                                    Task { await state.runBatchUpdates([update]) }
-                                } onIgnore: {
-                                    updates.ignoreUpdates(for: update.packageName)
-                                }
-                                .tag(update.id)
-                            }
-                        }
-                    } else {
-                        Section("Status") {
-                            Label(
-                                "\(updates.report.upToDateCount) managed app(s) up to date",
-                                systemImage: "checkmark.circle.fill"
-                            )
-                            .foregroundStyle(.green)
-                        }
-                    }
-
-                    if !updates.report.disabledAppUpdates.isEmpty {
-                        Section("Disabled Apps with Updates — Excluded from Update All (\(updates.report.disabledAppUpdates.count))") {
-                            ForEach(updates.report.disabledAppUpdates) { update in
-                                AvailableUpdateRowView(update: update) {
-                                    Task { await state.runBatchUpdates([update]) }
-                                } onIgnore: {
-                                    updates.ignoreUpdates(for: update.packageName)
-                                }
-                                .tag(update.id)
-                            }
-                        }
-                    }
-
-                    if !updates.report.signatureMismatches.isEmpty {
-                        Section("Signature Mismatches (Excluded from Update All)") {
-                            ForEach(updates.report.signatureMismatches) { warning in
-                                SignatureMismatchRowView(warning: warning)
-                            }
-                        }
-                    }
-
-                    if !updates.ignoredPackages.isEmpty {
-                        Section("Ignored Apps (\(updates.ignoredPackages.count))") {
-                            ForEach(updates.ignoredPackages.sorted(), id: \.self) { pkg in
-                                IgnoredPackageRowView(
-                                    packageName: pkg,
-                                    displayName: state.displayName(forPackage: pkg),
-                                    onResume: { updates.setIgnored(false, for: pkg) }
-                                )
-                            }
-                        }
-                    }
-                }
-                .listStyle(.inset)
-            }
+            updatesContent
         }
         .toolbar {
             ToolbarItemGroup(placement: .primaryAction) {
@@ -120,6 +30,157 @@ struct UpdatesListView: View {
                 }
                 .disabled(state.fdroid.isSyncing || state.gitRepos.isRefreshing || state.device.isLoadingDevice)
                 .help("Sync F-Droid, check GitHub releases, and refresh installed apps")
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var updatesContent: some View {
+        @Bindable var updates = state.updates
+        let inspectionState = state.device.deviceInspectionState
+        let reportState = updates.reportState
+
+        if state.device.selectedDevice?.state.isReady != true {
+            ContentUnavailableView {
+                Label("Connect Device to Check Updates", systemImage: "iphone.slash")
+            } description: {
+                Text("Connect an unlocked Android phone via USB to compare installed apps against F-Droid and tracked GitHub repositories.")
+            } actions: {
+                Button("Open USB Setup Guide") {
+                    state.alerts.showingUSBOnboarding = true
+                }
+                .buttonStyle(.borderedProminent)
+            }
+        } else if case let .error(message, previous: nil) = inspectionState, reportState.value == nil {
+            ContentUnavailableView {
+                Label("Could Not Inspect Device", systemImage: "exclamationmark.triangle")
+            } description: {
+                Text(message)
+            } actions: {
+                Button("Retry") {
+                    Task { await state.refreshAllSourcesAndDevice() }
+                }
+                .buttonStyle(.borderedProminent)
+            }
+        } else if case let .error(message, previous: nil) = reportState {
+            ContentUnavailableView {
+                Label("Could Not Check Updates", systemImage: "exclamationmark.triangle")
+            } description: {
+                Text(message)
+            } actions: {
+                Button("Retry") {
+                    Task { await state.refreshAllSourcesAndDevice() }
+                }
+                .buttonStyle(.borderedProminent)
+            }
+        } else if (inspectionState.isLoading || reportState.isLoading) && reportState.value == nil {
+            AsyncLoadingView(
+                title: "Checking for App Updates…",
+                subtitle: "Comparing installed packages against F-Droid and tracked GitHub releases."
+            )
+        } else if inspectionState.isInitial && reportState.isInitial {
+            ContentUnavailableView {
+                Label("Ready to Check Updates", systemImage: "arrow.down.circle")
+            } description: {
+                Text("Inspect the connected device and compare installed apps against your configured sources.")
+            } actions: {
+                Button("Check Now") {
+                    Task { await state.refreshAllSourcesAndDevice() }
+                }
+                .buttonStyle(.borderedProminent)
+            }
+        } else {
+            let inlineError = reportState.errorMessage ?? inspectionState.errorMessage
+
+            VStack(spacing: 0) {
+                if let inlineError {
+                    AsyncErrorBanner(message: inlineError) {
+                        Task { await state.refreshAllSourcesAndDevice() }
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.top, 8)
+                }
+
+                if updates.report.eligibleUpdates.isEmpty
+                    && updates.report.disabledAppUpdates.isEmpty
+                    && updates.report.signatureMismatches.isEmpty
+                    && updates.ignoredPackages.isEmpty
+                    && (updates.batchProgress == nil || updates.batchProgress?.items.isEmpty == true) {
+                    ContentUnavailableView {
+                        Label("All Apps Are Up to Date", systemImage: "checkmark.circle")
+                    } description: {
+                        Text("\(updates.report.upToDateCount) managed app(s) up to date.")
+                    } actions: {
+                        Button("Refresh All Sources") {
+                            Task { await state.refreshAllSourcesAndDevice() }
+                        }
+                        .disabled(state.fdroid.isSyncing || state.gitRepos.isRefreshing || state.device.isLoadingDevice)
+                    }
+                } else {
+                    List(selection: $updates.selectedUpdateId) {
+                        if let progress = updates.batchProgress, !progress.items.isEmpty {
+                            Section("Batch Update Progress") {
+                                ForEach(progress.items) { item in
+                                    BatchUpdateRowView(item: item)
+                                        .tag(item.update.id)
+                                }
+                            }
+                        } else if !updates.report.eligibleUpdates.isEmpty {
+                            Section("Available Updates (\(updates.report.eligibleUpdates.count))") {
+                                ForEach(updates.report.eligibleUpdates) { update in
+                                    AvailableUpdateRowView(update: update) {
+                                        Task { await state.runBatchUpdates([update]) }
+                                    } onIgnore: {
+                                        updates.ignoreUpdates(for: update.packageName)
+                                    }
+                                    .tag(update.id)
+                                }
+                            }
+                        } else {
+                            Section("Status") {
+                                Label(
+                                    "\(updates.report.upToDateCount) managed app(s) up to date",
+                                    systemImage: "checkmark.circle.fill"
+                                )
+                                .foregroundStyle(.green)
+                            }
+                        }
+
+                        if !updates.report.disabledAppUpdates.isEmpty {
+                            Section("Disabled Apps with Updates — Excluded from Update All (\(updates.report.disabledAppUpdates.count))") {
+                                ForEach(updates.report.disabledAppUpdates) { update in
+                                    AvailableUpdateRowView(update: update) {
+                                        Task { await state.runBatchUpdates([update]) }
+                                    } onIgnore: {
+                                        updates.ignoreUpdates(for: update.packageName)
+                                    }
+                                    .tag(update.id)
+                                }
+                            }
+                        }
+
+                        if !updates.report.signatureMismatches.isEmpty {
+                            Section("Signature Mismatches (Excluded from Update All)") {
+                                ForEach(updates.report.signatureMismatches) { warning in
+                                    SignatureMismatchRowView(warning: warning)
+                                }
+                            }
+                        }
+
+                        if !updates.ignoredPackages.isEmpty {
+                            Section("Ignored Apps (\(updates.ignoredPackages.count))") {
+                                ForEach(updates.ignoredPackages.sorted(), id: \.self) { pkg in
+                                    IgnoredPackageRowView(
+                                        packageName: pkg,
+                                        displayName: state.displayName(forPackage: pkg),
+                                        onResume: { updates.setIgnored(false, for: pkg) }
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    .listStyle(.inset)
+                }
             }
         }
     }

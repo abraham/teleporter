@@ -104,6 +104,10 @@ struct GitAppDetailView: View {
         }
     }
 
+    private var releaseState: AsyncLoadState<GitRelease?> {
+        state.gitRepos.releaseState(for: app)
+    }
+
     private var headerSection: some View {
         HStack(alignment: .top, spacing: 14) {
             ZStack {
@@ -158,9 +162,16 @@ struct GitAppDetailView: View {
 
             VStack(alignment: .trailing, spacing: 6) {
                 HStack(spacing: 8) {
-                    Button("Check Releases") {
+                    Button {
                         Task { await state.gitRepos.refreshRepo(id: app.id) }
+                    } label: {
+                        if releaseState.isLoading {
+                            ProgressView().controlSize(.small)
+                        } else {
+                            Text("Check Releases")
+                        }
                     }
+                    .disabled(releaseState.isLoading)
                     if let pkg = app.config.pinnedPackageName, installed != nil {
                         Button("Uninstall", role: .destructive) {
                             state.alerts.pendingUninstallPackage = pkg
@@ -214,12 +225,33 @@ struct GitAppDetailView: View {
                     .controlSize(.small)
                 }
 
+                if let errorMessage = releaseState.errorMessage {
+                    AsyncErrorBanner(message: errorMessage) {
+                        Task { await state.gitRepos.refreshRepo(id: app.id) }
+                    }
+                } else if releaseState.isLoading {
+                    HStack(spacing: 8) {
+                        ProgressView().controlSize(.small)
+                        Text("Checking GitHub releases…")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+
                 if let regexError = evaluation.regexError {
                     Text("Invalid regex: \(regexError)")
                         .font(.caption)
                         .foregroundStyle(.red)
-                } else if app.latestRelease == nil {
-                    Text("No release fetched yet. Click \"Check Release\" to load APK assets.")
+                } else if releaseState.isInitial && displayedRelease == nil {
+                    Text("No release fetched yet. Click \"Check Releases\" to load APK assets.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                } else if releaseState.isLoading && displayedRelease == nil {
+                    EmptyView()
+                } else if releaseState.isError && displayedRelease == nil {
+                    EmptyView()
+                } else if displayedRelease == nil {
+                    Text("No releases found for this repository yet.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 } else if evaluation.ranked.isEmpty {

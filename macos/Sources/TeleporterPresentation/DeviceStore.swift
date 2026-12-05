@@ -45,6 +45,10 @@ public final class DeviceStore {
     public var selectedInstalledPackageName: String?
     public var isLoadingDevice = false
 
+    public private(set) var deviceInspectionState: AsyncLoadState<AndroidDeviceProperties> = .initial
+    public private(set) var companionAvailabilityState: AsyncLoadState<CompanionAvailability> = .initial
+    public private(set) var companionSyncState: AsyncLoadState<SyncReconcileResult> = .initial
+
     public var onDeviceContextChanged: (@MainActor () async -> Void)?
     public var onLocalConfigChangedFromCompanion: (@MainActor () async -> Void)?
 
@@ -133,6 +137,9 @@ public final class DeviceStore {
                 self.deviceProperties = nil
                 self.installedPackages = [:]
                 self.installedFDroidMatches = [:]
+                self.deviceInspectionState.reset()
+                self.companionAvailabilityState.reset()
+                self.companionSyncState.reset()
             }
         }
     }
@@ -144,11 +151,15 @@ public final class DeviceStore {
             companionAvailability = nil
             installedPackages = [:]
             installedFDroidMatches = [:]
+            deviceInspectionState.reset()
+            companionAvailabilityState.reset()
+            companionSyncState.reset()
             await onDeviceContextChanged?()
             return
         }
 
         isLoadingDevice = true
+        deviceInspectionState.beginLoading()
         defer { isLoadingDevice = false }
 
         let client = container.makeADBClient(effectiveADBOverridePath)
@@ -180,6 +191,7 @@ public final class DeviceStore {
                 await syncWithCompanion(silent: true)
             }
             guard !Task.isCancelled else { return }
+            deviceInspectionState.succeed(resolvedProps)
             await onDeviceContextChanged?()
             await refreshCompanionAvailability()
         } catch is CancellationError {
@@ -187,7 +199,9 @@ public final class DeviceStore {
         } catch {
             guard !Task.isCancelled else { return }
             Self.logger.error("Failed to inspect device: \(error.localizedDescription, privacy: .public)")
-            alerts.errorMessage = "Failed to inspect device: \(error.localizedDescription)"
+            let message = "Failed to inspect device: \(error.localizedDescription)"
+            deviceInspectionState.fail(message)
+            alerts.errorMessage = message
         }
     }
 
@@ -203,17 +217,26 @@ public final class DeviceStore {
     public func refreshCompanionAvailability() async {
         guard selectedDevice?.state.isReady == true else {
             companionAvailability = nil
+            companionAvailabilityState.reset()
             return
         }
+        companionAvailabilityState.beginLoading()
         let service = container.makeCompanionInstallerService(
             repoSlug: companionRepoSlug,
             overrideADBPath: effectiveADBOverridePath
         )
         let installedCompanion = installedPackages[CompanionSyncClient.companionPackageName]
-        companionAvailability = try? await service.checkAvailability(
-            installed: installedCompanion,
-            supportedABIs: activeSupportedABIs
-        )
+        do {
+            let availability = try await service.checkAvailability(
+                installed: installedCompanion,
+                supportedABIs: activeSupportedABIs
+            )
+            companionAvailability = availability
+            companionAvailabilityState.succeed(availability)
+        } catch {
+            companionAvailability = nil
+            companionAvailabilityState.fail("Could not check Companion updates: \(error.localizedDescription)")
+        }
     }
 
     public func installOrUpdateCompanionApp() async {
@@ -281,6 +304,7 @@ public final class DeviceStore {
         }
 
         isSyncingCompanion = true
+        companionSyncState.beginLoading()
         if !silent {
             alerts.errorMessage = nil
         }
@@ -295,6 +319,7 @@ public final class DeviceStore {
         let syncClient = container.makeCompanionSyncClient(effectiveADBOverridePath)
         do {
             let result = try await syncClient.reconcileAndSync(serial: device.serial, store: container.store)
+            companionSyncState.succeed(result)
             if result.didChangeLocal || !silent {
                 await onLocalConfigChangedFromCompanion?()
             }
@@ -302,10 +327,12 @@ public final class DeviceStore {
                 alerts.statusMessage = "Synced \(result.mergedConfig.fdroidRepos.count) F-Droid repo(s) & \(result.mergedConfig.gitReleaseApps.count) Git repo(s) with Teleporter Companion."
             }
         } catch {
+            let message = "Companion sync failed: \(error)"
+            companionSyncState.fail(message)
             if silent {
                 Self.logger.warning("Automatic Companion sync failed: \(String(describing: error), privacy: .public)")
             } else {
-                alerts.errorMessage = "Companion sync failed: \(error)"
+                alerts.errorMessage = message
             }
         }
     }

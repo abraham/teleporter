@@ -18,14 +18,13 @@ public final class AddGitRepoViewModel {
     public var expectedFingerprint = ""
     public var includePrereleases = false
 
-    public private(set) var preview: GitRepoPreview?
+    public private(set) var previewState: AsyncLoadState<GitRepoPreview> = .initial
     public var selectedAssetId: String? {
         didSet {
             guard oldValue != selectedAssetId else { return }
             recomputeSuggestedRegex()
         }
     }
-    public private(set) var isInspecting = false
     public var errorText: String?
 
     public private(set) var rankedAssetsResult = RankedAPKAssetsResult()
@@ -37,6 +36,14 @@ public final class AddGitRepoViewModel {
     public init(gitRepos: GitReposStore, supportedABIs: [String]) {
         self.gitRepos = gitRepos
         self.supportedABIs = supportedABIs
+    }
+
+    public var preview: GitRepoPreview? {
+        previewState.value
+    }
+
+    public var isInspecting: Bool {
+        previewState.isLoading
     }
 
     public var selectedAsset: GitReleaseAsset? {
@@ -52,7 +59,7 @@ public final class AddGitRepoViewModel {
     }
 
     public var canSave: Bool {
-        preview != nil && rankedAssetsResult.regexError == nil
+        preview != nil && !isInspecting && rankedAssetsResult.regexError == nil
     }
 
     public func updateSupportedABIs(_ abis: [String]) {
@@ -62,9 +69,10 @@ public final class AddGitRepoViewModel {
     }
 
     public func inspect() async {
-        isInspecting = true
+        previewState = .loading(previous: nil)
         errorText = nil
-        defer { isInspecting = false }
+        rankedAssetsResult = RankedAPKAssetsResult()
+        suggestedRegex = nil
 
         do {
             let trimmedRegex = assetFilterRegex.trimmingCharacters(in: .whitespaces)
@@ -74,22 +82,23 @@ public final class AddGitRepoViewModel {
                 supportedABIs: supportedABIs,
                 assetFilterRegex: trimmedRegex.isEmpty ? nil : trimmedRegex
             )
-            preview = result
+            previewState = .success(result)
             if displayName.trimmingCharacters(in: .whitespaces).isEmpty {
                 displayName = result.reference.repo
             }
             selectedAssetId = result.recommendedAsset?.id
             recomputeRankedAssets()
         } catch let err as GitRepoOnboardingError {
-            preview = nil
+            previewState = .error(err.userFriendlyMessage, previous: nil)
             rankedAssetsResult = RankedAPKAssetsResult()
             suggestedRegex = nil
             errorText = err.userFriendlyMessage
         } catch {
-            preview = nil
+            let message = "\(error)"
+            previewState = .error(message, previous: nil)
             rankedAssetsResult = RankedAPKAssetsResult()
             suggestedRegex = nil
-            errorText = "\(error)"
+            errorText = message
         }
     }
 

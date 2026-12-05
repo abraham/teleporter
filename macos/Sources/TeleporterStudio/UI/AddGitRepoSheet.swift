@@ -54,13 +54,34 @@ struct AddGitRepoSheet: View {
                     .foregroundStyle(.secondary)
             }
 
-            if let errorText = viewModel.errorText {
-                Label(errorText, systemImage: "exclamationmark.triangle.fill")
+            switch viewModel.previewState {
+            case .initial:
+                Text("Enter a GitHub repository above and click Inspect Releases to preview available APK assets.")
                     .font(.caption)
-                    .foregroundStyle(.red)
-            }
+                    .foregroundStyle(.secondary)
+                    .padding(.vertical, 6)
 
-            if let preview = viewModel.preview {
+            case .loading:
+                HStack(spacing: 10) {
+                    ProgressView().controlSize(.small)
+                    Text("Inspecting GitHub releases…")
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                }
+                .padding(.vertical, 12)
+
+            case let .error(message, _):
+                AsyncErrorBanner(message: message) {
+                    Task { await viewModel.inspect() }
+                }
+
+            case let .success(preview):
+                if let errorText = viewModel.errorText {
+                    Label(errorText, systemImage: "exclamationmark.triangle.fill")
+                        .font(.caption)
+                        .foregroundStyle(.red)
+                }
+
                 Divider()
 
                 ScrollView {

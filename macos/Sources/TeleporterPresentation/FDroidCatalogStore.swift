@@ -54,6 +54,10 @@ public final class FDroidCatalogStore {
     public var selectedVersionSha256: String?
     public var isSyncing = false
 
+    public private(set) var reposState: AsyncLoadState<[StoredFDroidRepo]> = .initial
+    public private(set) var catalogState: AsyncLoadState<[StoredFDroidApp]> = .initial
+    public private(set) var versionsState: AsyncLoadState<[FDroidVersionOption]> = .initial
+
     public var deviceContextProvider: (@MainActor () -> (properties: AndroidDeviceProperties?, installed: [String: InstalledPackageInfo]))?
     public var onReposMutated: (@MainActor () async -> Void)?
 
@@ -87,6 +91,8 @@ public final class FDroidCatalogStore {
     }
 
     public func reload() async {
+        reposState.beginLoading()
+        catalogState.beginLoading()
         do {
             async let fetchedRepos = container.store.listFDroidReposAsync()
             async let fetchedCategories = container.store.listCategoriesAsync(repoId: selectedRepoId)
@@ -96,14 +102,22 @@ public final class FDroidCatalogStore {
                 category: selectedCategory,
                 limit: 250
             )
-            repos = try await fetchedRepos
-            categories = try await fetchedCategories
-            catalogApps = try await fetchedApps
+            let loadedRepos = try await fetchedRepos
+            let loadedCategories = try await fetchedCategories
+            let loadedApps = try await fetchedApps
+            repos = loadedRepos
+            categories = loadedCategories
+            catalogApps = loadedApps
+            reposState.succeed(loadedRepos)
+            catalogState.succeed(loadedApps)
             await reloadSelectedVersions()
         } catch is CancellationError {
             return
         } catch {
-            alerts.errorMessage = "Database error: \(error.localizedDescription)"
+            let message = "Database error: \(error.localizedDescription)"
+            reposState.fail(message)
+            catalogState.fail(message)
+            alerts.errorMessage = message
         }
     }
 
@@ -112,22 +126,26 @@ public final class FDroidCatalogStore {
             selectedAppVersions = []
             selectedAppVersionOptions = []
             selectedVersionSha256 = nil
+            versionsState.reset()
             return
         }
         let targetAppId = app.id
+        versionsState.beginLoading()
         do {
             let versions = try await container.store.versionsAsync(forPackage: app.packageName, repoId: app.repoId)
             guard !Task.isCancelled, selectedAppId == targetAppId else { return }
             let context = deviceContextProvider?()
             let deviceProps = context?.properties
             let installed = context?.installed[app.packageName]
-            selectedAppVersions = versions
-            selectedAppVersionOptions = versions.map { version in
+            let options = versions.map { version in
                 FDroidVersionOption(
                     version: version,
                     compatibility: FDroidVersionSelector.evaluate(version, for: deviceProps)
                 )
             }
+            selectedAppVersions = versions
+            selectedAppVersionOptions = options
+            versionsState.succeed(options)
             if let current = selectedVersionSha256, versions.contains(where: { $0.sha256 == current }) {
                 return
             }
@@ -140,8 +158,10 @@ public final class FDroidCatalogStore {
         } catch is CancellationError {
             return
         } catch {
+            guard !Task.isCancelled, selectedAppId == targetAppId else { return }
             selectedAppVersions = []
             selectedAppVersionOptions = []
+            versionsState.fail("Failed to load APK versions: \(error.localizedDescription)")
         }
     }
 
@@ -182,6 +202,7 @@ public final class FDroidCatalogStore {
     public func syncRepos() async {
         guard !isSyncing else { return }
         isSyncing = true
+        catalogState.beginLoading()
         alerts.errorMessage = nil
         alerts.statusMessage = "Syncing F-Droid repositories…"
         defer { isSyncing = false }
@@ -193,7 +214,9 @@ public final class FDroidCatalogStore {
                 ? "Synced \(summary.updatedCount) F-Droid repository index(es)."
                 : "F-Droid repositories are up to date."
         } catch {
-            alerts.errorMessage = "F-Droid sync failed: \(error)"
+            let message = "F-Droid sync failed: \(error)"
+            catalogState.fail(message)
+            alerts.errorMessage = message
             alerts.statusMessage = nil
         }
     }
@@ -228,6 +251,7 @@ public final class FDroidCatalogStore {
             }
             guard !Task.isCancelled, let self else { return }
 
+            self.catalogState.beginLoading()
             do {
                 async let appsTask = self.container.store.searchFDroidAppsAsync(
                     query: query,
@@ -242,6 +266,7 @@ public final class FDroidCatalogStore {
 
                 guard !Task.isCancelled else { return }
                 self.catalogApps = fetchedApps
+                self.catalogState.succeed(fetchedApps)
                 if let fetchedCategories {
                     self.categories = fetchedCategories
                 }
@@ -250,7 +275,9 @@ public final class FDroidCatalogStore {
                 return
             } catch {
                 guard !Task.isCancelled else { return }
-                self.alerts.errorMessage = "Catalog search error: \(error.localizedDescription)"
+                let message = "Catalog search error: \(error.localizedDescription)"
+                self.catalogState.fail(message)
+                self.alerts.errorMessage = message
             }
         }
     }

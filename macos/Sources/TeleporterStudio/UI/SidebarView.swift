@@ -76,6 +76,22 @@ struct SidebarView: View {
                         }
                     }
 
+                    if let inspectError = device.deviceInspectionState.errorMessage {
+                        HStack(spacing: 4) {
+                            Image(systemName: "exclamationmark.triangle.fill")
+                                .font(.caption2)
+                                .foregroundStyle(.orange)
+                            Text(inspectError)
+                                .font(.caption2)
+                                .foregroundStyle(.orange)
+                                .lineLimit(2)
+                        }
+                        Button("Retry Inspection") {
+                            Task { await device.refreshSelectedDeviceDetails() }
+                        }
+                        .controlSize(.mini)
+                    }
+
                     VStack(alignment: .leading, spacing: 4) {
                         HStack(spacing: 6) {
                             if device.companionPing != nil {
@@ -92,6 +108,8 @@ struct SidebarView: View {
                                     .controlSize(.mini)
                                     .buttonStyle(.borderedProminent)
                                     .disabled(device.isInstallingCompanion)
+                                } else if device.companionAvailabilityState.isLoading {
+                                    ProgressView().controlSize(.mini)
                                 }
                             } else {
                                 Button(device.isInstallingCompanion ? "Installing…" : "Install Companion") {
@@ -103,13 +121,47 @@ struct SidebarView: View {
                             }
                         }
 
+                        if let syncError = device.companionSyncState.errorMessage {
+                            Text(syncError)
+                                .font(.caption2)
+                                .foregroundStyle(.orange)
+                                .lineLimit(2)
+                        } else if let availError = device.companionAvailabilityState.errorMessage {
+                            Text(availError)
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                                .lineLimit(2)
+                        }
+
                         if let stage = state.alerts.activeInstallStages[CompanionInstallerService.trackedAppId] {
                             InstallStageProgressView(stage: stage)
                         }
                     }
                     .padding(.top, 2)
-                } else if device.isLoadingDevice {
-                    ProgressView().controlSize(.mini)
+                } else {
+                    switch device.deviceInspectionState {
+                    case .loading:
+                        HStack(spacing: 6) {
+                            ProgressView().controlSize(.mini)
+                            Text("Inspecting device…")
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                        }
+                    case let .error(message, _):
+                        Text(message)
+                            .font(.caption2)
+                            .foregroundStyle(.orange)
+                            .lineLimit(3)
+                        Button("Retry") {
+                            Task { await device.refreshSelectedDeviceDetails() }
+                        }
+                        .controlSize(.mini)
+                    case .initial, .success:
+                        Button("Inspect Device") {
+                            Task { await device.refreshSelectedDeviceDetails() }
+                        }
+                        .controlSize(.mini)
+                    }
                 }
             } else {
                 Text(readiness.guidance)

@@ -15,39 +15,7 @@ struct FDroidCatalogListView: View {
 
             Divider()
 
-            if fdroid.catalogApps.isEmpty {
-                ContentUnavailableView {
-                    Label(
-                        fdroid.searchQuery.isEmpty ? "No Apps Indexed Yet" : "No Matching Apps",
-                        systemImage: fdroid.searchQuery.isEmpty ? "arrow.triangle.2.circlepath" : "magnifyingglass"
-                    )
-                } description: {
-                    if fdroid.searchQuery.isEmpty {
-                        Text("Sync the F-Droid repository index to browse and search open-source Android apps.")
-                    } else {
-                        Text("No apps matched \"\(fdroid.searchQuery)\".")
-                    }
-                } actions: {
-                    if fdroid.searchQuery.isEmpty {
-                        Button("Sync F-Droid Now") {
-                            Task { await fdroid.syncRepos() }
-                        }
-                        .buttonStyle(.borderedProminent)
-                        .disabled(fdroid.isSyncing)
-                    }
-                }
-            } else {
-                List(fdroid.catalogApps, selection: $fdroid.selectedAppId) { app in
-                    FDroidAppRowView(
-                        app: app,
-                        iconURL: fdroid.iconURL(for: app),
-                        iconCache: state.iconCache,
-                        installed: state.device.installedPackages[app.packageName]
-                    )
-                    .tag(app.id)
-                }
-                .listStyle(.inset)
-            }
+            catalogContent
         }
         .searchable(text: $fdroid.searchQuery, prompt: "Search F-Droid apps…")
         .toolbar {
@@ -63,6 +31,94 @@ struct FDroidCatalogListView: View {
                 }
                 .disabled(fdroid.isSyncing)
                 .help("Sync enabled F-Droid repositories")
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var catalogContent: some View {
+        @Bindable var fdroid = state.fdroid
+
+        switch fdroid.catalogState {
+        case .initial:
+            ContentUnavailableView {
+                Label("F-Droid Catalog Ready", systemImage: "square.grid.2x2")
+            } description: {
+                Text("Load the local catalog or sync enabled F-Droid repositories to browse apps.")
+            } actions: {
+                Button("Sync F-Droid Now") {
+                    Task { await fdroid.syncRepos() }
+                }
+                .buttonStyle(.borderedProminent)
+            }
+
+        case .loading(previous: nil):
+            AsyncLoadingView(
+                title: fdroid.isSyncing ? "Syncing F-Droid Repositories…" : "Loading F-Droid Catalog…",
+                subtitle: fdroid.isSyncing ? "Verifying signed index and updating local catalog." : nil
+            )
+
+        case let .error(message, previous: nil):
+            ContentUnavailableView {
+                Label("Could Not Load F-Droid Catalog", systemImage: "exclamationmark.triangle")
+            } description: {
+                Text(message)
+            } actions: {
+                Button("Retry") {
+                    Task { await fdroid.syncRepos() }
+                }
+                .buttonStyle(.borderedProminent)
+            }
+
+        case .loading(previous: .some), .error(_, previous: .some), .success:
+            VStack(spacing: 0) {
+                if let errorMessage = fdroid.catalogState.errorMessage {
+                    AsyncErrorBanner(message: errorMessage) {
+                        Task { await fdroid.syncRepos() }
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.top, 8)
+                }
+
+                if fdroid.catalogApps.isEmpty {
+                    if fdroid.catalogState.isLoading {
+                        AsyncLoadingView(
+                            title: fdroid.isSyncing ? "Syncing F-Droid Repositories…" : "Searching Catalog…"
+                        )
+                    } else {
+                        ContentUnavailableView {
+                            Label(
+                                fdroid.searchQuery.isEmpty ? "No Apps Indexed Yet" : "No Matching Apps",
+                                systemImage: fdroid.searchQuery.isEmpty ? "arrow.triangle.2.circlepath" : "magnifyingglass"
+                            )
+                        } description: {
+                            if fdroid.searchQuery.isEmpty {
+                                Text("Sync the F-Droid repository index to browse and search open-source Android apps.")
+                            } else {
+                                Text("No apps matched \"\(fdroid.searchQuery)\".")
+                            }
+                        } actions: {
+                            if fdroid.searchQuery.isEmpty {
+                                Button("Sync F-Droid Now") {
+                                    Task { await fdroid.syncRepos() }
+                                }
+                                .buttonStyle(.borderedProminent)
+                                .disabled(fdroid.isSyncing)
+                            }
+                        }
+                    }
+                } else {
+                    List(fdroid.catalogApps, selection: $fdroid.selectedAppId) { app in
+                        FDroidAppRowView(
+                            app: app,
+                            iconURL: fdroid.iconURL(for: app),
+                            iconCache: state.iconCache,
+                            installed: state.device.installedPackages[app.packageName]
+                        )
+                        .tag(app.id)
+                    }
+                    .listStyle(.inset)
+                }
             }
         }
     }
@@ -259,39 +315,66 @@ struct FDroidAppDetailView: View {
 
         return GroupBox("APK Version") {
             VStack(alignment: .leading, spacing: 10) {
-                if fdroid.selectedAppVersions.isEmpty {
-                    Text("No compatible APK versions listed in this repository.")
+                switch fdroid.versionsState {
+                case .initial:
+                    Text("Waiting to load APK versions…")
                         .font(.caption)
                         .foregroundStyle(.secondary)
-                } else {
-                    Picker("Version", selection: $fdroid.selectedVersionSha256) {
-                        ForEach(fdroid.selectedAppVersionOptions) { option in
-                            let version = option.version
-                            let abiText = version.nativeCode.isEmpty ? "universal" : version.nativeCode.joined(separator: ", ")
-                            let sizeText = ByteCountFormatter.string(fromByteCount: version.size, countStyle: .file)
-                            let suffix = option.isCompatible ? "" : " [Incompatible]"
-                            Text("v\(version.versionName) (code \(version.versionCode)) • \(abiText) • \(sizeText)\(suffix)")
-                                .tag(Optional(version.sha256))
+
+                case .loading(previous: nil):
+                    HStack(spacing: 8) {
+                        ProgressView().controlSize(.small)
+                        Text("Loading APK versions…")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+
+                case let .error(message, previous: nil):
+                    AsyncErrorBanner(message: message) {
+                        Task { await fdroid.reloadSelectedVersions() }
+                    }
+
+                case .loading(previous: .some), .error(_, previous: .some), .success:
+                    if let errorMessage = fdroid.versionsState.errorMessage {
+                        AsyncErrorBanner(message: errorMessage) {
+                            Task { await fdroid.reloadSelectedVersions() }
                         }
                     }
-                    .pickerStyle(.menu)
 
-                    if let v = selectedVersion {
-                        HStack(spacing: 12) {
-                            if let minSdk = v.minSdkVersion {
-                                Text("minSdk \(minSdk)")
-                                    .font(.caption.monospaced())
-                            }
-                            Text("SHA-256: \(v.sha256.prefix(16))…")
-                                .font(.caption.monospaced())
-                                .textSelection(.enabled)
-                            if let signer = v.signerSha256s.first {
-                                Text("Signer: \(signer.prefix(12))…")
-                                    .font(.caption.monospaced())
-                                    .textSelection(.enabled)
+                    if fdroid.selectedAppVersionOptions.isEmpty {
+                        Text("No compatible APK versions listed in this repository.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    } else {
+                        Picker("Version", selection: $fdroid.selectedVersionSha256) {
+                            ForEach(fdroid.selectedAppVersionOptions) { option in
+                                let version = option.version
+                                let abiText = version.nativeCode.isEmpty ? "universal" : version.nativeCode.joined(separator: ", ")
+                                let sizeText = ByteCountFormatter.string(fromByteCount: version.size, countStyle: .file)
+                                let suffix = option.isCompatible ? "" : " [Incompatible]"
+                                Text("v\(version.versionName) (code \(version.versionCode)) • \(abiText) • \(sizeText)\(suffix)")
+                                    .tag(Optional(version.sha256))
                             }
                         }
-                        .foregroundStyle(.secondary)
+                        .pickerStyle(.menu)
+
+                        if let v = selectedVersion {
+                            HStack(spacing: 12) {
+                                if let minSdk = v.minSdkVersion {
+                                    Text("minSdk \(minSdk)")
+                                        .font(.caption.monospaced())
+                                }
+                                Text("SHA-256: \(v.sha256.prefix(16))…")
+                                    .font(.caption.monospaced())
+                                    .textSelection(.enabled)
+                                if let signer = v.signerSha256s.first {
+                                    Text("Signer: \(signer.prefix(12))…")
+                                        .font(.caption.monospaced())
+                                        .textSelection(.enabled)
+                                }
+                            }
+                            .foregroundStyle(.secondary)
+                        }
                     }
                 }
             }

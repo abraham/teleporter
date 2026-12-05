@@ -44,6 +44,8 @@ public final class GitReposStore {
     }
 
     public var apps: [StoredGitReleaseApp] = []
+    public private(set) var reposState: AsyncLoadState<[StoredGitReleaseApp]> = .initial
+    public private(set) var releaseRefreshStateByAppId: [String: AsyncLoadState<GitRepoRefreshOutcome>] = [:]
     public var selectedAppId: String?
     public var selectedReleaseIdByApp: [String: String] = [:]
     public var selectedAssetIdByApp: [String: String] = [:]
@@ -114,13 +116,38 @@ public final class GitReposStore {
         return ranked.first?.asset
     }
 
+    public func releaseState(for app: StoredGitReleaseApp) -> AsyncLoadState<GitRelease?> {
+        let currentRelease = displayedRelease(for: app)
+        if let refreshState = releaseRefreshStateByAppId[app.id] {
+            switch refreshState {
+            case .initial:
+                break
+            case .loading:
+                return .loading(previous: currentRelease)
+            case let .error(message, _):
+                return .error(message, previous: currentRelease)
+            case .success:
+                return .success(currentRelease)
+            }
+        }
+        if currentRelease != nil || app.lastCheckedAt != nil {
+            return .success(currentRelease)
+        }
+        return .initial
+    }
+
     public func reload() async {
+        reposState.beginLoading()
         do {
-            apps = try await container.store.listGitReleaseAppsAsync()
+            let loaded = try await container.store.listGitReleaseAppsAsync()
+            apps = loaded
+            reposState.succeed(loaded)
         } catch is CancellationError {
             return
         } catch {
-            alerts.errorMessage = "Database error: \(error.localizedDescription)"
+            let message = "Database error: \(error.localizedDescription)"
+            reposState.fail(message)
+            alerts.errorMessage = message
         }
     }
 
@@ -180,6 +207,7 @@ public final class GitReposStore {
             }
             rankedAssetsByAppId.removeValue(forKey: id)
             rankingCacheKeyByAppId.removeValue(forKey: id)
+            releaseRefreshStateByAppId.removeValue(forKey: id)
             Task { await onReposMutated?() }
         } catch {
             alerts.errorMessage = "Failed to delete repository: \(error.localizedDescription)"
@@ -202,11 +230,26 @@ public final class GitReposStore {
     public func refreshAll() async {
         guard !isRefreshing else { return }
         isRefreshing = true
+        let enabledIds = apps.filter(\.config.enabled).map(\.id)
+        for id in enabledIds {
+            releaseRefreshStateByAppId[id] = .loading(previous: releaseRefreshStateByAppId[id]?.value)
+        }
         defer { isRefreshing = false }
 
         alerts.errorMessage = nil
         do {
             let result = try await container.gitRefreshService.refreshEnabledRepos()
+            let failedById = Dictionary(uniqueKeysWithValues: result.failures.map { ($0.appId, $0) })
+            for id in enabledIds {
+                if let failure = failedById[id] {
+                    releaseRefreshStateByAppId[id] = .error(
+                        "Failed to check \(failure.displayName): \(failure.error)",
+                        previous: releaseRefreshStateByAppId[id]?.value
+                    )
+                } else {
+                    releaseRefreshStateByAppId[id] = .success(.notModified(displayName: id))
+                }
+            }
             await reload()
             await onReleasesRefreshed?()
 
@@ -216,20 +259,28 @@ public final class GitReposStore {
                 applyStatusMessage(for: lastOutcome)
             }
         } catch {
-            alerts.errorMessage = "Failed to refresh Git repositories: \(error)"
+            let message = "Failed to refresh Git repositories: \(error)"
+            for id in enabledIds {
+                releaseRefreshStateByAppId[id] = .error(message, previous: releaseRefreshStateByAppId[id]?.value)
+            }
+            alerts.errorMessage = message
         }
     }
 
     public func refreshRepo(id: String) async {
         let displayName = apps.first(where: { $0.id == id })?.config.displayName ?? id
         alerts.errorMessage = nil
+        releaseRefreshStateByAppId[id] = .loading(previous: releaseRefreshStateByAppId[id]?.value)
         do {
             let outcome = try await container.gitRefreshService.refreshRepo(id: id)
+            releaseRefreshStateByAppId[id] = .success(outcome)
             applyStatusMessage(for: outcome)
             await reload()
             await onReleasesRefreshed?()
         } catch {
-            alerts.errorMessage = "Failed to check \(displayName): \(error)"
+            let message = "Failed to check \(displayName): \(error)"
+            releaseRefreshStateByAppId[id] = .error(message, previous: releaseRefreshStateByAppId[id]?.value)
+            alerts.errorMessage = message
         }
     }
 

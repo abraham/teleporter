@@ -18,44 +18,94 @@ struct InstalledAppsView: View {
                     systemImage: "iphone.slash",
                     description: Text("Connect an unlocked Android phone via USB to inspect installed apps and signing certificates.")
                 )
-            } else if grouped.isEmpty {
-                ContentUnavailableView(
-                    "No Third-Party Apps Found",
-                    systemImage: "app.dashed",
-                    description: Text("No matching third-party packages were returned by the connected device.")
-                )
             } else {
-                List(selection: $device.selectedInstalledPackageName) {
-                    if !grouped.managed.isEmpty {
-                        Section("Managed Apps (\(grouped.managed.count))") {
-                            ForEach(grouped.managed) { item in
-                                installedRow(for: item)
-                            }
+                switch device.deviceInspectionState {
+                case .initial:
+                    ContentUnavailableView {
+                        Label("Ready to Inspect Device", systemImage: "iphone")
+                    } description: {
+                        Text("Inspect the connected Android phone to list installed third-party apps and signing certificates.")
+                    } actions: {
+                        Button("Inspect Device") {
+                            Task { await device.refreshSelectedDeviceDetails() }
                         }
+                        .buttonStyle(.borderedProminent)
                     }
 
-                    if !grouped.unmanagedSideloaded.isEmpty {
-                        Section("Unmanaged Sideloaded (\(grouped.unmanagedSideloaded.count))") {
-                            ForEach(grouped.unmanagedSideloaded) { item in
-                                installedRow(for: item)
-                            }
+                case .loading(previous: nil):
+                    AsyncLoadingView(
+                        title: "Loading Installed Apps…",
+                        subtitle: "Reading installed packages and signing certificates over USB."
+                    )
+
+                case let .error(message, previous: nil):
+                    ContentUnavailableView {
+                        Label("Could Not Inspect Device", systemImage: "exclamationmark.triangle")
+                    } description: {
+                        Text(message)
+                    } actions: {
+                        Button("Retry") {
+                            Task { await device.refreshSelectedDeviceDetails() }
                         }
+                        .buttonStyle(.borderedProminent)
                     }
 
-                    if !grouped.playStore.isEmpty {
-                        Section {
-                            DisclosureGroup(
-                                "Google Play Apps (\(grouped.playStore.count))",
-                                isExpanded: $showPlayStoreApps
-                            ) {
-                                ForEach(grouped.playStore) { item in
-                                    installedRow(for: item)
+                case .loading(previous: .some), .error(_, previous: .some), .success:
+                    VStack(spacing: 0) {
+                        if let errorMessage = device.deviceInspectionState.errorMessage {
+                            AsyncErrorBanner(message: errorMessage) {
+                                Task { await device.refreshSelectedDeviceDetails() }
+                            }
+                            .padding(.horizontal, 12)
+                            .padding(.top, 8)
+                        }
+
+                        if grouped.isEmpty {
+                            let isFiltered = !installedApps.filterText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                            ContentUnavailableView(
+                                isFiltered ? "No Matching Apps" : "No Third-Party Apps Found",
+                                systemImage: isFiltered ? "magnifyingglass" : "app.dashed",
+                                description: Text(
+                                    isFiltered
+                                        ? "No installed apps matched \"\(installedApps.filterText)\"."
+                                        : "No third-party packages were returned by the connected device."
+                                )
+                            )
+                        } else {
+                            List(selection: $device.selectedInstalledPackageName) {
+                                if !grouped.managed.isEmpty {
+                                    Section("Managed Apps (\(grouped.managed.count))") {
+                                        ForEach(grouped.managed) { item in
+                                            installedRow(for: item)
+                                        }
+                                    }
+                                }
+
+                                if !grouped.unmanagedSideloaded.isEmpty {
+                                    Section("Unmanaged Sideloaded (\(grouped.unmanagedSideloaded.count))") {
+                                        ForEach(grouped.unmanagedSideloaded) { item in
+                                            installedRow(for: item)
+                                        }
+                                    }
+                                }
+
+                                if !grouped.playStore.isEmpty {
+                                    Section {
+                                        DisclosureGroup(
+                                            "Google Play Apps (\(grouped.playStore.count))",
+                                            isExpanded: $showPlayStoreApps
+                                        ) {
+                                            ForEach(grouped.playStore) { item in
+                                                installedRow(for: item)
+                                            }
+                                        }
+                                    }
                                 }
                             }
+                            .listStyle(.inset)
                         }
                     }
                 }
-                .listStyle(.inset)
             }
         }
         .searchable(text: $installedApps.filterText, prompt: "Filter installed apps or sources…")
@@ -64,7 +114,11 @@ struct InstalledAppsView: View {
                 Button {
                     Task { await device.refreshSelectedDeviceDetails() }
                 } label: {
-                    Label("Refresh Installed Apps", systemImage: "arrow.clockwise")
+                    if device.isLoadingDevice {
+                        ProgressView().controlSize(.small)
+                    } else {
+                        Label("Refresh Installed Apps", systemImage: "arrow.clockwise")
+                    }
                 }
                 .disabled(device.selectedDevice?.state.isReady != true || device.isLoadingDevice)
             }
