@@ -34,6 +34,7 @@ class CompanionRepository(
 
     suspend fun deleteFDroidRepo(id: String) {
         dao.deleteFDroidRepo(id)
+        dao.deleteAvailableUpdatesBySource(id)
         recordConfigUpdatedAt(Instant.now().toString())
     }
 
@@ -50,7 +51,18 @@ class CompanionRepository(
 
     suspend fun deleteGitReleaseApp(id: String) {
         dao.deleteGitReleaseApp(id)
+        dao.deleteAvailableUpdatesBySource(id)
         recordConfigUpdatedAt(Instant.now().toString())
+    }
+
+    suspend fun getFDroidRepos(): List<FDroidRepoEntity> = dao.getFDroidRepos()
+
+    suspend fun getAvailableUpdates(): List<AvailableUpdateEntity> = dao.getAvailableUpdates()
+
+    suspend fun insertAvailableUpdates(updates: List<AvailableUpdateEntity>) {
+        if (updates.isNotEmpty()) {
+            dao.insertAvailableUpdates(updates)
+        }
     }
 
     suspend fun setIgnored(packageName: String, ignored: Boolean) {

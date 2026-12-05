@@ -188,4 +188,71 @@ class CompanionRepositoryInstrumentedTest {
         assertNull(cleared.latestReleaseNotes)
         assertTrue(cleared.lastCheckedAt == 3000L)
     }
+
+    @Test
+    fun deletingSourcesPrunesOnlyMatchingAvailableUpdatesAndAllowsRestore() = runBlocking {
+        repository.importSyncConfig(
+            SyncConfig(
+                schemaVersion = 1,
+                updatedAt = "2026-12-04T12:00:00Z",
+                fdroidRepos = listOf(
+                    FDroidRepoConfig(
+                        id = "fdroid-a",
+                        name = "Repo A",
+                        url = "https://a.example.org/repo",
+                        fingerprintSha256 = "A".repeat(64),
+                    ),
+                ),
+                gitReleaseApps = listOf(
+                    GitReleaseAppConfig(
+                        id = "github-o-b",
+                        provider = GitProviderKind.GITHUB,
+                        displayName = "App B",
+                        repoUrl = "https://github.com/o/b",
+                        owner = "o",
+                        repo = "b",
+                    ),
+                ),
+            ),
+        )
+        val updateA = AvailableUpdateEntity(
+            packageName = "org.example.a",
+            appName = "App A",
+            sourceId = "fdroid-a",
+            sourceLabel = "Repo A",
+            installedVersionName = "1.0",
+            installedVersionCode = 1,
+            availableVersionLabel = "2.0",
+            availableVersionCode = 2,
+            detectedAt = 1_700_000_000_000L,
+        )
+        val updateB = AvailableUpdateEntity(
+            packageName = "org.example.b",
+            appName = "App B",
+            sourceId = "github-o-b",
+            sourceLabel = "GitHub (o/b)",
+            installedVersionName = "1.0",
+            installedVersionCode = 1,
+            availableVersionLabel = "v2.0",
+            availableVersionCode = null,
+            detectedAt = 1_700_000_000_000L,
+        )
+        repository.insertAvailableUpdates(listOf(updateA, updateB))
+        assertEquals(2, repository.getAvailableUpdates().size)
+
+        repository.deleteFDroidRepo("fdroid-a")
+        assertTrue(repository.getFDroidRepos().isEmpty())
+        assertEquals(listOf("org.example.b"), repository.getAvailableUpdates().map { it.packageName })
+        assertTrue(trackedUpdatedAt != "2026-12-04T12:00:00Z")
+
+        repository.deleteGitReleaseApp("github-o-b")
+        assertTrue(dao.getGitReleaseApps().isEmpty())
+        assertTrue(repository.getAvailableUpdates().isEmpty())
+
+        repository.insertAvailableUpdates(emptyList())
+        assertTrue(repository.getAvailableUpdates().isEmpty())
+
+        repository.insertAvailableUpdates(listOf(updateA))
+        assertEquals(listOf("org.example.a"), repository.getAvailableUpdates().map { it.packageName })
+    }
 }

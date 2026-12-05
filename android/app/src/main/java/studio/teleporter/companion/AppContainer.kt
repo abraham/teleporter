@@ -16,6 +16,7 @@ import studio.teleporter.companion.data.scanner.AdvancedProtectionMonitor
 import studio.teleporter.companion.data.scanner.AdvancedProtectionStatus
 import studio.teleporter.companion.data.scanner.InstalledAppInfo
 import studio.teleporter.companion.data.scanner.PackageScanner
+import studio.teleporter.companion.domain.SourceManagementCoordinator
 import studio.teleporter.companion.notifications.UpdateNotificationManager
 import studio.teleporter.companion.receiver.PackageChangeAction
 import studio.teleporter.companion.receiver.PackageChangeDecision
@@ -51,6 +52,17 @@ class AppContainer(context: Context) {
     val syncSocketServer: SyncSocketServer = SyncSocketServer(
         handler = ::dispatchSyncRequest,
     )
+    val sourceManagementCoordinator: SourceManagementCoordinator = SourceManagementCoordinator(
+        repository = repository,
+        refreshFDroidMatchedSources = { refreshFDroidMatchedSources() },
+        refreshNotifications = notificationManager::refreshAfterPackageChange,
+    )
+    val companionVersionLabel: String by lazy {
+        runCatching {
+            val info = appContext.packageManager.getPackageInfo(appContext.packageName, 0)
+            "v${info.versionName ?: BuildConfig.VERSION_NAME} (${info.longVersionCode})"
+        }.getOrDefault("v${BuildConfig.VERSION_NAME}")
+    }
 
     private val _fdroidMatchedSources = MutableStateFlow<Map<String, String>>(emptyMap())
     val fdroidMatchedSources: StateFlow<Map<String, String>> = _fdroidMatchedSources.asStateFlow()

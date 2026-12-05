@@ -52,8 +52,9 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import studio.teleporter.companion.R
 import studio.teleporter.companion.data.db.GitReleaseAppEntity
-import studio.teleporter.companion.data.gitreleases.GitRepoUrlParser
 import studio.teleporter.companion.data.scanner.InstalledAppInfo
+import studio.teleporter.companion.domain.GitRepoValidationResult
+import studio.teleporter.companion.domain.SourceInputValidator
 import studio.teleporter.companion.ui.theme.TeleporterTheme
 
 @Composable
@@ -389,13 +390,13 @@ private fun LinkGitRepoDialog(
     var errorText by rememberSaveable(app.packageName) { mutableStateOf<String?>(null) }
 
     val submit: () -> Unit = {
-        val parsed = GitRepoUrlParser.parse(input)
-        if (parsed == null) {
-            errorText = "Enter owner/repo or an https://github.com/owner/repo URL."
-        } else if (!parsed.isSupportedInV1) {
-            errorText = GitRepoUrlParser.UNSUPPORTED_NON_GITHUB_MESSAGE
-        } else {
-            errorText = onConfirm(input)
+        when (val result = SourceInputValidator.validateGitRepo(repoInput = input, displayName = app.appName)) {
+            is GitRepoValidationResult.Invalid -> {
+                errorText = result.primaryError
+            }
+            is GitRepoValidationResult.Valid -> {
+                errorText = onConfirm(result.input.parsed.canonicalUrl)
+            }
         }
     }
 

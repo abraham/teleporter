@@ -48,16 +48,15 @@ import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
-import java.net.URI
 import java.text.DateFormat
 import java.util.Date
 import studio.teleporter.companion.R
 import studio.teleporter.companion.data.db.CompanionRepository
 import studio.teleporter.companion.data.db.FDroidRepoEntity
 import studio.teleporter.companion.data.db.GitReleaseAppEntity
-import studio.teleporter.companion.data.gitreleases.ApkAssetMatcher
-import studio.teleporter.companion.data.gitreleases.GitRepoUrlParser
-import studio.teleporter.companion.data.scanner.SigningCertExtractor
+import studio.teleporter.companion.domain.FDroidRepoValidationResult
+import studio.teleporter.companion.domain.GitRepoValidationResult
+import studio.teleporter.companion.domain.SourceInputValidator
 import studio.teleporter.companion.ui.theme.TeleporterTheme
 
 @Composable
@@ -362,16 +361,27 @@ private fun AddGitSourceDialog(
     var regexError by rememberSaveable { mutableStateOf<String?>(null) }
 
     val submit: () -> Unit = {
-        val trimmedRegex = regex.trim().ifEmpty { null }
-        val parsedRepo = GitRepoUrlParser.parse(repoInput)
-        val validatedRegexError = ApkAssetMatcher.validateFilterRegex(trimmedRegex)
-        regexError = validatedRegexError
-        if (parsedRepo == null) {
-            errorText = "Enter owner/repo or a valid https://github.com/owner/repo URL."
-        } else if (!parsedRepo.isSupportedInV1) {
-            errorText = GitRepoUrlParser.UNSUPPORTED_NON_GITHUB_MESSAGE
-        } else if (validatedRegexError == null) {
-            errorText = onConfirm(repoInput, displayName, trimmedRegex, includePrereleases)
+        when (
+            val result = SourceInputValidator.validateGitRepo(
+                repoInput = repoInput,
+                displayName = displayName,
+                assetFilterRegex = regex,
+                includePrereleases = includePrereleases,
+            )
+        ) {
+            is GitRepoValidationResult.Invalid -> {
+                errorText = result.repoError
+                regexError = result.regexError
+            }
+            is GitRepoValidationResult.Valid -> {
+                regexError = null
+                errorText = onConfirm(
+                    result.input.parsed.canonicalUrl,
+                    result.input.displayName,
+                    result.input.assetFilterRegex,
+                    result.input.includePrereleases,
+                )
+            }
         }
     }
 
@@ -488,17 +498,17 @@ private fun AddFDroidRepoDialog(
     var errorText by rememberSaveable { mutableStateOf<String?>(null) }
 
     val submit: () -> Unit = {
-        val trimmedUrl = repoUrl.trim()
-        val parsedUri = runCatching { URI(trimmedUrl) }.getOrNull()
-        val normalizedFp = SigningCertExtractor.normalizeFingerprint(fingerprint)
-        val isHexSha256 = normalizedFp.length == 64 && normalizedFp.all { it in '0'..'9' || it in 'A'..'F' }
-        when {
-            parsedUri == null || !parsedUri.scheme.equals("https", ignoreCase = true) || parsedUri.host.isNullOrBlank() ->
-                errorText = "Enter a valid https:// F-Droid repository URL."
-            !isHexSha256 ->
-                errorText = "Enter a valid 64-character SHA-256 signing certificate fingerprint."
-            else ->
-                errorText = onConfirm(name.trim(), trimmedUrl, normalizedFp)
+        when (val result = SourceInputValidator.validateFDroidRepo(name, repoUrl, fingerprint)) {
+            is FDroidRepoValidationResult.Invalid -> {
+                errorText = result.errorMessage
+            }
+            is FDroidRepoValidationResult.Valid -> {
+                errorText = onConfirm(
+                    result.input.name,
+                    result.input.url,
+                    result.input.fingerprintSha256,
+                )
+            }
         }
     }
 
