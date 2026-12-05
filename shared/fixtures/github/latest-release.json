@@ -13,7 +13,7 @@
       "name": "fixture-app-v1.1.0-arm64-v8a.apk",
       "content_type": "application/vnd.android.package-archive",
       "size": 8530,
-      "digest": "sha256:fef39f3e337df639e2d726ff4c745dd98825a58e48e66557b73ffe532fe3ca6e",
+      "digest": "sha256:26d1e8a7c83595daf9eae3ef8ffde79f3b63868ed994ffedf88061ed2a426926",
       "browser_download_url": "https://fixtures.teleporter.studio/github/fixture-app-v1.1.0-arm64-v8a.apk"
     },
     {
@@ -21,7 +21,7 @@
       "name": "fixture-app-v1.1.0-armeabi-v7a.apk",
       "content_type": "application/vnd.android.package-archive",
       "size": 8530,
-      "digest": "sha256:fef39f3e337df639e2d726ff4c745dd98825a58e48e66557b73ffe532fe3ca6e",
+      "digest": "sha256:26d1e8a7c83595daf9eae3ef8ffde79f3b63868ed994ffedf88061ed2a426926",
       "browser_download_url": "https://fixtures.teleporter.studio/github/fixture-app-v1.1.0-armeabi-v7a.apk"
     },
     {
@@ -29,7 +29,7 @@
       "name": "fixture-app-v1.1.0-universal.apk",
       "content_type": "application/vnd.android.package-archive",
       "size": 8530,
-      "digest": "sha256:fef39f3e337df639e2d726ff4c745dd98825a58e48e66557b73ffe532fe3ca6e",
+      "digest": "sha256:26d1e8a7c83595daf9eae3ef8ffde79f3b63868ed994ffedf88061ed2a426926",
       "browser_download_url": "https://fixtures.teleporter.studio/github/fixture-app-v1.1.0-universal.apk"
     },
     {

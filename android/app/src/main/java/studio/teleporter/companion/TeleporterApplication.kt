@@ -11,24 +11,25 @@ import kotlinx.coroutines.launch
 import studio.teleporter.companion.receiver.PackageChangeReceiver
 
 class TeleporterApplication : Application() {
-    lateinit var container: AppContainer
-        private set
+    // Thread-safe lazy initialization: ContentProvider Binder calls can run during cold process
+    // startup before Application.onCreate() finishes on the main thread.
+    val container: AppContainer by lazy { AppContainer(this) }
 
     private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val packageChangeReceiver = PackageChangeReceiver()
 
     override fun onCreate() {
         super.onCreate()
-        container = AppContainer(this)
-        container.notificationManager.ensureChannel()
+        val appContainer = container
+        appContainer.notificationManager.ensureChannel()
         registerPackageChangeReceiver()
         appScope.launch {
-            container.repository.seedDefaultsIfEmpty()
-            container.reconcilePendingUpdates()
-            container.refreshFDroidMatchedSources()
+            appContainer.repository.seedDefaultsIfEmpty()
+            appContainer.reconcilePendingUpdates()
+            appContainer.refreshFDroidMatchedSources()
         }
-        container.workScheduler.schedulePeriodicCheck(
-            settings = container.preferences.settings.value,
+        appContainer.workScheduler.schedulePeriodicCheck(
+            settings = appContainer.preferences.settings.value,
             replaceExisting = false,
         )
     }

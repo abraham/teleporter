@@ -20,38 +20,11 @@
         }
       },
       "versions": {
-        "9c7940233e47009bebbadfb7113e5555d7fc26d6d96744c6add1aa98a4f3372c": {
-          "added": 1700000000000,
-          "file": {
-            "name": "/sample-app-v1.apk",
-            "sha256": "9c7940233e47009bebbadfb7113e5555d7fc26d6d96744c6add1aa98a4f3372c",
-            "size": 8530
-          },
-          "manifest": {
-            "nativecode": [
-              "arm64-v8a"
-            ],
-            "signer": {
-              "sha256": [
-                "44d51b917c0fdab86b3d9067938d97eada437365466440d7dd33ac57e12d6eda"
-              ]
-            },
-            "usesSdk": {
-              "minSdkVersion": 29,
-              "targetSdkVersion": 36
-            },
-            "versionCode": 1,
-            "versionName": "1.0.0"
-          },
-          "whatsNew": {
-            "en-US": "Release 1.0.0"
-          }
-        },
-        "fef39f3e337df639e2d726ff4c745dd98825a58e48e66557b73ffe532fe3ca6e": {
+        "26d1e8a7c83595daf9eae3ef8ffde79f3b63868ed994ffedf88061ed2a426926": {
           "added": 1700086400000,
           "file": {
             "name": "/sample-app-v2.apk",
-            "sha256": "fef39f3e337df639e2d726ff4c745dd98825a58e48e66557b73ffe532fe3ca6e",
+            "sha256": "26d1e8a7c83595daf9eae3ef8ffde79f3b63868ed994ffedf88061ed2a426926",
             "size": 8530
           },
           "manifest": {
@@ -60,7 +33,7 @@
             ],
             "signer": {
               "sha256": [
-                "44d51b917c0fdab86b3d9067938d97eada437365466440d7dd33ac57e12d6eda"
+                "1e95cf28d2dc4df2ae279ee4a5b602027c85220f94a91422a6c247644dc37325"
               ]
             },
             "usesSdk": {
@@ -72,6 +45,33 @@
           },
           "whatsNew": {
             "en-US": "Release 1.1.0"
+          }
+        },
+        "50044935f2e6c4d6b5ef3061250ab8f6443dc3a475732940c9c9186da4d5df5d": {
+          "added": 1700000000000,
+          "file": {
+            "name": "/sample-app-v1.apk",
+            "sha256": "50044935f2e6c4d6b5ef3061250ab8f6443dc3a475732940c9c9186da4d5df5d",
+            "size": 8530
+          },
+          "manifest": {
+            "nativecode": [
+              "arm64-v8a"
+            ],
+            "signer": {
+              "sha256": [
+                "1e95cf28d2dc4df2ae279ee4a5b602027c85220f94a91422a6c247644dc37325"
+              ]
+            },
+            "usesSdk": {
+              "minSdkVersion": 29,
+              "targetSdkVersion": 36
+            },
+            "versionCode": 1,
+            "versionName": "1.0.0"
+          },
+          "whatsNew": {
+            "en-US": "Release 1.0.0"
           }
         }
       }
