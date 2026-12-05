@@ -369,7 +369,7 @@ private fun SettingsScreenPreview() {
             advancedProtectionStatus = AdvancedProtectionStatus.ENABLED,
             githubTokenState = AsyncState.Success(true),
             notificationsGranted = true,
-            companionVersionLabel = "v0.1.1 (101)",
+            companionVersionLabel = "v0.2.0 (200)",
             onIntervalChange = {},
             onWifiOnlyChange = {},
             onWeeklyReminderChange = {},
