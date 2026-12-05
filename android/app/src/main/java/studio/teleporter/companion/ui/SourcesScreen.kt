@@ -48,13 +48,16 @@ import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
+import java.net.URI
 import java.text.DateFormat
 import java.util.Date
 import studio.teleporter.companion.R
+import studio.teleporter.companion.data.db.CompanionRepository
 import studio.teleporter.companion.data.db.FDroidRepoEntity
 import studio.teleporter.companion.data.db.GitReleaseAppEntity
 import studio.teleporter.companion.data.gitreleases.ApkAssetMatcher
 import studio.teleporter.companion.data.gitreleases.GitRepoUrlParser
+import studio.teleporter.companion.data.scanner.SigningCertExtractor
 import studio.teleporter.companion.ui.theme.TeleporterTheme
 
 @Composable
@@ -65,12 +68,19 @@ fun SourcesScreen(
     onToggleGitApp: (String, Boolean) -> Unit,
     onDeleteGitApp: (GitReleaseAppEntity) -> Unit,
     onAddGitRepo: (input: String, displayName: String, regex: String?, includePrereleases: Boolean) -> String?,
+    onAddFDroidRepo: (name: String, url: String, fingerprintSha256: String) -> String? = { _, _, _ -> null },
+    onDeleteFDroidRepo: (FDroidRepoEntity) -> Unit = {},
 ) {
     val dateFormat = remember { DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT) }
     var showingAddDialog by rememberSaveable { mutableStateOf(false) }
+    var showingAddFDroidDialog by rememberSaveable { mutableStateOf(false) }
     var pendingDeleteGitAppId by rememberSaveable { mutableStateOf<String?>(null) }
+    var pendingDeleteFDroidId by rememberSaveable { mutableStateOf<String?>(null) }
     val pendingDeleteGitApp = remember(gitApps, pendingDeleteGitAppId) {
         pendingDeleteGitAppId?.let { id -> gitApps.firstOrNull { it.id == id } }
+    }
+    val pendingDeleteFDroid = remember(fdroidRepos, pendingDeleteFDroidId) {
+        pendingDeleteFDroidId?.let { id -> fdroidRepos.firstOrNull { it.id == id } }
     }
 
     LazyColumn(
@@ -79,42 +89,64 @@ fun SourcesScreen(
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         item {
-            Text(
-                text = "F-Droid Repositories",
-                style = MaterialTheme.typography.titleSmall,
-                modifier = Modifier.semantics { heading() },
-            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = "F-Droid Repositories (${fdroidRepos.size})",
+                    style = MaterialTheme.typography.titleSmall,
+                    modifier = Modifier.semantics { heading() },
+                )
+                Button(onClick = { showingAddFDroidDialog = true }) {
+                    Icon(Icons.Filled.Add, contentDescription = null)
+                    Text("Add F-Droid", modifier = Modifier.padding(start = 4.dp))
+                }
+            }
         }
         items(fdroidRepos, key = { it.id }) { repo ->
             Card(modifier = Modifier.fillMaxWidth()) {
                 Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 48.dp)
-                            .toggleable(
-                                value = repo.enabled,
-                                role = Role.Switch,
-                                onValueChange = { onToggleFDroidRepo(repo.id, it) },
-                            ),
+                        modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Row(
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 48.dp)
+                                .toggleable(
+                                    value = repo.enabled,
+                                    role = Role.Switch,
+                                    onValueChange = { onToggleFDroidRepo(repo.id, it) },
+                                ),
+                            horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
-                            Icon(
-                                painter = painterResource(R.drawable.ic_verified_user),
-                                contentDescription = "Pinned fingerprint",
-                                tint = MaterialTheme.colorScheme.primary,
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                modifier = Modifier.weight(1f).padding(end = 8.dp),
+                            ) {
+                                Icon(
+                                    painter = painterResource(R.drawable.ic_verified_user),
+                                    contentDescription = "Pinned fingerprint",
+                                    tint = MaterialTheme.colorScheme.primary,
+                                )
+                                Text(repo.name, style = MaterialTheme.typography.titleSmall)
+                            }
+                            Switch(
+                                checked = repo.enabled,
+                                onCheckedChange = null,
                             )
-                            Text(repo.name, style = MaterialTheme.typography.titleSmall)
                         }
-                        Switch(
-                            checked = repo.enabled,
-                            onCheckedChange = null,
-                        )
+                        if (repo.id != CompanionRepository.OFFICIAL_FDROID_REPO.id) {
+                            IconButton(onClick = { pendingDeleteFDroidId = repo.id }) {
+                                Icon(Icons.Filled.Delete, contentDescription = "Remove ${repo.name}")
+                            }
+                        }
                     }
                     Text(repo.url, style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace)
                     Text(
@@ -216,6 +248,21 @@ fun SourcesScreen(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
+                        app.lastCheckedAt?.let { ts ->
+                            Text(
+                                text = "Last checked: ${dateFormat.format(Date(ts))}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        app.etag?.takeIf { it.isNotBlank() }?.let { etag ->
+                            Text(
+                                text = "ETag: $etag",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontFamily = FontFamily.Monospace,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
                     }
                 }
             }
@@ -229,6 +276,45 @@ fun SourcesScreen(
                 val error = onAddGitRepo(input, name, regex, pre)
                 if (error == null) showingAddDialog = false
                 error
+            },
+        )
+    }
+
+    if (showingAddFDroidDialog) {
+        AddFDroidRepoDialog(
+            onDismiss = { showingAddFDroidDialog = false },
+            onConfirm = { name, url, fp ->
+                val error = onAddFDroidRepo(name, url, fp)
+                if (error == null) showingAddFDroidDialog = false
+                error
+            },
+        )
+    }
+
+    pendingDeleteFDroid?.let { target ->
+        AlertDialog(
+            onDismissRequest = { pendingDeleteFDroidId = null },
+            title = { Text("Remove ${target.name}?") },
+            text = {
+                Text(
+                    text = "Stop checking updates from ${target.url}?",
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        pendingDeleteFDroidId = null
+                        onDeleteFDroidRepo(target)
+                    },
+                ) {
+                    Text("Remove")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingDeleteFDroidId = null }) {
+                    Text("Cancel")
+                }
             },
         )
     }
@@ -369,6 +455,110 @@ private fun AddGitSourceDialog(
                     Text("Include Pre-releases", style = MaterialTheme.typography.bodyMedium)
                     Switch(checked = includePrereleases, onCheckedChange = null)
                 }
+                errorText?.let {
+                    Text(
+                        text = it,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = submit) {
+                Text("Add")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancel") }
+        },
+    )
+}
+
+@Composable
+private fun AddFDroidRepoDialog(
+    onDismiss: () -> Unit,
+    onConfirm: (name: String, url: String, fingerprintSha256: String) -> String?,
+) {
+    val focusManager = LocalFocusManager.current
+    var name by rememberSaveable { mutableStateOf("") }
+    var repoUrl by rememberSaveable { mutableStateOf("") }
+    var fingerprint by rememberSaveable { mutableStateOf("") }
+    var errorText by rememberSaveable { mutableStateOf<String?>(null) }
+
+    val submit: () -> Unit = {
+        val trimmedUrl = repoUrl.trim()
+        val parsedUri = runCatching { URI(trimmedUrl) }.getOrNull()
+        val normalizedFp = SigningCertExtractor.normalizeFingerprint(fingerprint)
+        val isHexSha256 = normalizedFp.length == 64 && normalizedFp.all { it in '0'..'9' || it in 'A'..'F' }
+        when {
+            parsedUri == null || !parsedUri.scheme.equals("https", ignoreCase = true) || parsedUri.host.isNullOrBlank() ->
+                errorText = "Enter a valid https:// F-Droid repository URL."
+            !isHexSha256 ->
+                errorText = "Enter a valid 64-character SHA-256 signing certificate fingerprint."
+            else ->
+                errorText = onConfirm(name.trim(), trimmedUrl, normalizedFp)
+        }
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Add F-Droid Repository") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = { name = it },
+                    label = { Text("Name (e.g. IzzyOnDroid)") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(
+                        capitalization = KeyboardCapitalization.Words,
+                        keyboardType = KeyboardType.Text,
+                        imeAction = ImeAction.Next,
+                    ),
+                    keyboardActions = KeyboardActions(
+                        onNext = { focusManager.moveFocus(FocusDirection.Down) },
+                    ),
+                )
+                OutlinedTextField(
+                    value = repoUrl,
+                    onValueChange = {
+                        repoUrl = it
+                        errorText = null
+                    },
+                    label = { Text("HTTPS Repository URL") },
+                    singleLine = true,
+                    isError = errorText != null,
+                    keyboardOptions = KeyboardOptions(
+                        capitalization = KeyboardCapitalization.None,
+                        autoCorrectEnabled = false,
+                        keyboardType = KeyboardType.Uri,
+                        imeAction = ImeAction.Next,
+                    ),
+                    keyboardActions = KeyboardActions(
+                        onNext = { focusManager.moveFocus(FocusDirection.Down) },
+                    ),
+                )
+                OutlinedTextField(
+                    value = fingerprint,
+                    onValueChange = {
+                        fingerprint = it
+                        errorText = null
+                    },
+                    label = { Text("Pinned SHA-256 Fingerprint") },
+                    singleLine = true,
+                    isError = errorText != null,
+                    keyboardOptions = KeyboardOptions(
+                        capitalization = KeyboardCapitalization.Characters,
+                        autoCorrectEnabled = false,
+                        keyboardType = KeyboardType.Ascii,
+                        imeAction = ImeAction.Done,
+                    ),
+                    keyboardActions = KeyboardActions(
+                        onDone = { submit() },
+                    ),
+                )
                 errorText?.let {
                     Text(
                         text = it,

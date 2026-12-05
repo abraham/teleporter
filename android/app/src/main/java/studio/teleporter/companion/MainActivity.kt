@@ -27,6 +27,7 @@ class MainActivity : ComponentActivity() {
         val container = (application as TeleporterApplication).container
         lifecycleScope.launch(Dispatchers.IO) {
             container.reconcilePendingUpdates()
+            container.refreshFDroidMatchedSources()
         }
     }
 }

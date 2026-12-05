@@ -68,6 +68,7 @@ class UpdateCheckWorker(
         }
 
         dao.replaceAvailableUpdates(outcome.availableUpdates)
+        container.refreshFDroidMatchedSources()
         container.preferences.recordLastCheck(now, outcome.sourceIssues)
         container.notificationManager.notifyIfNeeded(outcome.availableUpdates, now)
 

@@ -42,14 +42,32 @@ class AppContainer(context: Context) {
     val packageScanner: PackageScanner = PackageScanner(appContext)
     val advancedProtectionMonitor: AdvancedProtectionMonitor = AdvancedProtectionMonitor(appContext)
     val notificationManager: UpdateNotificationManager = UpdateNotificationManager(appContext, preferences)
+    val snapshotCache: FDroidSnapshotCache = FDroidSnapshotCache(File(appContext.cacheDir, "fdroid"))
     val updateCheckEngine: UpdateCheckEngine = UpdateCheckEngine(
         fdroidChecker = FDroidRepoChecker(),
         gitChecker = GitReleaseChecker(tokenStore = tokenStore),
-        snapshotCache = FDroidSnapshotCache(File(appContext.cacheDir, "fdroid")),
+        snapshotCache = snapshotCache,
     )
     val syncSocketServer: SyncSocketServer = SyncSocketServer(
         handler = ::dispatchSyncRequest,
     )
+
+    private val _fdroidMatchedSources = MutableStateFlow<Map<String, String>>(emptyMap())
+    val fdroidMatchedSources: StateFlow<Map<String, String>> = _fdroidMatchedSources.asStateFlow()
+
+    suspend fun refreshFDroidMatchedSources(): Map<String, String> {
+        val dao = database.dao()
+        val repos = dao.getFDroidRepos()
+        val updates = dao.getAvailableUpdates()
+        val installed = _installedApps.value.ifEmpty { refreshInstalledApps() }
+        val resolved = snapshotCache.resolveMatchedRepos(
+            fdroidRepos = repos,
+            installedApps = installed,
+            availableUpdates = updates,
+        )
+        _fdroidMatchedSources.value = resolved
+        return resolved
+    }
 
     /**
      * Unified sync method dispatcher shared by `SyncContentProvider` (Binder) and `SyncSocketServer`

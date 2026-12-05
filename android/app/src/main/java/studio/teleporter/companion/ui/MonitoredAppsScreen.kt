@@ -64,9 +64,11 @@ fun MonitoredAppsScreen(
     onRefresh: () -> Unit,
     onToggleIgnored: (String, Boolean) -> Unit,
     onLinkGitRepo: (InstalledAppInfo, String) -> String?,
+    fdroidMatchedSources: Map<String, String> = emptyMap(),
 ) {
     val focusManager = LocalFocusManager.current
     var filterQuery by rememberSaveable { mutableStateOf("") }
+    var showUnmatchedSideloaded by rememberSaveable { mutableStateOf(false) }
     var showOtherApps by rememberSaveable { mutableStateOf(false) }
     var linkingPackageName by rememberSaveable { mutableStateOf<String?>(null) }
     val linkingApp = remember(installedApps, linkingPackageName) {
@@ -77,20 +79,30 @@ fun MonitoredAppsScreen(
         gitApps.mapNotNull { g -> g.pinnedPackageName?.let { it to g } }.toMap()
     }
 
-    val filtered = remember(installedApps, filterQuery) {
+    val filtered = remember(installedApps, filterQuery, gitByPackage, fdroidMatchedSources) {
         val q = filterQuery.trim().lowercase()
         if (q.isEmpty()) installedApps
-        else installedApps.filter {
-            it.appName.lowercase().contains(q) || it.packageName.lowercase().contains(q)
+        else installedApps.filter { app ->
+            app.appName.lowercase().contains(q) ||
+                app.packageName.lowercase().contains(q) ||
+                (fdroidMatchedSources[app.packageName]?.lowercase()?.contains(q) == true) ||
+                (gitByPackage[app.packageName]?.let { "${it.owner}/${it.repo}".lowercase().contains(q) } == true)
         }
     }
 
-    val sideloadedOrTracked = remember(filtered, gitByPackage) {
-        filtered.filter { it.isADBSideloaded || it.packageName in gitByPackage || it.installerPackageName != "com.android.vending" }
+    val monitoredApps = remember(filtered, gitByPackage, fdroidMatchedSources) {
+        filtered.filter { it.packageName in gitByPackage || it.packageName in fdroidMatchedSources }
     }
-    val playStoreApps = remember(filtered, sideloadedOrTracked) {
-        val trackedSet = sideloadedOrTracked.map { it.packageName }.toSet()
-        filtered.filter { it.packageName !in trackedSet }
+    val unmatchedSideloaded = remember(filtered, monitoredApps) {
+        val monitoredSet = monitoredApps.map { it.packageName }.toSet()
+        filtered.filter {
+            it.packageName !in monitoredSet &&
+                (it.isADBSideloaded || it.installerPackageName != "com.android.vending")
+        }
+    }
+    val playStoreApps = remember(filtered, monitoredApps, unmatchedSideloaded) {
+        val taken = (monitoredApps + unmatchedSideloaded).map { it.packageName }.toSet()
+        filtered.filter { it.packageName !in taken }
     }
 
     LazyColumn(
@@ -128,29 +140,78 @@ fun MonitoredAppsScreen(
 
         item {
             Text(
-                text = "Sideloaded & Tracked (${sideloadedOrTracked.size})",
+                text = "Monitored Apps (${monitoredApps.size})",
                 style = MaterialTheme.typography.titleSmall,
                 modifier = Modifier.semantics { heading() },
             )
         }
 
-        if (sideloadedOrTracked.isEmpty()) {
+        if (monitoredApps.isEmpty()) {
             item {
                 Text(
-                    text = "No sideloaded or GitHub-linked apps detected yet.",
+                    text = "No apps matched to F-Droid or tracked GitHub repositories yet. Run Check Now or link an unmatched sideloaded app below.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
         } else {
-            items(sideloadedOrTracked, key = { it.packageName }) { app ->
+            items(monitoredApps, key = { it.packageName }) { app ->
                 MonitoredAppCard(
                     app = app,
                     linkedGit = gitByPackage[app.packageName],
+                    matchedFDroidRepoName = fdroidMatchedSources[app.packageName],
                     isIgnored = app.packageName in ignoredPackages,
                     onToggleIgnored = { onToggleIgnored(app.packageName, it) },
                     onLinkGitRepo = { linkingPackageName = app.packageName },
                 )
+            }
+        }
+
+        if (unmatchedSideloaded.isNotEmpty()) {
+            item {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .semantics {
+                            heading()
+                            stateDescription = if (showUnmatchedSideloaded) "Expanded" else "Collapsed"
+                        }
+                        .clickable(
+                            role = Role.Button,
+                            onClickLabel = if (showUnmatchedSideloaded) {
+                                "Collapse unmatched sideloaded apps"
+                            } else {
+                                "Expand unmatched sideloaded apps"
+                            },
+                        ) { showUnmatchedSideloaded = !showUnmatchedSideloaded }
+                        .padding(vertical = 8.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = "Unmatched Sideloaded (${unmatchedSideloaded.size})",
+                        style = MaterialTheme.typography.titleSmall,
+                    )
+                    Icon(
+                        painter = painterResource(
+                            if (showUnmatchedSideloaded) R.drawable.ic_expand_less else R.drawable.ic_expand_more
+                        ),
+                        contentDescription = null,
+                    )
+                }
+            }
+            if (showUnmatchedSideloaded) {
+                items(unmatchedSideloaded, key = { it.packageName }) { app ->
+                    MonitoredAppCard(
+                        app = app,
+                        linkedGit = null,
+                        matchedFDroidRepoName = null,
+                        isIgnored = app.packageName in ignoredPackages,
+                        onToggleIgnored = { onToggleIgnored(app.packageName, it) },
+                        onLinkGitRepo = { linkingPackageName = app.packageName },
+                    )
+                }
             }
         }
 
@@ -193,6 +254,7 @@ fun MonitoredAppsScreen(
                     MonitoredAppCard(
                         app = app,
                         linkedGit = gitByPackage[app.packageName],
+                        matchedFDroidRepoName = fdroidMatchedSources[app.packageName],
                         isIgnored = app.packageName in ignoredPackages,
                         onToggleIgnored = { onToggleIgnored(app.packageName, it) },
                         onLinkGitRepo = { linkingPackageName = app.packageName },
@@ -221,6 +283,7 @@ fun MonitoredAppsScreen(
 private fun MonitoredAppCard(
     app: InstalledAppInfo,
     linkedGit: GitReleaseAppEntity?,
+    matchedFDroidRepoName: String?,
     isIgnored: Boolean,
     onToggleIgnored: (Boolean) -> Unit,
     onLinkGitRepo: () -> Unit,
@@ -249,7 +312,8 @@ private fun MonitoredAppCard(
             ) {
                 Text(app.appName, style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
                 val badge = when {
-                    linkedGit != null -> "${linkedGit.owner}/${linkedGit.repo}"
+                    linkedGit != null -> "GitHub (${linkedGit.owner}/${linkedGit.repo})"
+                    matchedFDroidRepoName != null -> matchedFDroidRepoName
                     app.isADBSideloaded -> "ADB Sideloaded"
                     app.installerPackageName == "com.android.vending" -> "Google Play"
                     else -> "Sideloaded"
@@ -257,7 +321,7 @@ private fun MonitoredAppCard(
                 Text(
                     text = badge,
                     style = MaterialTheme.typography.labelSmall,
-                    color = if (linkedGit != null || app.isADBSideloaded) {
+                    color = if (linkedGit != null || matchedFDroidRepoName != null || app.isADBSideloaded) {
                         MaterialTheme.colorScheme.primary
                     } else {
                         MaterialTheme.colorScheme.onSurfaceVariant

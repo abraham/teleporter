@@ -25,6 +25,7 @@ class TeleporterApplication : Application() {
         appScope.launch {
             container.repository.seedDefaultsIfEmpty()
             container.reconcilePendingUpdates()
+            container.refreshFDroidMatchedSources()
         }
         container.workScheduler.schedulePeriodicCheck(
             settings = container.preferences.settings.value,

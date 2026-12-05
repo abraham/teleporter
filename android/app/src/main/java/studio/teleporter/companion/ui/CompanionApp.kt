@@ -42,16 +42,20 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import java.net.URI
+import java.util.UUID
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import studio.teleporter.companion.AppContainer
 import studio.teleporter.companion.BuildConfig
 import studio.teleporter.companion.R
+import studio.teleporter.companion.data.db.FDroidRepoEntity
 import studio.teleporter.companion.data.db.GitReleaseAppEntity
 import studio.teleporter.companion.data.gitreleases.ApkAssetMatcher
 import studio.teleporter.companion.data.gitreleases.GitRepoUrlParser
 import studio.teleporter.companion.data.gitreleases.KeystoreTokenStore
+import studio.teleporter.companion.data.scanner.SigningCertExtractor
 
 private enum class CompanionTab(val label: String, @DrawableRes val iconRes: Int) {
     UPDATES("Updates", R.drawable.ic_system_update),
@@ -102,6 +106,7 @@ fun CompanionApp(container: AppContainer) {
     val updates by container.repository.availableUpdates.collectAsStateWithLifecycle(initialValue = emptyList())
     val isCheckingNow by container.workScheduler.observeManualCheckRunning().collectAsStateWithLifecycle(initialValue = false)
     val installedApps by container.installedApps.collectAsStateWithLifecycle()
+    val fdroidMatchedSources by container.fdroidMatchedSources.collectAsStateWithLifecycle()
     val fdroidRepos by container.repository.fdroidRepos.collectAsStateWithLifecycle(initialValue = emptyList())
     val gitApps by container.repository.gitReleaseApps.collectAsStateWithLifecycle(initialValue = emptyList())
     val ignoredList by container.repository.ignoredPackages.collectAsStateWithLifecycle(initialValue = emptyList())
@@ -200,7 +205,13 @@ fun CompanionApp(container: AppContainer) {
                     installedApps = installedApps,
                     gitApps = gitApps,
                     ignoredPackages = ignoredList.toSet(),
-                    onRefresh = { scope.launch(Dispatchers.IO) { container.refreshInstalledApps() } },
+                    fdroidMatchedSources = fdroidMatchedSources,
+                    onRefresh = {
+                        scope.launch(Dispatchers.IO) {
+                            container.refreshInstalledApps()
+                            container.refreshFDroidMatchedSources()
+                        }
+                    },
                     onToggleIgnored = { pkg, ignored ->
                         scope.launch(Dispatchers.IO) {
                             container.repository.setIgnored(pkg, ignored)
@@ -236,6 +247,49 @@ fun CompanionApp(container: AppContainer) {
                     onToggleFDroidRepo = { id, enabled ->
                         scope.launch(Dispatchers.IO) {
                             container.repository.setFDroidRepoEnabled(id, enabled)
+                            container.refreshFDroidMatchedSources()
+                        }
+                    },
+                    onAddFDroidRepo = { name, url, fingerprint ->
+                        val uri = runCatching { URI(url.trim()) }.getOrNull()
+                        if (uri == null || !uri.scheme.equals("https", ignoreCase = true) || uri.host.isNullOrBlank()) {
+                            return@SourcesScreen "Enter a valid https:// F-Droid repository URL."
+                        }
+                        val normalizedFp = SigningCertExtractor.normalizeFingerprint(fingerprint)
+                        if (normalizedFp.length != 64 || !normalizedFp.all { it in '0'..'9' || it in 'A'..'F' }) {
+                            return@SourcesScreen "Enter a valid 64-character SHA-256 fingerprint."
+                        }
+                        val entity = FDroidRepoEntity(
+                            id = "fdroid-${UUID.randomUUID().toString().take(8).lowercase()}",
+                            name = name.trim().ifEmpty { uri.host ?: "Custom F-Droid Repo" },
+                            url = url.trim(),
+                            fingerprintSha256 = normalizedFp,
+                            enabled = true,
+                            priority = fdroidRepos.size,
+                        )
+                        scope.launch(Dispatchers.IO) {
+                            container.repository.upsertFDroidRepo(entity)
+                            container.refreshFDroidMatchedSources()
+                        }
+                        null
+                    },
+                    onDeleteFDroidRepo = { removed ->
+                        scope.launch {
+                            withContext(Dispatchers.IO) {
+                                container.repository.deleteFDroidRepo(removed.id)
+                                container.refreshFDroidMatchedSources()
+                            }
+                            val result = snackbarHostState.showSnackbar(
+                                message = "Removed ${removed.name}",
+                                actionLabel = "Undo",
+                                duration = SnackbarDuration.Short,
+                            )
+                            if (result == SnackbarResult.ActionPerformed) {
+                                withContext(Dispatchers.IO) {
+                                    container.repository.upsertFDroidRepo(removed)
+                                    container.refreshFDroidMatchedSources()
+                                }
+                            }
                         }
                     },
                     onToggleGitApp = { id, enabled ->
