@@ -2,6 +2,7 @@ package studio.teleporter.companion
 
 import java.io.ByteArrayInputStream
 import java.io.File
+import java.io.InputStream
 import java.nio.file.Files
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.runBlocking
@@ -18,12 +19,12 @@ import studio.teleporter.companion.data.db.FDroidRepoEntity
 import studio.teleporter.companion.data.db.GitReleaseAppEntity
 import studio.teleporter.companion.data.db.NotificationHistory
 import studio.teleporter.companion.data.fdroid.FDroidHttpClient
-import studio.teleporter.companion.data.fdroid.FDroidHttpResponse
 import studio.teleporter.companion.data.fdroid.FDroidRepoChecker
 import studio.teleporter.companion.data.gitreleases.GitHttpClient
 import studio.teleporter.companion.data.gitreleases.GitHttpResponse
 import studio.teleporter.companion.data.gitreleases.GitReleaseChecker
 import studio.teleporter.companion.data.scanner.InstalledAppInfo
+import studio.teleporter.companion.domain.FDroidSourceMatcher
 import studio.teleporter.companion.notifications.NotificationDecision
 import studio.teleporter.companion.notifications.NotificationDeduplicator
 import studio.teleporter.companion.worker.FDroidSnapshotCache
@@ -95,10 +96,16 @@ class UpdateCheckAndNotificationTest {
 
         val fdroidBase = "https://fixtures.teleporter.studio/fdroid/repo"
         val fdroidClient = object : FDroidHttpClient {
-            override suspend fun get(url: String): FDroidHttpResponse = when (url) {
-                "$fdroidBase/entry.jar" -> FDroidHttpResponse(200, ByteArrayInputStream(File(fixturesDir, "fdroid/entry.jar").readBytes()))
-                "$fdroidBase/index-v2.json" -> FDroidHttpResponse(200, ByteArrayInputStream(File(fixturesDir, "fdroid/index-v2.json").readBytes()))
-                else -> FDroidHttpResponse(500, ByteArrayInputStream(ByteArray(0)))
+            override suspend fun <T> getStream(
+                url: String,
+                consumer: (statusCode: Int, bodyStream: InputStream) -> T,
+            ): T {
+                val (status, bytes) = when (url) {
+                    "$fdroidBase/entry.jar" -> 200 to File(fixturesDir, "fdroid/entry.jar").readBytes()
+                    "$fdroidBase/index-v2.json" -> 200 to File(fixturesDir, "fdroid/index-v2.json").readBytes()
+                    else -> 500 to ByteArray(0)
+                }
+                return ByteArrayInputStream(bytes).use { consumer(status, it) }
             }
         }
         val gitClient = object : GitHttpClient {
@@ -182,13 +189,17 @@ class UpdateCheckAndNotificationTest {
 
             var fdroidCalls = 0
             val fdroidClient = object : FDroidHttpClient {
-                override suspend fun get(url: String): FDroidHttpResponse {
+                override suspend fun <T> getStream(
+                    url: String,
+                    consumer: (statusCode: Int, bodyStream: InputStream) -> T,
+                ): T {
                     fdroidCalls += 1
-                    return when (url) {
-                        "$fdroidBase/entry.jar" -> FDroidHttpResponse(200, ByteArrayInputStream(File(fixturesDir, "fdroid/entry.jar").readBytes()))
-                        "$fdroidBase/index-v2.json" -> FDroidHttpResponse(200, ByteArrayInputStream(File(fixturesDir, "fdroid/index-v2.json").readBytes()))
-                        else -> FDroidHttpResponse(404, ByteArrayInputStream(ByteArray(0)))
+                    val (status, bytes) = when (url) {
+                        "$fdroidBase/entry.jar" -> 200 to File(fixturesDir, "fdroid/entry.jar").readBytes()
+                        "$fdroidBase/index-v2.json" -> 200 to File(fixturesDir, "fdroid/index-v2.json").readBytes()
+                        else -> 404 to ByteArray(0)
                     }
+                    return ByteArrayInputStream(bytes).use { consumer(status, it) }
                 }
             }
 
@@ -288,13 +299,23 @@ class UpdateCheckAndNotificationTest {
             assertTrue(run2.availableUpdates.any { it.packageName == pkgName && it.availableVersionCode == 2L })
             assertTrue(run2.sourceIssues.isEmpty())
 
-            // 4. FDroidSnapshotCache.resolveMatchedRepos returns repo name for matching signers and excludes Play-signed collisions.
-            val matched = snapshotCache.resolveMatchedRepos(fdroidRepos, installed)
+            // 4. FDroidSourceMatcher.resolveMatchedRepos returns repo name for matching signers and excludes Play-signed collisions.
+            val matched = FDroidSourceMatcher.resolveMatchedRepos(
+                fdroidRepos = fdroidRepos,
+                installedApps = installed,
+                readSnapshotJson = { repoId -> snapshotCache.read(repoId)?.filteredIndexV2Json },
+            )
             assertEquals("F-Droid", matched[pkgName])
             val mismatchedInstalled = listOf(
                 InstalledAppInfo(pkgName, "Fixture App", 1, "1.0.0", signerSha256s = listOf("F".repeat(64))),
             )
-            assertTrue(snapshotCache.resolveMatchedRepos(fdroidRepos, mismatchedInstalled).isEmpty())
+            assertTrue(
+                FDroidSourceMatcher.resolveMatchedRepos(
+                    fdroidRepos = fdroidRepos,
+                    installedApps = mismatchedInstalled,
+                    readSnapshotJson = { repoId -> snapshotCache.read(repoId)?.filteredIndexV2Json },
+                ).isEmpty()
+            )
         } finally {
             tempDir.deleteRecursively()
         }
@@ -322,7 +343,10 @@ class UpdateCheckAndNotificationTest {
         }
         val engine = UpdateCheckEngine(
             fdroidChecker = FDroidRepoChecker(object : FDroidHttpClient {
-                override suspend fun get(url: String) = FDroidHttpResponse(404, ByteArrayInputStream(ByteArray(0)))
+                override suspend fun <T> getStream(
+                    url: String,
+                    consumer: (statusCode: Int, bodyStream: InputStream) -> T,
+                ): T = ByteArrayInputStream(ByteArray(0)).use { consumer(404, it) }
             }),
             gitChecker = GitReleaseChecker(gitClient),
         )

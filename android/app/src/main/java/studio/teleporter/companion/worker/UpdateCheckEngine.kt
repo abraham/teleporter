@@ -1,6 +1,11 @@
 package studio.teleporter.companion.worker
 
 import java.io.File
+import java.nio.charset.StandardCharsets
+import java.nio.file.AtomicMoveNotSupportedException
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
+import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
@@ -14,11 +19,14 @@ import studio.teleporter.companion.data.fdroid.FDroidException
 import studio.teleporter.companion.data.fdroid.FDroidFilteredIndex
 import studio.teleporter.companion.data.fdroid.FDroidPackageVersion
 import studio.teleporter.companion.data.fdroid.FDroidRepoChecker
+import studio.teleporter.companion.data.fdroid.FDroidStreamingParsers
 import studio.teleporter.companion.data.fdroid.FDroidSyncOutcome
 import studio.teleporter.companion.data.gitreleases.GitRateLimitInfo
+import studio.teleporter.companion.data.gitreleases.GitReleaseAssetInfo
 import studio.teleporter.companion.data.gitreleases.GitReleaseCheckResult
 import studio.teleporter.companion.data.gitreleases.GitReleaseChecker
 import studio.teleporter.companion.data.gitreleases.GitReleaseException
+import studio.teleporter.companion.data.gitreleases.GitReleaseInfo
 import studio.teleporter.companion.data.gitreleases.GitUpdateEvaluation
 import studio.teleporter.companion.data.scanner.InstalledAppInfo
 import studio.teleporter.companion.sync.GitProviderKind
@@ -37,7 +45,10 @@ class FDroidSnapshotCache(private val cacheDir: File) {
         val file = fileFor(repoId)
         if (!file.isFile) return null
         return runCatching {
-            val snap = json.decodeFromString(CachedFDroidSnapshot.serializer(), file.readText())
+            val snap = json.decodeFromString(
+                CachedFDroidSnapshot.serializer(),
+                file.readText(StandardCharsets.UTF_8),
+            )
             FDroidCheckState(
                 timestamp = snap.timestamp,
                 filteredIndexV2Json = snap.filteredIndexV2Json,
@@ -48,55 +59,34 @@ class FDroidSnapshotCache(private val cacheDir: File) {
 
     fun write(repoId: String, state: FDroidCheckState) {
         cacheDir.mkdirs()
+        val target = fileFor(repoId)
+        val tmp = File(cacheDir, "${target.name}.${UUID.randomUUID()}.tmp")
         val snap = CachedFDroidSnapshot(
             timestamp = state.timestamp,
             coveredPackages = state.coveredPackages,
             filteredIndexV2Json = state.filteredIndexV2Json,
         )
-        fileFor(repoId).writeText(json.encodeToString(snap))
-    }
-
-    /**
-     * Resolves enabled F-Droid repository display names for installed packages matched in cached
-     * F-Droid index snapshots (requiring a matching signing key when known) or pending updates.
-     */
-    fun resolveMatchedRepos(
-        fdroidRepos: List<FDroidRepoEntity>,
-        installedApps: List<InstalledAppInfo>,
-        availableUpdates: List<AvailableUpdateEntity> = emptyList(),
-    ): Map<String, String> {
-        val enabledRepos = fdroidRepos.filter { it.enabled }.sortedBy { it.priority }
-        val enabledById = enabledRepos.associateBy { it.id }
-        val installedByPkg = installedApps.associateBy { it.packageName }
-        val matched = LinkedHashMap<String, String>()
-
-        for (repo in enabledRepos) {
-            val cachedJson = read(repo.id)?.filteredIndexV2Json ?: continue
-            val index = runCatching {
-                studio.teleporter.companion.data.fdroid.FDroidStreamingParsers.decodeV2FromJsonObject(cachedJson)
-            }.getOrNull() ?: continue
-
-            for ((pkgName, app) in index.apps) {
-                if (pkgName in matched) continue
-                val installed = installedByPkg[pkgName] ?: continue
-                val repoSigners = app.versions.flatMap { it.signerSha256s }.distinct()
-                val signerCompatible = installed.signerSha256s.isEmpty() ||
-                    repoSigners.isEmpty() ||
-                    repoSigners.any { installed.matchesSigner(it) }
-                if (signerCompatible) {
-                    matched[pkgName] = repo.name
-                }
+        try {
+            tmp.writeText(json.encodeToString(snap), StandardCharsets.UTF_8)
+            try {
+                Files.move(
+                    tmp.toPath(),
+                    target.toPath(),
+                    StandardCopyOption.REPLACE_EXISTING,
+                    StandardCopyOption.ATOMIC_MOVE,
+                )
+            } catch (_: AtomicMoveNotSupportedException) {
+                Files.move(
+                    tmp.toPath(),
+                    target.toPath(),
+                    StandardCopyOption.REPLACE_EXISTING,
+                )
+            }
+        } finally {
+            if (tmp.exists()) {
+                tmp.delete()
             }
         }
-
-        // Also include v1-fallback F-Droid matches already present in availableUpdates.
-        for (update in availableUpdates) {
-            if (update.packageName !in matched && update.sourceId in enabledById) {
-                matched[update.packageName] = enabledById.getValue(update.sourceId).name
-            }
-        }
-
-        return matched
     }
 
     private fun fileFor(repoId: String): File {
@@ -180,7 +170,7 @@ class UpdateCheckEngine(
                     is FDroidSyncOutcome.NotModified -> {
                         val cachedJson = prev?.filteredIndexV2Json
                         if (cachedJson != null) {
-                            val decoded = studio.teleporter.companion.data.fdroid.FDroidStreamingParsers.decodeV2FromJsonObject(cachedJson)
+                            val decoded = FDroidStreamingParsers.decodeV2FromJsonObject(cachedJson)
                             fdroidIndexes[repo.id] = repo to decoded
                         }
                     }
@@ -229,7 +219,7 @@ class UpdateCheckEngine(
                         val cachedTag = gitEntity.latestReleaseTag
                         val cachedId = gitEntity.latestReleaseId
                         if (cachedTag != null && cachedId != null) {
-                            val syntheticRelease = studio.teleporter.companion.data.gitreleases.GitReleaseInfo(
+                            val syntheticRelease = GitReleaseInfo(
                                 id = cachedId,
                                 tagName = cachedTag,
                                 name = cachedTag,
@@ -237,7 +227,7 @@ class UpdateCheckEngine(
                                 isDraft = false,
                                 isPrerelease = false,
                                 assets = listOf(
-                                    studio.teleporter.companion.data.gitreleases.GitReleaseAssetInfo(
+                                    GitReleaseAssetInfo(
                                         name = "cached-universal.apk",
                                         downloadUrl = config.repoUrl,
                                     )

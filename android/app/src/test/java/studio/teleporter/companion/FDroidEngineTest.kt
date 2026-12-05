@@ -3,6 +3,7 @@ package studio.teleporter.companion
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.InputStream
 import java.util.zip.ZipEntry
 import java.util.zip.ZipInputStream
 import java.util.zip.ZipOutputStream
@@ -21,7 +22,6 @@ import org.junit.Test
 import studio.teleporter.companion.data.fdroid.FDroidCheckState
 import studio.teleporter.companion.data.fdroid.FDroidException
 import studio.teleporter.companion.data.fdroid.FDroidHttpClient
-import studio.teleporter.companion.data.fdroid.FDroidHttpResponse
 import studio.teleporter.companion.data.fdroid.FDroidIndexFormat
 import studio.teleporter.companion.data.fdroid.FDroidRepoChecker
 import studio.teleporter.companion.data.fdroid.FDroidStreamingParsers
@@ -35,10 +35,13 @@ private class MockFDroidHttpClient(
 ) : FDroidHttpClient {
     val requestedUrls = mutableListOf<String>()
 
-    override suspend fun get(url: String): FDroidHttpResponse {
+    override suspend fun <T> getStream(
+        url: String,
+        consumer: (statusCode: Int, bodyStream: InputStream) -> T,
+    ): T {
         requestedUrls.add(url)
         val (status, bytes) = routes[url] ?: (404 to ByteArray(0))
-        return FDroidHttpResponse(status, ByteArrayInputStream(bytes))
+        return ByteArrayInputStream(bytes).use { stream -> consumer(status, stream) }
     }
 }
 

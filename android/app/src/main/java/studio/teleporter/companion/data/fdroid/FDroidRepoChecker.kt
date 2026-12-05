@@ -1,13 +1,13 @@
 package studio.teleporter.companion.data.fdroid
 
 import java.io.ByteArrayInputStream
-import java.io.Closeable
 import java.io.FilterInputStream
 import java.io.InputStream
 import java.net.URI
 import java.nio.charset.StandardCharsets
 import java.security.DigestInputStream
 import java.security.MessageDigest
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
@@ -16,28 +16,37 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import studio.teleporter.companion.sync.FDroidRepoConfig
 
-class FDroidHttpResponse(
-    val statusCode: Int,
-    val bodyStream: InputStream,
-) : Closeable {
-    override fun close() {
-        bodyStream.close()
-    }
-}
-
 interface FDroidHttpClient {
-    suspend fun get(url: String): FDroidHttpResponse
+    /**
+     * Executes an HTTP GET and invokes [consumer] with the response status code and body stream
+     * on an I/O dispatcher, guaranteeing the underlying response/stream is closed before returning.
+     */
+    suspend fun <T> getStream(
+        url: String,
+        consumer: (statusCode: Int, bodyStream: InputStream) -> T,
+    ): T
 }
 
 class OkHttpFDroidClient(
     private val client: OkHttpClient = OkHttpClient(),
+    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) : FDroidHttpClient {
-    override suspend fun get(url: String): FDroidHttpResponse = withContext(Dispatchers.IO) {
+    override suspend fun <T> getStream(
+        url: String,
+        consumer: (statusCode: Int, bodyStream: InputStream) -> T,
+    ): T = withContext(ioDispatcher) {
         val request = Request.Builder().url(url).get().build()
-        val response = client.newCall(request).execute()
-        val stream = response.body?.byteStream() ?: ByteArrayInputStream(ByteArray(0))
-        FDroidHttpResponse(statusCode = response.code, bodyStream = stream)
+        client.newCall(request).execute().use { response ->
+            val stream = response.body?.byteStream() ?: ByteArrayInputStream(ByteArray(0))
+            consumer(response.code, stream)
+        }
     }
+}
+
+private sealed class EntryFetchResult {
+    data class Ok(val bytes: ByteArray) : EntryFetchResult()
+    data object NotFound : EntryFetchResult()
+    data class HttpError(val statusCode: Int) : EntryFetchResult()
 }
 
 data class FDroidCheckState(
@@ -77,23 +86,28 @@ class FDroidRepoChecker(
         val baseUrl = validateBaseUrl(repo.url)
         val entryUrl = resolveUrl(baseUrl, "/entry.jar")
 
-        httpClient.get(entryUrl).use { response ->
-            return when (response.statusCode) {
-                200 -> checkV2(
-                    entryJarBytes = response.bodyStream.readBytes(),
-                    baseUrl = baseUrl,
-                    expectedFingerprint = repo.fingerprintSha256,
-                    installedPackages = installedPackages,
-                    previousState = previousState,
-                )
-                404 -> checkV1(
-                    baseUrl = baseUrl,
-                    expectedFingerprint = repo.fingerprintSha256,
-                    installedPackages = installedPackages,
-                    previousState = previousState,
-                )
-                else -> throw FDroidException.HttpError(entryUrl, response.statusCode)
+        val entryResult = httpClient.getStream(entryUrl) { statusCode, bodyStream ->
+            when (statusCode) {
+                200 -> EntryFetchResult.Ok(bodyStream.readBytes())
+                404 -> EntryFetchResult.NotFound
+                else -> EntryFetchResult.HttpError(statusCode)
             }
+        }
+        return when (entryResult) {
+            is EntryFetchResult.Ok -> checkV2(
+                entryJarBytes = entryResult.bytes,
+                baseUrl = baseUrl,
+                expectedFingerprint = repo.fingerprintSha256,
+                installedPackages = installedPackages,
+                previousState = previousState,
+            )
+            EntryFetchResult.NotFound -> checkV1(
+                baseUrl = baseUrl,
+                expectedFingerprint = repo.fingerprintSha256,
+                installedPackages = installedPackages,
+                previousState = previousState,
+            )
+            is EntryFetchResult.HttpError -> throw FDroidException.HttpError(entryUrl, entryResult.statusCode)
         }
     }
 
@@ -132,9 +146,9 @@ class FDroidRepoChecker(
             val diffMeta = entry.diffs?.get(previousState.timestamp.toString())
             if (diffMeta != null && previousState.filteredIndexV2Json != null && coversAllInstalled) {
                 val diffUrl = resolveUrl(baseUrl, diffMeta.name)
-                val diffBytes = httpClient.get(diffUrl).use { resp ->
-                    if (resp.statusCode != 200) throw FDroidException.HttpError(diffUrl, resp.statusCode)
-                    resp.bodyStream.readBytes()
+                val diffBytes = httpClient.getStream(diffUrl) { statusCode, bodyStream ->
+                    if (statusCode != 200) throw FDroidException.HttpError(diffUrl, statusCode)
+                    bodyStream.readBytes()
                 }
                 verifyBytesIntegrity(diffBytes, diffMeta)
 
@@ -155,13 +169,13 @@ class FDroidRepoChecker(
             }
         }
 
-        // Full streaming index-v2.json path: hash & filter in a single pass!
+        // Full streaming index-v2.json path: hash & filter in a single pass on the I/O dispatcher!
         val indexUrl = resolveUrl(baseUrl, entry.index.name)
-        httpClient.get(indexUrl).use { resp ->
-            if (resp.statusCode != 200) throw FDroidException.HttpError(indexUrl, resp.statusCode)
+        return httpClient.getStream(indexUrl) { statusCode, bodyStream ->
+            if (statusCode != 200) throw FDroidException.HttpError(indexUrl, statusCode)
 
             val sha256 = MessageDigest.getInstance("SHA-256")
-            val counting = CountingInputStream(resp.bodyStream)
+            val counting = CountingInputStream(bodyStream)
             val digestStream = DigestInputStream(counting, sha256)
 
             val streamed = FDroidStreamingParsers.parseV2Streaming(digestStream, installedPackages)
@@ -185,7 +199,7 @@ class FDroidRepoChecker(
                 throw FDroidException.TimestampMismatch(entry.timestamp, streamed.index.timestamp)
             }
 
-            return FDroidSyncOutcome.Updated(
+            FDroidSyncOutcome.Updated(
                 index = streamed.index,
                 filteredIndexV2Json = streamed.filteredRawJson,
                 coveredPackages = installedPackages,
@@ -201,10 +215,10 @@ class FDroidRepoChecker(
         previousState: FDroidCheckState?,
     ): FDroidSyncOutcome {
         val v1Url = resolveUrl(baseUrl, "/index-v1.jar")
-        val jarBytes = httpClient.get(v1Url).use { resp ->
-            if (resp.statusCode == 404) throw FDroidException.IndexNotAvailable()
-            if (resp.statusCode != 200) throw FDroidException.HttpError(v1Url, resp.statusCode)
-            resp.bodyStream.readBytes()
+        val jarBytes = httpClient.getStream(v1Url) { statusCode, bodyStream ->
+            if (statusCode == 404) throw FDroidException.IndexNotAvailable()
+            if (statusCode != 200) throw FDroidException.HttpError(v1Url, statusCode)
+            bodyStream.readBytes()
         }
 
         val verified = JarVerifier.verifyAndExtract(

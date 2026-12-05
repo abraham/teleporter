@@ -37,8 +37,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -50,11 +48,8 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
-import androidx.core.graphics.drawable.toBitmap
 import java.text.DateFormat
 import java.util.Date
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 import studio.teleporter.companion.R
 import studio.teleporter.companion.data.db.AvailableUpdateEntity
 import studio.teleporter.companion.ui.theme.TeleporterTheme
@@ -303,16 +298,14 @@ private fun InstalledAppLauncherIcon(
     packageName: String,
     modifier: Modifier = Modifier,
 ) {
-    val context = LocalContext.current
+    val iconLoader = LocalAppIconLoader.current
     val iconPx = with(LocalDensity.current) { 40.dp.roundToPx() }
-    val bitmap by produceState<ImageBitmap?>(initialValue = null, packageName, iconPx) {
-        value = withContext(Dispatchers.IO) {
-            runCatching {
-                context.packageManager
-                    .getApplicationIcon(packageName)
-                    .toBitmap(width = iconPx, height = iconPx)
-                    .asImageBitmap()
-            }.getOrNull()
+    val initial = remember(iconLoader, packageName, iconPx) {
+        iconLoader?.getCached(packageName, iconPx)
+    }
+    val bitmap by produceState<ImageBitmap?>(initialValue = initial, iconLoader, packageName, iconPx) {
+        if (value == null && iconLoader != null) {
+            value = iconLoader.loadIcon(packageName, iconPx)
         }
     }
 

@@ -30,6 +30,7 @@ class PackageReconciliationCoordinator(
     private val hasActiveNotificationHistory: () -> Boolean,
     private val refreshNotifications: (List<AvailableUpdateEntity>) -> Unit,
     private val cancelNotification: () -> Unit,
+    private val onPackageChanged: (String) -> Unit = {},
     private val clockMillis: () -> Long = System::currentTimeMillis,
     private val minRescanIntervalMillis: Long = DEFAULT_MIN_RESCAN_INTERVAL_MILLIS,
 ) {
@@ -92,6 +93,7 @@ class PackageReconciliationCoordinator(
 
     suspend fun handlePackageChange(packageName: String, action: PackageChangeAction) =
         reconcileMutex.withLock {
+            onPackageChanged(packageName)
             val pending = repository.getAvailableUpdates().firstOrNull { it.packageName == packageName }
             if (pending != null) {
                 val inspected = if (action == PackageChangeAction.REMOVED) {
