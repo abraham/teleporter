@@ -20,6 +20,7 @@ data class InstalledAppInfo(
     val pastSignerSha256s: List<String> = emptyList(),
     val isSystemApp: Boolean = false,
     val isUpdatedSystemApp: Boolean = false,
+    val isDisabled: Boolean = false,
 ) {
     val isADBSideloaded: Boolean
         get() = initiatingPackageName == SHELL_PACKAGE
@@ -143,6 +144,7 @@ class PackageScanner(context: Context) {
             pastSignerSha256s = pastSigners,
             isSystemApp = isSystem,
             isUpdatedSystemApp = isUpdatedSystem,
+            isDisabled = !appInfo.enabled,
         )
     }
 

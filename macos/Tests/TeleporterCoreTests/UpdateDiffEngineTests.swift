@@ -211,8 +211,23 @@ struct UpdateDiffEngineTests {
 
         // Exactly 2 signature mismatch warnings (excluded from eligibleUpdates!)
         #expect(report.signatureMismatches.map(\.packageName) == ["org.git.mismatch", "org.fdroid.playcollision"])
+        #expect(report.disabledAppUpdates.isEmpty)
         #expect(report.ignoredCount == 1)
         #expect(report.upToDateCount == 2) // org.fdroid.uptodate + org.git.uptodate
+
+        // Disabled apps with updates are separated into disabledAppUpdates (excluded from Update All, available for manual update).
+        var installedWithDisabled = installed
+        installedWithDisabled["org.fdroid.eligible"] = InstalledPackageInfo(
+            packageName: "org.fdroid.eligible",
+            versionCode: 1,
+            versionName: "1.0",
+            signerSha256s: [signerFDroid],
+            isDisabled: true
+        )
+        let disabledReport = try engine.computeReport(installedPackages: installedWithDisabled, deviceProperties: pixel17)
+        #expect(disabledReport.eligibleUpdates.map(\.packageName) == ["org.git.eligible"])
+        #expect(disabledReport.disabledAppUpdates.map(\.packageName) == ["org.fdroid.eligible"])
+        #expect(disabledReport.disabledAppUpdates[0].isDisabled)
     }
 
     @Test("UpdateDiffEngine respects explicit pinnedPackageSources across F-Droid and GitHub")

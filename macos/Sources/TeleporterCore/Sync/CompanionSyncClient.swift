@@ -6,6 +6,7 @@ public enum CompanionSyncError: Error, Equatable, Sendable {
     case remoteError(String)
     case invalidBase64Payload
     case decodingFailed(String)
+    case socketFallbackFailed(String)
     case adbError(ADBError)
 }
 
@@ -361,15 +362,27 @@ public enum SyncConfigReconciler {
 }
 
 /// Mac-side client for local USB ADB synchronization with Teleporter Companion
-/// via `adb shell content call --uri content://studio.teleporter.companion.sync/config`.
+/// via `adb shell content call --uri content://studio.teleporter.companion.sync/config`,
+/// with automatic fallback to `adb forward tcp:<ephemeral> localabstract:teleporter_sync`
+/// for payloads exceeding 256 KB.
 public struct CompanionSyncClient: Sendable {
     public static let companionPackageName = "studio.teleporter.companion"
     public static let contentURI = "content://studio.teleporter.companion.sync/config"
+    public static let socketName = "teleporter_sync"
+    public static let binderFallbackThresholdBytes = 256 * 1024
 
     private let executor: any ADBExecuting
+    private let socketTransport: any SyncSocketTransport
+    private let binderFallbackThresholdBytes: Int
 
-    public init(executor: any ADBExecuting = ADBProcessRunner()) {
+    public init(
+        executor: any ADBExecuting = ADBProcessRunner(),
+        socketTransport: any SyncSocketTransport = LoopbackSyncSocketTransport(),
+        binderFallbackThresholdBytes: Int = CompanionSyncClient.binderFallbackThresholdBytes
+    ) {
         self.executor = executor
+        self.socketTransport = socketTransport
+        self.binderFallbackThresholdBytes = max(1, binderFallbackThresholdBytes)
     }
 
     /// Pings Teleporter Companion over USB ADB. Returns `nil` if Companion is not installed.
@@ -393,9 +406,41 @@ public struct CompanionSyncClient: Sendable {
     }
 
     public func pullConfig(serial: String) async throws -> SyncConfig {
-        let bundle = try await call(serial: serial, method: "pullConfig", arg: nil)
-        guard let encoded = bundle["configBase64"],
-              let rawData = ADBContentBundleParser.base64UrlDecode(encoded) else {
+        let encoded: String
+        do {
+            let bundle = try await call(serial: serial, method: "pullConfig", arg: nil)
+            if bundle["useSocketFallback"]?.lowercased() == "true" {
+                let response = try await callViaForwardedSocket(
+                    serial: serial,
+                    socketName: bundle["socketName"] ?? Self.socketName,
+                    method: "pullConfig",
+                    arg: nil,
+                    alreadyStarted: true
+                )
+                guard let b64 = response.configBase64 else {
+                    throw CompanionSyncError.invalidBase64Payload
+                }
+                encoded = b64
+            } else if let b64 = bundle["configBase64"] {
+                encoded = b64
+            } else {
+                throw CompanionSyncError.invalidBase64Payload
+            }
+        } catch let err where isBinderSizeFailure(err) {
+            let response = try await callViaForwardedSocket(
+                serial: serial,
+                socketName: Self.socketName,
+                method: "pullConfig",
+                arg: nil,
+                alreadyStarted: false
+            )
+            guard let b64 = response.configBase64 else {
+                throw CompanionSyncError.invalidBase64Payload
+            }
+            encoded = b64
+        }
+
+        guard let rawData = ADBContentBundleParser.base64UrlDecode(encoded) else {
             throw CompanionSyncError.invalidBase64Payload
         }
         do {
@@ -413,15 +458,71 @@ public struct CompanionSyncClient: Sendable {
             throw CompanionSyncError.decodingFailed(error.localizedDescription)
         }
         let encoded = ADBContentBundleParser.base64UrlEncode(data)
-        let bundle = try await call(serial: serial, method: "pushConfig", arg: encoded)
-        return bundle["appliedUpdatedAt"] ?? config.updatedAt
+
+        if encoded.utf8.count > binderFallbackThresholdBytes {
+            let response = try await callViaForwardedSocket(
+                serial: serial,
+                socketName: Self.socketName,
+                method: "pushConfig",
+                arg: encoded,
+                alreadyStarted: false
+            )
+            return response.appliedUpdatedAt ?? config.updatedAt
+        }
+
+        do {
+            let bundle = try await call(serial: serial, method: "pushConfig", arg: encoded)
+            return bundle["appliedUpdatedAt"] ?? config.updatedAt
+        } catch let err where isBinderSizeFailure(err) {
+            let response = try await callViaForwardedSocket(
+                serial: serial,
+                socketName: Self.socketName,
+                method: "pushConfig",
+                arg: encoded,
+                alreadyStarted: false
+            )
+            return response.appliedUpdatedAt ?? config.updatedAt
+        }
     }
 
-    /// Fast structured installed-package & signing-cert query via Teleporter Companion (<100 ms).
+    /// Fast structured installed-package & signing-cert query via Teleporter Companion (<100 ms),
+    /// automatically falling back to `adb forward` if the package list exceeds 256 KB.
     public func getInstalledPackages(serial: String) async throws -> [InstalledPackageInfo] {
-        let bundle = try await call(serial: serial, method: "getInstalledPackages", arg: nil)
-        guard let encoded = bundle["packagesBase64"],
-              let rawData = ADBContentBundleParser.base64UrlDecode(encoded) else {
+        let encoded: String
+        do {
+            let bundle = try await call(serial: serial, method: "getInstalledPackages", arg: nil)
+            if bundle["useSocketFallback"]?.lowercased() == "true" {
+                let response = try await callViaForwardedSocket(
+                    serial: serial,
+                    socketName: bundle["socketName"] ?? Self.socketName,
+                    method: "getInstalledPackages",
+                    arg: nil,
+                    alreadyStarted: true
+                )
+                guard let b64 = response.packagesBase64 else {
+                    throw CompanionSyncError.invalidBase64Payload
+                }
+                encoded = b64
+            } else if let b64 = bundle["packagesBase64"] {
+                encoded = b64
+            } else {
+                throw CompanionSyncError.invalidBase64Payload
+            }
+        } catch let err where isBinderSizeFailure(err) {
+            let response = try await callViaForwardedSocket(
+                serial: serial,
+                socketName: Self.socketName,
+                method: "getInstalledPackages",
+                arg: nil,
+                alreadyStarted: false
+            )
+            guard let b64 = response.packagesBase64 else {
+                throw CompanionSyncError.invalidBase64Payload
+            }
+            encoded = b64
+        }
+
+        guard let rawData = ADBContentBundleParser.base64UrlDecode(encoded) else {
             throw CompanionSyncError.invalidBase64Payload
         }
 
@@ -435,6 +536,7 @@ public struct CompanionSyncClient: Sendable {
             let pastSignerSha256s: [String]
             let isSystemApp: Bool
             let isUpdatedSystemApp: Bool
+            let isDisabled: Bool?
         }
 
         do {
@@ -449,7 +551,8 @@ public struct CompanionSyncClient: Sendable {
                     signerSha256s: dto.signerSha256s,
                     pastSignerSha256s: dto.pastSignerSha256s,
                     isSystemApp: dto.isSystemApp,
-                    isUpdatedSystemApp: dto.isUpdatedSystemApp
+                    isUpdatedSystemApp: dto.isUpdatedSystemApp,
+                    isDisabled: dto.isDisabled ?? false
                 )
             }
         } catch {
@@ -549,5 +652,75 @@ public struct CompanionSyncClient: Sendable {
             throw CompanionSyncError.remoteError(bundle["error"] ?? "Companion returned ok=false")
         }
         return bundle
+    }
+
+    private func callViaForwardedSocket(
+        serial: String,
+        socketName: String,
+        method: String,
+        arg: String?,
+        alreadyStarted: Bool
+    ) async throws -> SyncSocketResponse {
+        var resolvedSocketName = socketName
+        if !alreadyStarted {
+            let startBundle = try await call(serial: serial, method: "startSocketServer", arg: nil)
+            if let returnedName = startBundle["socketName"], !returnedName.isEmpty {
+                resolvedSocketName = returnedName
+            }
+        }
+
+        guard resolvedSocketName.range(of: #"^[A-Za-z0-9._-]+$"#, options: .regularExpression) != nil else {
+            throw CompanionSyncError.socketFallbackFailed("Invalid socket name: \(resolvedSocketName)")
+        }
+
+        let forwardArgs = ["-s", serial, "forward", "tcp:0", "localabstract:\(resolvedSocketName)"]
+        let forwardResult: ADBProcessResult
+        do {
+            forwardResult = try await executor.run(arguments: forwardArgs)
+        } catch let adbErr as ADBError {
+            throw CompanionSyncError.adbError(adbErr)
+        }
+        guard forwardResult.exitCode == 0 else {
+            let detail = [forwardResult.stdout, forwardResult.stderr]
+                .joined(separator: "\n")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            throw CompanionSyncError.socketFallbackFailed("adb forward failed: \(detail)")
+        }
+
+        let portString = forwardResult.stdout
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .split(whereSeparator: \.isNewline)
+            .last
+            .map(String.init) ?? ""
+        guard let port = UInt16(portString), port > 0 else {
+            throw CompanionSyncError.socketFallbackFailed("Invalid ephemeral port returned by adb forward: '\(portString)'")
+        }
+
+        do {
+            let response = try await socketTransport.exchange(
+                port: port,
+                request: SyncSocketRequest(method: method, arg: arg)
+            )
+            await removeForward(serial: serial, port: port)
+            guard response.ok else {
+                throw CompanionSyncError.remoteError(response.error ?? "Companion socket returned ok=false")
+            }
+            return response
+        } catch {
+            await removeForward(serial: serial, port: port)
+            throw error
+        }
+    }
+
+    private func removeForward(serial: String, port: UInt16) async {
+        _ = try? await executor.run(arguments: ["-s", serial, "forward", "--remove", "tcp:\(port)"])
+    }
+
+    private func isBinderSizeFailure(_ error: Error) -> Bool {
+        guard case let CompanionSyncError.adbError(.commandFailed(_, _, stderr)) = error else {
+            return false
+        }
+        return stderr.contains("TransactionTooLargeException")
+            || stderr.contains("Argument list too long")
     }
 }

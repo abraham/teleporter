@@ -7,15 +7,17 @@ import android.net.Uri
 import android.os.Binder
 import android.os.Bundle
 import android.os.Process
-import kotlinx.coroutines.runBlocking
 import studio.teleporter.companion.TeleporterApplication
-import studio.teleporter.companion.data.scanner.AdvancedProtectionStatus
 
 /**
  * Local USB-ADB sync endpoint (`content://studio.teleporter.companion.sync/config`).
  *
  * Strictly restricted to `Process.SHELL_UID` (`uid=2000`, USB ADB) and this app's own UID;
  * every entry point rejects all other callers with `SecurityException`.
+ *
+ * When a response payload exceeds [SyncProtocolCodec.BINDER_FALLBACK_THRESHOLD_BYTES] (256 KB),
+ * starts [SyncSocketServer] and instructs Teleporter Studio to fetch the payload via
+ * `adb forward tcp:<ephemeral> localabstract:teleporter_sync`.
  */
 class SyncContentProvider : ContentProvider() {
     override fun onCreate(): Boolean = true
@@ -26,68 +28,71 @@ class SyncContentProvider : ContentProvider() {
             ?: return errorBundle("Application container unavailable")
         val container = app.container
 
-        return when (method) {
-            SyncProtocolCodec.METHOD_PING -> {
-                val versionCode = runCatching {
-                    app.packageManager.getPackageInfo(app.packageName, 0).longVersionCode
-                }.getOrDefault(1L)
-                val aapmEnabled = container.advancedProtectionMonitor.refresh() == AdvancedProtectionStatus.ENABLED
+        if (method == SyncProtocolCodec.METHOD_START_SOCKET_SERVER) {
+            return runCatching {
+                val socketName = container.syncSocketServer.ensureStarted()
                 Bundle().apply {
                     putBoolean("ok", true)
-                    putInt("protocolVersion", SyncProtocolCodec.PROTOCOL_VERSION)
-                    putLong("companionVersionCode", versionCode)
-                    putBoolean("advancedProtectionEnabled", aapmEnabled)
+                    putString("socketName", socketName)
                 }
+            }.getOrElse { errorBundle(it.message ?: "Failed to start sync socket server") }
+        }
+
+        val response = container.dispatchSyncRequest(SyncSocketRequest(method = method, arg = arg))
+        if (!response.ok) {
+            return errorBundle(response.error ?: "Sync request failed")
+        }
+
+        return when (method) {
+            SyncProtocolCodec.METHOD_PING -> Bundle().apply {
+                putBoolean("ok", true)
+                putInt("protocolVersion", response.protocolVersion ?: SyncProtocolCodec.PROTOCOL_VERSION)
+                putLong("companionVersionCode", response.companionVersionCode ?: 1L)
+                putBoolean("advancedProtectionEnabled", response.advancedProtectionEnabled ?: false)
             }
 
             SyncProtocolCodec.METHOD_PULL_CONFIG -> {
-                runCatching {
-                    val config = runBlocking {
-                        container.repository.seedDefaultsIfEmpty()
-                        container.repository.exportSyncConfig()
-                    }
-                    container.preferences.recordLastMacSync()
+                val encoded = response.configBase64.orEmpty()
+                if (SyncProtocolCodec.exceedsBinderThreshold(encoded.length)) {
+                    socketFallbackBundle(container)
+                } else {
                     Bundle().apply {
                         putBoolean("ok", true)
-                        putString("configBase64", SyncProtocolCodec.encodeConfig(config))
+                        putString("configBase64", encoded)
                     }
-                }.getOrElse { errorBundle(it.message ?: "pullConfig failed") }
+                }
             }
 
-            SyncProtocolCodec.METHOD_PUSH_CONFIG -> {
-                if (arg.isNullOrBlank()) {
-                    return errorBundle("Missing base64url config argument")
-                }
-                runCatching {
-                    val config = SyncProtocolCodec.decodeConfig(arg)
-                    runBlocking {
-                        container.repository.importSyncConfig(config)
-                        container.reconcilePendingUpdates()
-                        container.notificationManager.refreshAfterPackageChange(
-                            container.database.dao().getAvailableUpdates()
-                        )
-                    }
-                    container.preferences.recordLastMacSync()
-                    Bundle().apply {
-                        putBoolean("ok", true)
-                        putString("appliedUpdatedAt", config.updatedAt)
-                    }
-                }.getOrElse { errorBundle(it.message ?: "pushConfig failed") }
+            SyncProtocolCodec.METHOD_PUSH_CONFIG -> Bundle().apply {
+                putBoolean("ok", true)
+                putString("appliedUpdatedAt", response.appliedUpdatedAt.orEmpty())
             }
 
             SyncProtocolCodec.METHOD_GET_INSTALLED_PACKAGES -> {
-                runCatching {
-                    val apps = runBlocking { container.reconcilePendingUpdates() }
+                val encoded = response.packagesBase64.orEmpty()
+                if (SyncProtocolCodec.exceedsBinderThreshold(encoded.length)) {
+                    socketFallbackBundle(container)
+                } else {
                     Bundle().apply {
                         putBoolean("ok", true)
-                        putString("packagesBase64", SyncProtocolCodec.encodeInstalledPackages(apps))
+                        putString("packagesBase64", encoded)
                     }
-                }.getOrElse { errorBundle(it.message ?: "getInstalledPackages failed") }
+                }
             }
 
             else -> errorBundle("Unknown sync method: $method")
         }
     }
+
+    private fun socketFallbackBundle(container: studio.teleporter.companion.AppContainer): Bundle =
+        runCatching {
+            val socketName = container.syncSocketServer.ensureStarted()
+            Bundle().apply {
+                putBoolean("ok", true)
+                putBoolean("useSocketFallback", true)
+                putString("socketName", socketName)
+            }
+        }.getOrElse { errorBundle(it.message ?: "Failed to start sync socket fallback") }
 
     override fun query(
         uri: Uri,

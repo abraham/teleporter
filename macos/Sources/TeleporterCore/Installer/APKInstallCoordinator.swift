@@ -78,17 +78,20 @@ public struct APKInstallCoordinator: Sendable {
     private let downloadManager: APKDownloadManager
     private let adbClient: ADBClient
     private let catalogStore: CatalogStore
+    private let checksumResolver: SiblingChecksumResolver
     private let maxCacheBytes: Int64
 
     public init(
         downloadManager: APKDownloadManager,
         adbClient: ADBClient,
         catalogStore: CatalogStore,
+        checksumResolver: SiblingChecksumResolver = SiblingChecksumResolver(),
         maxCacheBytes: Int64 = 512 * 1024 * 1024
     ) {
         self.downloadManager = downloadManager
         self.adbClient = adbClient
         self.catalogStore = catalogStore
+        self.checksumResolver = checksumResolver
         self.maxCacheBytes = maxCacheBytes
     }
 
@@ -159,10 +162,11 @@ public struct APKInstallCoordinator: Sendable {
         onStage: @escaping @Sendable (APKInstallStage) -> Void = { _ in },
         confirmTOFU: @escaping @Sendable (TOFUPinDecision) async -> Bool
     ) async throws -> APKInspectionResult {
-        // 1. Download & verify GitHub asset SHA-256 digest when present.
+        // 1. Resolve expected SHA-256 from GitHub's native digest or optional sibling .sha256 asset, then download & verify.
+        let expectedSha256 = await checksumResolver.resolveExpectedSHA256(for: asset, in: release)
         let localAPK = try await download(
             url: asset.downloadURL,
-            expectedSha256: asset.sha256Digest,
+            expectedSha256: expectedSha256,
             onStage: onStage
         )
 

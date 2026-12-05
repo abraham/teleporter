@@ -268,6 +268,9 @@ final class AppState {
         if let match = updateReport.eligibleUpdates.first(where: { $0.id == id }) {
             return match
         }
+        if let match = updateReport.disabledAppUpdates.first(where: { $0.id == id }) {
+            return match
+        }
         return batchProgress?.items.first(where: { $0.update.id == id })?.update
     }
 

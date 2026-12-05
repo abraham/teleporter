@@ -163,6 +163,7 @@ public struct InstalledPackageInfo: Equatable, Identifiable, Sendable {
     public let pastSignerSha256s: [String]
     public let isSystemApp: Bool
     public let isUpdatedSystemApp: Bool
+    public let isDisabled: Bool
 
     public var id: String { packageName }
 
@@ -186,7 +187,8 @@ public struct InstalledPackageInfo: Equatable, Identifiable, Sendable {
         signerSha256s: [String] = [],
         pastSignerSha256s: [String] = [],
         isSystemApp: Bool = false,
-        isUpdatedSystemApp: Bool = false
+        isUpdatedSystemApp: Bool = false,
+        isDisabled: Bool = false
     ) {
         self.packageName = packageName
         self.versionCode = versionCode
@@ -199,6 +201,7 @@ public struct InstalledPackageInfo: Equatable, Identifiable, Sendable {
         self.pastSignerSha256s = pastSignerSha256s
         self.isSystemApp = isSystemApp
         self.isUpdatedSystemApp = isUpdatedSystemApp
+        self.isDisabled = isDisabled
     }
 }
 
