@@ -678,4 +678,144 @@ struct APKInstallerTests {
         #expect(try Data(contentsOf: recoveredURL) == payload)
         #expect(ResumableStubURLProtocol.served416Once)
     }
+
+    @Test("SiblingChecksumResolver parses GNU/BSD/bare .sha256 assets and APKInstallCoordinator enforces them on GitHub installs")
+    func siblingChecksumResolutionAndEnforcement() async throws {
+        let hexA = String(repeating: "a", count: 64)
+        let hexB = String(repeating: "b", count: 64)
+
+        // 1. Parser format coverage
+        #expect(
+            SiblingChecksumResolver.parseSHA256(
+                from: "\(hexA)  ./dist/app-arm64-v8a.apk\n",
+                forAPKName: "app-arm64-v8a.apk",
+                allowBareDigest: false
+            ) == hexA
+        )
+        #expect(
+            SiblingChecksumResolver.parseSHA256(
+                from: "\(hexA) *app-arm64-v8a.apk\n\(hexB) *app-universal.apk\n",
+                forAPKName: "app-universal.apk",
+                allowBareDigest: false
+            ) == hexB
+        )
+        #expect(
+            SiblingChecksumResolver.parseSHA256(
+                from: "SHA256 (app-arm64-v8a.apk) = \(hexA.uppercased())\n",
+                forAPKName: "app-arm64-v8a.apk",
+                allowBareDigest: false
+            ) == hexA
+        )
+        #expect(
+            SiblingChecksumResolver.parseSHA256(
+                from: "\(hexA)\n",
+                forAPKName: "app-arm64-v8a.apk",
+                allowBareDigest: true
+            ) == hexA
+        )
+        // Bare digest rejected for aggregate SHA256SUMS files
+        #expect(
+            SiblingChecksumResolver.parseSHA256(
+                from: "\(hexA)\n",
+                forAPKName: "app-arm64-v8a.apk",
+                allowBareDigest: false
+            ) == nil
+        )
+
+        // 2. Resolver priority & end-to-end enforcement in APKInstallCoordinator
+        final class StubChecksumTransport: HTTPTransport, @unchecked Sendable {
+            private let responses: [URL: HTTPResponse]
+            private(set) var requestedURLs: [URL] = []
+            init(responses: [URL: HTTPResponse]) { self.responses = responses }
+            func get(url: URL, headers: [String: String]) async throws -> HTTPResponse {
+                requestedURLs.append(url)
+                return responses[url] ?? HTTPResponse(statusCode: 404)
+            }
+        }
+
+        let (v1Data, v1Info) = try loadAPK("sample-app-v1.apk")
+        let apkURL = URL(string: "https://github.com/o/r/releases/download/v1.0.0/sample-app-v1.apk")!
+        let siblingURL = URL(string: "https://github.com/o/r/releases/download/v1.0.0/sample-app-v1.apk.sha256")!
+        let sumsURL = URL(string: "https://github.com/o/r/releases/download/v1.0.0/SHA256SUMS.txt")!
+
+        // Native digest wins with zero network requests
+        let nativeTransport = StubChecksumTransport(responses: [:])
+        let nativeResolver = SiblingChecksumResolver(transport: nativeTransport)
+        let nativeAsset = GitReleaseAsset(id: "1", name: "sample-app-v1.apk", size: v1Info.fileSize, downloadURL: apkURL, sha256Digest: v1Info.fileSha256)
+        let siblingAsset = GitReleaseAsset(id: "2", name: "sample-app-v1.apk.sha256", size: 100, downloadURL: siblingURL)
+        let sumsAsset = GitReleaseAsset(id: "3", name: "SHA256SUMS.txt", size: 200, downloadURL: sumsURL)
+        let relWithNative = GitRelease(id: "10", tagName: "v1.0.0", name: "v1.0.0", body: "", isDraft: false, isPrerelease: false, publishedAt: nil, htmlURL: nil, assets: [nativeAsset, siblingAsset])
+        #expect(await nativeResolver.resolveExpectedSHA256(for: nativeAsset, in: relWithNative) == v1Info.fileSha256)
+        #expect(nativeTransport.requestedURLs.isEmpty)
+
+        // Aggregate SHA256SUMS.txt fallback when no per-asset .sha256 exists
+        let sumsTransport = StubChecksumTransport(responses: [
+            sumsURL: HTTPResponse(statusCode: 200, body: Data("\(v1Info.fileSha256)  sample-app-v1.apk\n".utf8)),
+        ])
+        let sumsResolver = SiblingChecksumResolver(transport: sumsTransport)
+        let noDigestAsset = GitReleaseAsset(id: "1", name: "sample-app-v1.apk", size: v1Info.fileSize, downloadURL: apkURL, sha256Digest: nil)
+        let relWithSums = GitRelease(id: "11", tagName: "v1.0.0", name: "v1.0.0", body: "", isDraft: false, isPrerelease: false, publishedAt: nil, htmlURL: nil, assets: [noDigestAsset, sumsAsset])
+        #expect(await sumsResolver.resolveExpectedSHA256(for: noDigestAsset, in: relWithSums) == v1Info.fileSha256)
+
+        // End-to-end APKInstallCoordinator: tampered sibling .sha256 blocks install before ADB runs!
+        let badSha = String(repeating: "f", count: 64)
+        let badTransport = StubChecksumTransport(responses: [
+            siblingURL: HTTPResponse(statusCode: 200, body: Data("\(badSha)  sample-app-v1.apk\n".utf8)),
+        ])
+        let cacheDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("teleporter-sibling-sha-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: cacheDir) }
+
+        let adbExec = RecordingADBExecutor()
+        let db = try AppDatabase.inMemory()
+        let store = CatalogStore(database: db)
+        let appConfig = GitReleaseAppConfig(
+            id: "gh-sibling",
+            provider: .github,
+            displayName: "Sibling Test",
+            repoUrl: "https://github.com/o/r",
+            owner: "o",
+            repo: "r",
+            pinnedSignerSha256: try #require(v1Info.primarySignerSha256)
+        )
+        try store.upsertGitReleaseApp(appConfig)
+
+        let relWithSibling = GitRelease(id: "12", tagName: "v1.0.0", name: "v1.0.0", body: "", isDraft: false, isPrerelease: false, publishedAt: nil, htmlURL: nil, assets: [noDigestAsset, siblingAsset])
+        let failingCoordinator = APKInstallCoordinator(
+            downloadManager: APKDownloadManager(cacheDirectory: cacheDir, downloader: MockAPKDownloader(fileByURL: [apkURL: v1Data])),
+            adbClient: ADBClient(executor: adbExec),
+            catalogStore: store,
+            checksumResolver: SiblingChecksumResolver(transport: badTransport)
+        )
+        await #expect(throws: APKInstallError.downloadFailed(.checksumMismatch(expected: badSha, actual: v1Info.fileSha256))) {
+            _ = try await failingCoordinator.installGitReleaseAsset(
+                app: appConfig,
+                release: relWithSibling,
+                asset: noDigestAsset,
+                serial: "PIXEL123",
+                confirmTOFU: { _ in true }
+            )
+        }
+        #expect(adbExec.commands.isEmpty)
+
+        // Matching sibling .sha256 allows install to proceed and invoke ADB.
+        let goodTransport = StubChecksumTransport(responses: [
+            siblingURL: HTTPResponse(statusCode: 200, body: Data("\(v1Info.fileSha256)  sample-app-v1.apk\n".utf8)),
+        ])
+        let passingCoordinator = APKInstallCoordinator(
+            downloadManager: APKDownloadManager(cacheDirectory: cacheDir, downloader: MockAPKDownloader(fileByURL: [apkURL: v1Data])),
+            adbClient: ADBClient(executor: adbExec),
+            catalogStore: store,
+            checksumResolver: SiblingChecksumResolver(transport: goodTransport)
+        )
+        let inspected = try await passingCoordinator.installGitReleaseAsset(
+            app: appConfig,
+            release: relWithSibling,
+            asset: noDigestAsset,
+            serial: "PIXEL123",
+            confirmTOFU: { _ in true }
+        )
+        #expect(inspected.fileSha256 == v1Info.fileSha256)
+        #expect(adbExec.commands.count == 1)
+    }
 }

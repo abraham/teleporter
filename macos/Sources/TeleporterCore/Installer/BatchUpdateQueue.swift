@@ -130,6 +130,7 @@ public struct BatchUpdateQueue: Sendable {
     private let downloadManager: APKDownloadManager
     private let adbClient: ADBClient
     private let catalogStore: CatalogStore
+    private let checksumResolver: SiblingChecksumResolver
     private let maxConcurrentDownloads: Int
     private let maxCacheBytes: Int64
 
@@ -137,12 +138,14 @@ public struct BatchUpdateQueue: Sendable {
         downloadManager: APKDownloadManager,
         adbClient: ADBClient,
         catalogStore: CatalogStore,
+        checksumResolver: SiblingChecksumResolver = SiblingChecksumResolver(),
         maxConcurrentDownloads: Int = 3,
         maxCacheBytes: Int64 = 512 * 1024 * 1024
     ) {
         self.downloadManager = downloadManager
         self.adbClient = adbClient
         self.catalogStore = catalogStore
+        self.checksumResolver = checksumResolver
         self.maxConcurrentDownloads = max(1, maxConcurrentDownloads)
         self.maxCacheBytes = maxCacheBytes
     }
@@ -241,9 +244,9 @@ public struct BatchUpdateQueue: Sendable {
                 }
                 downloadURL = resolved
                 expectedSha256 = version.sha256
-            case let .gitRelease(_, _, asset):
+            case let .gitRelease(_, release, asset):
                 downloadURL = asset.downloadURL
-                expectedSha256 = asset.sha256Digest
+                expectedSha256 = await checksumResolver.resolveExpectedSHA256(for: asset, in: release)
             }
 
             // 2. Parallel download with per-app progress.
