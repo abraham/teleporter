@@ -194,27 +194,14 @@ public struct FDroidRepoClient: Sendable {
 
     private func normalizedBaseURL(_ raw: String) -> URL? {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let url = URL(string: trimmed),
-              let scheme = url.scheme?.lowercased(),
-              let host = url.host?.lowercased(),
-              !host.isEmpty else {
+        guard let url = URL(string: trimmed), TeleporterURLSession.isAllowedURL(url) else {
             return nil
         }
-        if scheme == "https" {
-            return url
-        }
-        // Only permit plaintext HTTP for local loopback mock/dev servers.
-        if scheme == "http", host == "localhost" || host == "127.0.0.1" || host == "::1" {
-            return url
-        }
-        return nil
+        return url
     }
 
     private func resolve(relativePath: String, against baseURL: URL) -> URL {
-        let cleanBase = baseURL.absoluteString.hasSuffix("/")
-            ? String(baseURL.absoluteString.dropLast())
-            : baseURL.absoluteString
-        let cleanRel = relativePath.hasPrefix("/") ? relativePath : "/\(relativePath)"
-        return URL(string: cleanBase + cleanRel) ?? baseURL.appendingPathComponent(cleanRel)
+        FDroidRepositoryURLBuilder.resolve(relativePath: relativePath, against: baseURL.absoluteString)
+            ?? baseURL.appendingPathComponent(relativePath)
     }
 }

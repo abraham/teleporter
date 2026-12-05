@@ -47,11 +47,16 @@ public struct FDroidSyncService: Sendable {
         priority: 0
     )
 
-    private let store: CatalogStore
+    private let repository: any FDroidCatalogRepositoryProtocol
     private let client: FDroidRepoClient
 
+    public init(repository: any FDroidCatalogRepositoryProtocol, client: FDroidRepoClient = FDroidRepoClient()) {
+        self.repository = repository
+        self.client = client
+    }
+
     public init(store: CatalogStore, client: FDroidRepoClient = FDroidRepoClient()) {
-        self.store = store
+        self.repository = store.fdroid
         self.client = client
     }
 
@@ -84,13 +89,13 @@ public struct FDroidSyncService: Sendable {
     }
 
     public func syncEnabledRepositories() async throws -> FDroidSyncSummary {
-        let repos = try await store.listFDroidReposAsync().filter(\.config.enabled)
+        let repos = try await repository.listFDroidReposAsync().filter(\.config.enabled)
         var updatedCount = 0
         for repo in repos {
-            let prevState = try await store.fdroidSyncStateAsync(for: repo.id)
+            let prevState = try await repository.fdroidSyncStateAsync(for: repo.id)
             let result = try await client.sync(repo: repo.config, previousState: prevState)
             if case let .updated(index, rawV2, _) = result {
-                try await store.saveFDroidIndexAsync(index, for: repo.id, rawIndexV2Data: rawV2)
+                try await repository.saveFDroidIndexAsync(index, for: repo.id, rawIndexV2Data: rawV2, syncedAt: Date())
                 updatedCount += 1
             }
         }

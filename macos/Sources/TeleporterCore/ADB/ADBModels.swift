@@ -172,7 +172,7 @@ public struct InstalledPackageInfo: Equatable, Identifiable, Sendable {
     }
 
     public func matchesSigner(_ expectedSha256: String) -> Bool {
-        let normalized = JARVerifier.normalizeFingerprint(expectedSha256)
+        let normalized = CertificateFingerprint.normalize(expectedSha256)
         return signerSha256s.contains(normalized) || pastSignerSha256s.contains(normalized)
     }
 

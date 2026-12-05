@@ -57,22 +57,14 @@ public enum FingerprintValidator {
         guard let raw else { return nil }
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return nil }
-        let normalized = JARVerifier.normalizeFingerprint(trimmed)
-        guard normalized.count == 64, normalized.allSatisfy(\.isHexDigit) else {
+        guard CertificateFingerprint.isValidSHA256(trimmed) else {
             throw GitRepoOnboardingError.invalidExpectedFingerprint(trimmed)
         }
-        return normalized
+        return CertificateFingerprint.normalize(trimmed)
     }
 
     public static func formatColonSeparated(_ hex: String) -> String {
-        let clean = JARVerifier.normalizeFingerprint(hex)
-        return stride(from: 0, to: clean.count, by: 2)
-            .map { offset -> String in
-                let start = clean.index(clean.startIndex, offsetBy: offset)
-                let end = clean.index(start, offsetBy: min(2, clean.distance(from: start, to: clean.endIndex)))
-                return String(clean[start..<end])
-            }
-            .joined(separator: ":")
+        CertificateFingerprint.formatColonSeparated(hex)
     }
 }
 
