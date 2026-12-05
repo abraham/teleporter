@@ -71,7 +71,7 @@ object SigningCertExtractor {
 class PackageScanner(context: Context) {
     private val packageManager: PackageManager = context.applicationContext.packageManager
 
-    fun scanInstalledApps(includeUpdatedSystemApps: Boolean = false): List<InstalledAppInfo> {
+    fun scanInstalledApps(includeUpdatedSystemApps: Boolean = true): List<InstalledAppInfo> {
         val packages = getInstalledPackagesWithSignatures()
         return packages
             .mapNotNull { info ->

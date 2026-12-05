@@ -27,6 +27,16 @@ class CompanionRepository(
         recordConfigUpdatedAt(Instant.now().toString())
     }
 
+    suspend fun upsertFDroidRepo(repo: FDroidRepoEntity) {
+        dao.upsertFDroidRepos(listOf(repo))
+        recordConfigUpdatedAt(Instant.now().toString())
+    }
+
+    suspend fun deleteFDroidRepo(id: String) {
+        dao.deleteFDroidRepo(id)
+        recordConfigUpdatedAt(Instant.now().toString())
+    }
+
     suspend fun upsertGitReleaseApp(app: GitReleaseAppEntity) {
         dao.upsertGitReleaseApps(listOf(app))
         recordConfigUpdatedAt(Instant.now().toString())

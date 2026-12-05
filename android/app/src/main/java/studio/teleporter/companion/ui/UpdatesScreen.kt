@@ -1,6 +1,8 @@
 package studio.teleporter.companion.ui
 
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -27,11 +29,17 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -42,8 +50,11 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
+import androidx.core.graphics.drawable.toBitmap
 import java.text.DateFormat
 import java.util.Date
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import studio.teleporter.companion.R
 import studio.teleporter.companion.data.db.AvailableUpdateEntity
 import studio.teleporter.companion.ui.theme.TeleporterTheme
@@ -220,9 +231,11 @@ private fun UpdateItemCard(
         Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
+                InstalledAppLauncherIcon(packageName = item.packageName)
+
                 Column(modifier = Modifier.weight(1f)) {
                     Text(item.appName, style = MaterialTheme.typography.titleSmall)
                     Text(
@@ -280,6 +293,51 @@ private fun UpdateItemCard(
                         )
                     }
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun InstalledAppLauncherIcon(
+    packageName: String,
+    modifier: Modifier = Modifier,
+) {
+    val context = LocalContext.current
+    val iconPx = with(LocalDensity.current) { 40.dp.roundToPx() }
+    val bitmap by produceState<ImageBitmap?>(initialValue = null, packageName, iconPx) {
+        value = withContext(Dispatchers.IO) {
+            runCatching {
+                context.packageManager
+                    .getApplicationIcon(packageName)
+                    .toBitmap(width = iconPx, height = iconPx)
+                    .asImageBitmap()
+            }.getOrNull()
+        }
+    }
+
+    val loaded = bitmap
+    if (loaded != null) {
+        Image(
+            bitmap = loaded,
+            contentDescription = null,
+            modifier = modifier
+                .size(40.dp)
+                .clip(RoundedCornerShape(10.dp)),
+        )
+    } else {
+        Surface(
+            modifier = modifier.size(40.dp),
+            shape = RoundedCornerShape(10.dp),
+            color = MaterialTheme.colorScheme.surfaceVariant,
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                Icon(
+                    painter = painterResource(R.drawable.ic_apps),
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(22.dp),
+                )
             }
         }
     }

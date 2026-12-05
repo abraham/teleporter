@@ -287,6 +287,14 @@ class UpdateCheckAndNotificationTest {
             assertEquals(callsBeforeRun2 + 1, fdroidCalls) // Only entry.jar fetched, NOT index-v2.json!
             assertTrue(run2.availableUpdates.any { it.packageName == pkgName && it.availableVersionCode == 2L })
             assertTrue(run2.sourceIssues.isEmpty())
+
+            // 4. FDroidSnapshotCache.resolveMatchedRepos returns repo name for matching signers and excludes Play-signed collisions.
+            val matched = snapshotCache.resolveMatchedRepos(fdroidRepos, installed)
+            assertEquals("F-Droid", matched[pkgName])
+            val mismatchedInstalled = listOf(
+                InstalledAppInfo(pkgName, "Fixture App", 1, "1.0.0", signerSha256s = listOf("F".repeat(64))),
+            )
+            assertTrue(snapshotCache.resolveMatchedRepos(fdroidRepos, mismatchedInstalled).isEmpty())
         } finally {
             tempDir.deleteRecursively()
         }

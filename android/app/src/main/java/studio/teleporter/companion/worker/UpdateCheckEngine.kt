@@ -56,6 +56,49 @@ class FDroidSnapshotCache(private val cacheDir: File) {
         fileFor(repoId).writeText(json.encodeToString(snap))
     }
 
+    /**
+     * Resolves enabled F-Droid repository display names for installed packages matched in cached
+     * F-Droid index snapshots (requiring a matching signing key when known) or pending updates.
+     */
+    fun resolveMatchedRepos(
+        fdroidRepos: List<FDroidRepoEntity>,
+        installedApps: List<InstalledAppInfo>,
+        availableUpdates: List<AvailableUpdateEntity> = emptyList(),
+    ): Map<String, String> {
+        val enabledRepos = fdroidRepos.filter { it.enabled }.sortedBy { it.priority }
+        val enabledById = enabledRepos.associateBy { it.id }
+        val installedByPkg = installedApps.associateBy { it.packageName }
+        val matched = LinkedHashMap<String, String>()
+
+        for (repo in enabledRepos) {
+            val cachedJson = read(repo.id)?.filteredIndexV2Json ?: continue
+            val index = runCatching {
+                studio.teleporter.companion.data.fdroid.FDroidStreamingParsers.decodeV2FromJsonObject(cachedJson)
+            }.getOrNull() ?: continue
+
+            for ((pkgName, app) in index.apps) {
+                if (pkgName in matched) continue
+                val installed = installedByPkg[pkgName] ?: continue
+                val repoSigners = app.versions.flatMap { it.signerSha256s }.distinct()
+                val signerCompatible = installed.signerSha256s.isEmpty() ||
+                    repoSigners.isEmpty() ||
+                    repoSigners.any { installed.matchesSigner(it) }
+                if (signerCompatible) {
+                    matched[pkgName] = repo.name
+                }
+            }
+        }
+
+        // Also include v1-fallback F-Droid matches already present in availableUpdates.
+        for (update in availableUpdates) {
+            if (update.packageName !in matched && update.sourceId in enabledById) {
+                matched[update.packageName] = enabledById.getValue(update.sourceId).name
+            }
+        }
+
+        return matched
+    }
+
     private fun fileFor(repoId: String): File {
         val safe = repoId.replace(Regex("[^A-Za-z0-9._-]"), "_")
         return File(cacheDir, "$safe.snapshot.json")

@@ -21,6 +21,8 @@ import studio.teleporter.companion.data.db.AvailableUpdateEntity
 import studio.teleporter.companion.data.db.CompanionSettings
 import studio.teleporter.companion.data.db.GitReleaseAppEntity
 import studio.teleporter.companion.data.scanner.AdvancedProtectionStatus
+import studio.teleporter.companion.data.scanner.InstalledAppInfo
+import studio.teleporter.companion.ui.MonitoredAppsScreen
 import studio.teleporter.companion.ui.SettingsScreen
 import studio.teleporter.companion.ui.SourcesScreen
 import studio.teleporter.companion.ui.UpdatesScreen
@@ -77,6 +79,7 @@ class CompanionUiInstrumentedTest {
     @Test
     fun sourcesScreenValidatesRegexAndConfirmsDelete() {
         var addedCalled = false
+        var addedFDroidUrl: String? = null
         var deletedId: String? = null
         val trackedApp = GitReleaseAppEntity(
             id = "github-o-r",
@@ -85,6 +88,8 @@ class CompanionUiInstrumentedTest {
             repoUrl = "https://github.com/o/r",
             owner = "o",
             repo = "r",
+            etag = "\"etag-demo\"",
+            lastCheckedAt = 1_700_000_000_000L,
         )
 
         composeRule.setContent {
@@ -99,9 +104,23 @@ class CompanionUiInstrumentedTest {
                         addedCalled = true
                         null
                     },
+                    onAddFDroidRepo = { _, url, _ ->
+                        addedFDroidUrl = url
+                        null
+                    },
                 )
             }
         }
+
+        // Git repo card displays cached ETag metadata.
+        composeRule.onNodeWithText("ETag: \"etag-demo\"").assertIsDisplayed()
+
+        // Custom F-Droid repo dialog validates HTTPS URL and 64-char SHA-256 fingerprint.
+        composeRule.onNodeWithText("Add F-Droid").performClick()
+        composeRule.onNodeWithText("HTTPS Repository URL").performTextInput("https://apt.izzysoft.de/fdroid/repo")
+        composeRule.onNodeWithText("Pinned SHA-256 Fingerprint").performTextInput("A".repeat(64))
+        composeRule.onNodeWithText("Add").performClick()
+        assertEquals("https://apt.izzysoft.de/fdroid/repo", addedFDroidUrl)
 
         // Invalid regex blocks submission and shows inline error.
         composeRule.onNodeWithText("Add Repo").performClick()
@@ -161,5 +180,42 @@ class CompanionUiInstrumentedTest {
 
         composeRule.onNodeWithContentDescription("Check every 12 hours").performClick()
         assertEquals(12L, settingsState.checkIntervalHours)
+    }
+
+    @Test
+    fun monitoredAppsScreenShowsFDroidBadgeAndCollapsibleUnmatchedSideloaded() {
+        val fdroidApp = InstalledAppInfo(
+            packageName = "org.fdroid.calc",
+            appName = "OpenCalc",
+            versionCode = 53L,
+            versionName = "3.2.0",
+            initiatingPackageName = InstalledAppInfo.SHELL_PACKAGE,
+        )
+        val unmatchedApp = InstalledAppInfo(
+            packageName = "org.custom.unmatched",
+            appName = "Unmatched Tool",
+            versionCode = 1L,
+            versionName = "1.0.0",
+            initiatingPackageName = InstalledAppInfo.SHELL_PACKAGE,
+        )
+
+        composeRule.setContent {
+            TeleporterTheme {
+                MonitoredAppsScreen(
+                    installedApps = listOf(fdroidApp, unmatchedApp),
+                    gitApps = emptyList(),
+                    ignoredPackages = emptySet(),
+                    fdroidMatchedSources = mapOf("org.fdroid.calc" to "F-Droid"),
+                    onRefresh = {},
+                    onToggleIgnored = { _, _ -> },
+                    onLinkGitRepo = { _, _ -> null },
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("OpenCalc").assertIsDisplayed()
+        composeRule.onNodeWithText("F-Droid").assertIsDisplayed()
+        composeRule.onNodeWithText("Unmatched Sideloaded (1)").performClick()
+        composeRule.onNodeWithText("Unmatched Tool").assertIsDisplayed()
     }
 }
