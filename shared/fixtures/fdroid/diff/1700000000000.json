@@ -5,11 +5,11 @@
         "lastUpdated": 1700086400000
       },
       "versions": {
-        "fef39f3e337df639e2d726ff4c745dd98825a58e48e66557b73ffe532fe3ca6e": {
+        "26d1e8a7c83595daf9eae3ef8ffde79f3b63868ed994ffedf88061ed2a426926": {
           "added": 1700086400000,
           "file": {
             "name": "/sample-app-v2.apk",
-            "sha256": "fef39f3e337df639e2d726ff4c745dd98825a58e48e66557b73ffe532fe3ca6e",
+            "sha256": "26d1e8a7c83595daf9eae3ef8ffde79f3b63868ed994ffedf88061ed2a426926",
             "size": 8530
           },
           "manifest": {
@@ -18,7 +18,7 @@
             ],
             "signer": {
               "sha256": [
-                "44d51b917c0fdab86b3d9067938d97eada437365466440d7dd33ac57e12d6eda"
+                "1e95cf28d2dc4df2ae279ee4a5b602027c85220f94a91422a6c247644dc37325"
               ]
             },
             "usesSdk": {

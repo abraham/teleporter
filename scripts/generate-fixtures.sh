@@ -47,7 +47,7 @@ build_apk() {
     android:versionCode="$version_code"
     android:versionName="$version_name">
     <uses-sdk android:minSdkVersion="29" android:targetSdkVersion="36" />
-    <application android:label="Fixture App" />
+    <application android:label="Fixture App" android:hasCode="false" />
 </manifest>
 EOF
   "$AAPT2" link \

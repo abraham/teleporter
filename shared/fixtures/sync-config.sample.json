@@ -22,7 +22,7 @@
       "assetFilterRegex": ".*-arm64-v8a\\.apk$",
       "includePrereleases": false,
       "pinnedPackageName": "studio.teleporter.fixtureapp",
-      "pinnedSignerSha256": "44D51B917C0FDAB86B3D9067938D97EADA437365466440D7DD33AC57E12D6EDA",
+      "pinnedSignerSha256": "1E95CF28D2DC4DF2AE279EE4A5B602027C85220F94A91422A6C247644DC37325",
       "lastInstalledTag": "v1.0.0",
       "lastInstalledReleaseId": "9001001",
       "lastInstalledVersionCode": 1,
