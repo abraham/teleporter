@@ -1,6 +1,7 @@
 import AppKit
 import SwiftUI
 import TeleporterCore
+import TeleporterPresentation
 
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
@@ -30,7 +31,7 @@ struct TeleporterStudioApp: App {
         .commands {
             CommandGroup(replacing: .newItem) {
                 Button("Add Git Repository…") {
-                    appState.showingAddGitRepoSheet = true
+                    appState.gitRepos.showingAddSheet = true
                 }
                 .keyboardShortcut("n", modifiers: .command)
             }
@@ -40,25 +41,25 @@ struct TeleporterStudioApp: App {
                     Task { await appState.refreshAllSourcesAndDevice() }
                 }
                 .keyboardShortcut("r", modifiers: .command)
-                .disabled(appState.isSyncingFDroid || appState.isRefreshingGitRepos || appState.isLoadingDevice)
+                .disabled(appState.fdroid.isSyncing || appState.gitRepos.isRefreshing || appState.device.isLoadingDevice)
 
                 Button("Sync with Teleporter Companion") {
-                    Task { await appState.syncWithCompanion() }
+                    Task { await appState.device.syncWithCompanion() }
                 }
                 .keyboardShortcut("s", modifiers: [.command, .shift])
-                .disabled(appState.selectedDevice?.state.isReady != true || appState.isSyncingCompanion)
+                .disabled(appState.device.selectedDevice?.state.isReady != true || appState.device.isSyncingCompanion)
 
                 Divider()
 
                 Button("USB Setup Guide…") {
-                    appState.showingUSBOnboarding = true
+                    appState.alerts.showingUSBOnboarding = true
                 }
                 .keyboardShortcut("u", modifiers: [.command, .shift])
 
                 Button("Restart ADB Server") {
-                    Task { await appState.restartADBServer() }
+                    Task { await appState.device.restartADBServer() }
                 }
-                .disabled(appState.resolvedADBPath == nil)
+                .disabled(appState.device.resolvedADBPath == nil)
             }
         }
 
@@ -69,7 +70,7 @@ struct TeleporterStudioApp: App {
         MenuBarExtra {
             MenuBarExtraContentView(state: appState)
         } label: {
-            let updateCount = appState.updateReport.eligibleUpdates.count
+            let updateCount = appState.updates.report.eligibleUpdates.count
             if updateCount > 0 {
                 Label("\(updateCount)", systemImage: "arrow.down.circle.fill")
             } else {
@@ -84,9 +85,9 @@ private struct MenuBarExtraContentView: View {
     @Environment(\.openWindow) private var openWindow
 
     var body: some View {
-        let readiness = state.usbReadiness
-        let updateCount = state.updateReport.eligibleUpdates.count
-        let isUpdating = state.batchProgress?.isRunning == true
+        let readiness = state.device.usbReadiness
+        let updateCount = state.updates.report.eligibleUpdates.count
+        let isUpdating = state.updates.batchProgress?.isRunning == true
 
         Text(readiness.headline)
             .font(.headline)
@@ -95,7 +96,7 @@ private struct MenuBarExtraContentView: View {
             Text("Android \(props.androidRelease)\(props.isAdvancedProtectionEnabled == true ? " • AAPM" : "")")
         }
 
-        if state.selectedDevice?.state.isReady == true {
+        if state.device.selectedDevice?.state.isReady == true {
             if updateCount > 0 {
                 Text("\(updateCount) app update(s) available")
             } else {
@@ -110,12 +111,12 @@ private struct MenuBarExtraContentView: View {
             state.selectedSection = .updates
             Task { await state.updateAllEligible() }
         }
-        .disabled(state.selectedDevice?.state.isReady != true || updateCount == 0 || isUpdating)
+        .disabled(state.device.selectedDevice?.state.isReady != true || updateCount == 0 || isUpdating)
 
         Button("Refresh All Sources & Device") {
             Task { await state.refreshAllSourcesAndDevice() }
         }
-        .disabled(state.isSyncingFDroid || state.isRefreshingGitRepos || state.isLoadingDevice)
+        .disabled(state.fdroid.isSyncing || state.gitRepos.isRefreshing || state.device.isLoadingDevice)
 
         Divider()
 

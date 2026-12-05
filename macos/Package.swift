@@ -12,6 +12,10 @@ let package = Package(
             name: "TeleporterCore",
             targets: ["TeleporterCore"]
         ),
+        .library(
+            name: "TeleporterPresentation",
+            targets: ["TeleporterPresentation"]
+        ),
         .executable(
             name: "TeleporterStudio",
             targets: ["TeleporterStudio"]
@@ -28,15 +32,25 @@ let package = Package(
             ],
             path: "Sources/TeleporterCore"
         ),
+        .target(
+            name: "TeleporterPresentation",
+            dependencies: ["TeleporterCore"],
+            path: "Sources/TeleporterPresentation"
+        ),
         .executableTarget(
             name: "TeleporterStudio",
-            dependencies: ["TeleporterCore"],
+            dependencies: ["TeleporterCore", "TeleporterPresentation"],
             path: "Sources/TeleporterStudio"
         ),
         .testTarget(
             name: "TeleporterCoreTests",
             dependencies: ["TeleporterCore"],
             path: "Tests/TeleporterCoreTests"
+        ),
+        .testTarget(
+            name: "TeleporterPresentationTests",
+            dependencies: ["TeleporterPresentation", "TeleporterCore"],
+            path: "Tests/TeleporterPresentationTests"
         ),
     ]
 )

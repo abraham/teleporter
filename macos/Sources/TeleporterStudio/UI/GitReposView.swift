@@ -1,36 +1,39 @@
 import SwiftUI
 import TeleporterCore
+import TeleporterPresentation
 
 struct GitReposListView: View {
     @Bindable var state: AppState
 
     var body: some View {
+        @Bindable var gitRepos = state.gitRepos
+
         Group {
-            if state.gitApps.isEmpty {
+            if gitRepos.apps.isEmpty {
                 ContentUnavailableView {
                     Label("No Git Repositories Tracked", systemImage: "shippingbox")
                 } description: {
                     Text("Add a GitHub repository (e.g. owner/repo or URL) to browse its releases, pick a compatible APK asset, and install via USB.")
                 } actions: {
                     Button("Add Git Repo…") {
-                        state.showingAddGitRepoSheet = true
+                        gitRepos.showingAddSheet = true
                     }
                     .buttonStyle(.borderedProminent)
                 }
             } else {
-                List(state.gitApps, selection: $state.selectedGitAppId) { app in
+                List(gitRepos.apps, selection: $gitRepos.selectedAppId) { app in
                     GitRepoRowView(
                         app: app,
-                        installed: app.config.pinnedPackageName.flatMap { state.installedPackages[$0] }
+                        installed: app.config.pinnedPackageName.flatMap { state.device.installedPackages[$0] }
                     )
                     .tag(app.id)
                     .contextMenu {
                         Button("Check for Release") {
-                            Task { await state.refreshGitRepo(id: app.id) }
+                            Task { await gitRepos.refreshRepo(id: app.id) }
                         }
                         Divider()
                         Button("Remove Repository", role: .destructive) {
-                            state.deleteGitRepo(id: app.id)
+                            gitRepos.deleteRepo(id: app.id)
                         }
                     }
                 }
@@ -40,18 +43,18 @@ struct GitReposListView: View {
         .toolbar {
             ToolbarItemGroup(placement: .primaryAction) {
                 Button {
-                    Task { await state.refreshGitRepos() }
+                    Task { await gitRepos.refreshAll() }
                 } label: {
-                    if state.isRefreshingGitRepos {
+                    if gitRepos.isRefreshing {
                         ProgressView().controlSize(.small)
                     } else {
                         Label("Refresh Releases", systemImage: "arrow.clockwise")
                     }
                 }
-                .disabled(state.isRefreshingGitRepos || state.gitApps.isEmpty)
+                .disabled(gitRepos.isRefreshing || gitRepos.apps.isEmpty)
 
                 Button {
-                    state.showingAddGitRepoSheet = true
+                    gitRepos.showingAddSheet = true
                 } label: {
                     Label("Add Git Repo", systemImage: "plus")
                 }
@@ -107,11 +110,11 @@ struct GitAppDetailView: View {
     @LocalState private var includePrereleasesDraft: Bool = false
 
     private var installed: InstalledPackageInfo? {
-        app.config.pinnedPackageName.flatMap { state.installedPackages[$0] }
+        app.config.pinnedPackageName.flatMap { state.device.installedPackages[$0] }
     }
 
     private var displayedRelease: GitRelease? {
-        if let chosenId = state.selectedGitReleaseIdByApp[app.id],
+        if let chosenId = state.gitRepos.selectedReleaseIdByApp[app.id],
            let match = app.recentReleases.first(where: { $0.id == chosenId }) {
             return match
         }
@@ -123,7 +126,7 @@ struct GitAppDetailView: View {
         do {
             let ranked = try APKAssetResolver.rankedCandidates(
                 from: release.assets,
-                supportedABIs: state.activeSupportedABIs,
+                supportedABIs: state.device.activeSupportedABIs,
                 assetFilterRegex: regexDraft.isEmpty ? nil : regexDraft
             )
             return (ranked, nil)
@@ -136,7 +139,7 @@ struct GitAppDetailView: View {
 
     private var selectedAsset: GitReleaseAsset? {
         let ranked = rankedAssetsResult.ranked
-        if let chosenId = state.selectedGitAssetIdByApp[app.id],
+        if let chosenId = state.gitRepos.selectedAssetIdByApp[app.id],
            let match = ranked.first(where: { $0.asset.id == chosenId }) {
             return match.asset
         }
@@ -175,8 +178,8 @@ struct GitAppDetailView: View {
                     selection: Binding(
                         get: { displayedRelease?.id ?? "" },
                         set: { newId in
-                            state.selectedGitReleaseIdByApp[app.id] = newId
-                            state.selectedGitAssetIdByApp.removeValue(forKey: app.id)
+                            state.gitRepos.selectedReleaseIdByApp[app.id] = newId
+                            state.gitRepos.selectedAssetIdByApp.removeValue(forKey: app.id)
                         }
                     )
                 ) {
@@ -194,8 +197,8 @@ struct GitAppDetailView: View {
 
                 if let release = displayedRelease, release.id != app.latestRelease?.id {
                     Button("Jump to Latest") {
-                        state.selectedGitReleaseIdByApp.removeValue(forKey: app.id)
-                        state.selectedGitAssetIdByApp.removeValue(forKey: app.id)
+                        state.gitRepos.selectedReleaseIdByApp.removeValue(forKey: app.id)
+                        state.gitRepos.selectedAssetIdByApp.removeValue(forKey: app.id)
                     }
                     .controlSize(.small)
                 }
@@ -265,13 +268,13 @@ struct GitAppDetailView: View {
             VStack(alignment: .trailing, spacing: 6) {
                 HStack(spacing: 8) {
                     Button("Check Releases") {
-                        Task { await state.refreshGitRepo(id: app.id) }
+                        Task { await state.gitRepos.refreshRepo(id: app.id) }
                     }
                     if let pkg = app.config.pinnedPackageName, installed != nil {
                         Button("Uninstall", role: .destructive) {
-                            state.pendingUninstallPackage = pkg
+                            state.alerts.pendingUninstallPackage = pkg
                         }
-                        .disabled(state.selectedDevice?.state.isReady != true || state.activeInstallStages[app.id] != nil)
+                        .disabled(state.device.selectedDevice?.state.isReady != true || state.alerts.activeInstallStages[app.id] != nil)
                     }
                     Button(installed == nil ? "Install APK" : "Update APK") {
                         if let release = displayedRelease, let asset = selectedAsset {
@@ -280,17 +283,17 @@ struct GitAppDetailView: View {
                     }
                     .buttonStyle(.borderedProminent)
                     .disabled(
-                        state.selectedDevice?.state.isReady != true
+                        state.device.selectedDevice?.state.isReady != true
                             || selectedAsset == nil
-                            || state.activeInstallStages[app.id] != nil
+                            || state.alerts.activeInstallStages[app.id] != nil
                     )
                 }
 
-                if let stage = state.activeInstallStages[app.id] {
+                if let stage = state.alerts.activeInstallStages[app.id] {
                     InstallStageProgressView(stage: stage)
-                } else if state.selectedDevice?.state.isReady != true {
+                } else if state.device.selectedDevice?.state.isReady != true {
                     Button("Connect device to install…") {
-                        state.showingUSBOnboarding = true
+                        state.alerts.showingUSBOnboarding = true
                     }
                     .buttonStyle(.link)
                     .font(.caption2)
@@ -302,7 +305,7 @@ struct GitAppDetailView: View {
     private var apkAssetPickerSection: some View {
         let evaluation = rankedAssetsResult
 
-        return GroupBox("APK Asset Picker (\(state.activeSupportedABIs.joined(separator: ", ")))") {
+        return GroupBox("APK Asset Picker (\(state.device.activeSupportedABIs.joined(separator: ", ")))") {
             VStack(alignment: .leading, spacing: 12) {
                 HStack(spacing: 12) {
                     TextField("Optional asset regex (e.g. .*-arm64-v8a\\.apk$)", text: $regexDraft)
@@ -311,7 +314,7 @@ struct GitAppDetailView: View {
                     Toggle("Pre-releases", isOn: $includePrereleasesDraft)
                         .toggleStyle(.checkbox)
                     Button("Save Filter") {
-                        state.updateGitRepoSettings(
+                        state.gitRepos.updateSettings(
                             id: app.id,
                             assetFilterRegex: regexDraft,
                             includePrereleases: includePrereleasesDraft
@@ -329,7 +332,7 @@ struct GitAppDetailView: View {
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 } else if evaluation.ranked.isEmpty {
-                    Text("No compatible .apk assets matched this device's ABIs (\(state.activeSupportedABIs.joined(separator: ", "))).")
+                    Text("No compatible .apk assets matched this device's ABIs (\(state.device.activeSupportedABIs.joined(separator: ", "))).")
                         .font(.caption)
                         .foregroundStyle(.orange)
                 } else {
@@ -337,7 +340,7 @@ struct GitAppDetailView: View {
                         ForEach(evaluation.ranked, id: \.asset.id) { candidate in
                             let isSelected = selectedAsset?.id == candidate.asset.id
                             Button {
-                                state.selectedGitAssetIdByApp[app.id] = candidate.asset.id
+                                state.gitRepos.selectedAssetIdByApp[app.id] = candidate.asset.id
                             } label: {
                                 HStack(spacing: 10) {
                                     Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
@@ -453,7 +456,7 @@ struct AddGitRepoSheet: View {
         do {
             let ranked = try APKAssetResolver.rankedCandidates(
                 from: release.assets,
-                supportedABIs: state.activeSupportedABIs,
+                supportedABIs: state.device.activeSupportedABIs,
                 assetFilterRegex: assetFilterRegex.trimmingCharacters(in: .whitespaces).isEmpty ? nil : assetFilterRegex
             )
             return (ranked, nil)
@@ -501,7 +504,7 @@ struct AddGitRepoSheet: View {
                     Toggle("Include Pre-releases", isOn: $includePrereleases)
                         .toggleStyle(.checkbox)
                     Spacer()
-                    Text("Target ABIs: \(state.activeSupportedABIs.joined(separator: ", "))")
+                    Text("Target ABIs: \(state.device.activeSupportedABIs.joined(separator: ", "))")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
@@ -593,7 +596,7 @@ struct AddGitRepoSheet: View {
                         .font(.caption)
                         .foregroundStyle(.red)
                 } else if eval.ranked.isEmpty {
-                    Text("No compatible .apk assets found for \(state.activeSupportedABIs.joined(separator: ", ")).")
+                    Text("No compatible .apk assets found for \(state.device.activeSupportedABIs.joined(separator: ", ")).")
                         .font(.caption)
                         .foregroundStyle(.orange)
                 } else {
@@ -686,9 +689,10 @@ struct AddGitRepoSheet: View {
         defer { isInspecting = false }
 
         do {
-            let result = try await state.previewGitRepo(
+            let result = try await state.gitRepos.previewRepo(
                 input: repoInput,
                 includePrereleases: includePrereleases,
+                supportedABIs: state.device.activeSupportedABIs,
                 assetFilterRegex: assetFilterRegex.isEmpty ? nil : assetFilterRegex
             )
             preview = result
@@ -709,7 +713,7 @@ struct AddGitRepoSheet: View {
         guard let preview else { return }
         errorText = nil
         do {
-            try state.commitGitRepo(
+            try state.gitRepos.commitRepo(
                 from: preview,
                 displayName: displayName,
                 selectedAssetId: selectedAsset?.id,
@@ -717,6 +721,7 @@ struct AddGitRepoSheet: View {
                 includePrereleases: includePrereleases,
                 expectedCertFingerprint: expectedFingerprint
             )
+            state.selectedSection = .gitRepos
             dismiss()
         } catch let err as GitRepoOnboardingError {
             errorText = err.userFriendlyMessage

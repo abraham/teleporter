@@ -1,5 +1,6 @@
 import SwiftUI
 import TeleporterCore
+import TeleporterPresentation
 
 struct SourcesSettingsView: View {
     @Bindable var state: AppState
@@ -7,18 +8,20 @@ struct SourcesSettingsView: View {
     @LocalState private var showingAddFDroidRepo = false
 
     var body: some View {
+        @Bindable var device = state.device
+
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
                 GroupBox("F-Droid Repositories") {
                     VStack(alignment: .leading, spacing: 10) {
-                        ForEach(state.fdroidRepos) { repo in
+                        ForEach(state.fdroid.repos) { repo in
                             VStack(alignment: .leading, spacing: 4) {
                                 HStack {
                                     Toggle(
                                         repo.config.name,
                                         isOn: Binding(
                                             get: { repo.config.enabled },
-                                            set: { state.toggleFDroidRepo(id: repo.id, enabled: $0) }
+                                            set: { state.fdroid.toggleRepo(id: repo.id, enabled: $0) }
                                         )
                                     )
                                     .font(.headline)
@@ -33,7 +36,7 @@ struct SourcesSettingsView: View {
 
                                     if repo.id != AppState.officialFDroidRepo.id {
                                         Button("Remove", role: .destructive) {
-                                            state.deleteFDroidRepo(id: repo.id)
+                                            state.fdroid.deleteRepo(id: repo.id)
                                         }
                                         .controlSize(.small)
                                     }
@@ -52,9 +55,9 @@ struct SourcesSettingsView: View {
 
                         HStack {
                             Button("Sync All F-Droid Repositories") {
-                                Task { await state.syncFDroidRepos() }
+                                Task { await state.fdroid.syncRepos() }
                             }
-                            .disabled(state.isSyncingFDroid)
+                            .disabled(state.fdroid.isSyncing)
 
                             Button("Add F-Droid Repo…") {
                                 showingAddFDroidRepo = true
@@ -65,17 +68,17 @@ struct SourcesSettingsView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 .sheet(isPresented: $showingAddFDroidRepo) {
-                    AddFDroidRepoSheet(state: state)
+                    AddFDroidRepoSheet(fdroid: state.fdroid)
                 }
 
-                GroupBox("Ignored Packages (\(state.ignoredPackages.count))") {
+                GroupBox("Ignored Packages (\(state.updates.ignoredPackages.count))") {
                     VStack(alignment: .leading, spacing: 8) {
-                        if state.ignoredPackages.isEmpty {
+                        if state.updates.ignoredPackages.isEmpty {
                             Text("No apps are currently ignored from update checks.")
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                         } else {
-                            ForEach(state.ignoredPackages.sorted(), id: \.self) { pkg in
+                            ForEach(state.updates.ignoredPackages.sorted(), id: \.self) { pkg in
                                 HStack {
                                     VStack(alignment: .leading, spacing: 2) {
                                         Text(state.displayName(forPackage: pkg))
@@ -88,7 +91,7 @@ struct SourcesSettingsView: View {
                                     }
                                     Spacer()
                                     Button("Resume Updates") {
-                                        state.setIgnored(false, for: pkg)
+                                        state.updates.setIgnored(false, for: pkg)
                                     }
                                     .controlSize(.small)
                                 }
@@ -130,7 +133,7 @@ struct SourcesSettingsView: View {
                         Text("Teleporter Studio fetches and updates Teleporter Companion APKs directly from GitHub Releases.")
                             .font(.caption)
                             .foregroundStyle(.secondary)
-                        TextField("owner/repo (e.g. abraham/teleporter)", text: $state.companionRepoSlug)
+                        TextField("owner/repo (e.g. abraham/teleporter)", text: $device.companionRepoSlug)
                             .textFieldStyle(.roundedBorder)
                             .font(.caption.monospaced())
                     }
@@ -152,11 +155,11 @@ struct SourcesSettingsView: View {
                 GroupBox("ADB Binary (Homebrew)") {
                     VStack(alignment: .leading, spacing: 8) {
                         LabeledContent("Resolved Path") {
-                            Text(state.resolvedADBPath ?? "Not found")
+                            Text(device.resolvedADBPath ?? "Not found")
                                 .font(.caption.monospaced())
-                                .foregroundStyle(state.resolvedADBPath == nil ? .orange : .secondary)
+                                .foregroundStyle(device.resolvedADBPath == nil ? .orange : .secondary)
                         }
-                        TextField("Optional custom adb path override", text: $state.adbOverridePath)
+                        TextField("Optional custom adb path override", text: $device.adbOverridePath)
                             .textFieldStyle(.roundedBorder)
                             .font(.caption.monospaced())
                     }
@@ -174,6 +177,8 @@ struct PreferencesSettingsView: View {
     @LocalState private var githubTokenInput = ""
 
     var body: some View {
+        @Bindable var device = state.device
+
         Form {
             Section("GitHub Personal Access Token") {
                 Text("Stored securely in macOS Keychain. Raises GitHub API quota from 60 to 5,000 requests/hour and enables private repositories.")
@@ -198,7 +203,7 @@ struct PreferencesSettingsView: View {
             }
 
             Section("Teleporter Companion") {
-                TextField("GitHub Repo (owner/repo)", text: $state.companionRepoSlug)
+                TextField("GitHub Repo (owner/repo)", text: $device.companionRepoSlug)
                     .font(.body.monospaced())
                 Text("Teleporter Studio fetches and updates Teleporter Companion APKs directly from GitHub Releases.")
                     .font(.caption)
@@ -207,11 +212,11 @@ struct PreferencesSettingsView: View {
 
             Section("ADB Binary") {
                 LabeledContent("Resolved Path") {
-                    Text(state.resolvedADBPath ?? "Not found")
+                    Text(device.resolvedADBPath ?? "Not found")
                         .font(.caption.monospaced())
-                        .foregroundStyle(state.resolvedADBPath == nil ? .orange : .secondary)
+                        .foregroundStyle(device.resolvedADBPath == nil ? .orange : .secondary)
                 }
-                TextField("Custom adb path override", text: $state.adbOverridePath)
+                TextField("Custom adb path override", text: $device.adbOverridePath)
                     .font(.body.monospaced())
             }
 
@@ -228,7 +233,7 @@ struct PreferencesSettingsView: View {
 }
 
 private struct AddFDroidRepoSheet: View {
-    @Bindable var state: AppState
+    @Bindable var fdroid: FDroidCatalogStore
     @Environment(\.dismiss) private var dismiss
 
     @LocalState private var name = ""
@@ -260,7 +265,7 @@ private struct AddFDroidRepoSheet: View {
                     .keyboardShortcut(.cancelAction)
                 Button("Add Repository") {
                     do {
-                        try state.addFDroidRepo(name: name, url: url, fingerprint: fingerprint)
+                        try fdroid.addRepo(name: name, url: url, fingerprint: fingerprint)
                         dismiss()
                     } catch {
                         errorText = "\(error)"

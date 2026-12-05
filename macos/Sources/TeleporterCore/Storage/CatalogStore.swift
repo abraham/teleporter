@@ -929,6 +929,64 @@ public struct CatalogStore: Sendable {
         }
     }
 
+    // MARK: - Async Store Operations (off MainActor)
+
+    public func listFDroidReposAsync() async throws -> [StoredFDroidRepo] {
+        try await Task.detached(priority: .userInitiated) {
+            try self.listFDroidRepos()
+        }.value
+    }
+
+    public func fdroidSyncStateAsync(for repoId: String) async throws -> FDroidSyncState? {
+        try await Task.detached(priority: .userInitiated) {
+            try self.fdroidSyncState(for: repoId)
+        }.value
+    }
+
+    public func fdroidMatchesAsync(forPackages packageNames: [String]) async throws -> [String: InstalledFDroidMatch] {
+        try await Task.detached(priority: .userInitiated) {
+            try self.fdroidMatches(forPackages: packageNames)
+        }.value
+    }
+
+    public func versionsAsync(
+        forPackage packageName: String,
+        repoId: String? = nil
+    ) async throws -> [FDroidPackageVersion] {
+        try await Task.detached(priority: .userInitiated) {
+            try self.versions(forPackage: packageName, repoId: repoId)
+        }.value
+    }
+
+    public func listGitReleaseAppsAsync() async throws -> [StoredGitReleaseApp] {
+        try await Task.detached(priority: .userInitiated) {
+            try self.listGitReleaseApps()
+        }.value
+    }
+
+    public func gitReleaseAppAsync(id: String) async throws -> StoredGitReleaseApp? {
+        try await Task.detached(priority: .userInitiated) {
+            try self.gitReleaseApp(id: id)
+        }.value
+    }
+
+    public func updateGitReleaseCacheAsync(
+        id: String,
+        etag: String?,
+        releases: [GitRelease]?,
+        checkedAt: Date = Date()
+    ) async throws {
+        try await Task.detached(priority: .userInitiated) {
+            try self.updateGitReleaseCache(id: id, etag: etag, releases: releases, checkedAt: checkedAt)
+        }.value
+    }
+
+    public func listIgnoredPackagesAsync() async throws -> [String] {
+        try await Task.detached(priority: .userInitiated) {
+            try self.listIgnoredPackages()
+        }.value
+    }
+
     // MARK: - Helpers
 
     private static func setConfigUpdatedAt(_ isoTimestamp: String, in db: Database) throws {

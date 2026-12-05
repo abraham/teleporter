@@ -1,5 +1,6 @@
 import SwiftUI
 import TeleporterCore
+import TeleporterPresentation
 
 struct InstalledAppsView: View {
     @Bindable var state: AppState
@@ -7,7 +8,7 @@ struct InstalledAppsView: View {
     @LocalState private var showPlayStoreApps = false
 
     private var filteredPackages: [InstalledPackageInfo] {
-        let all = state.installedPackages.values.sorted { lhs, rhs in
+        let all = state.device.installedPackages.values.sorted { lhs, rhs in
             state.displayName(forPackage: lhs.packageName)
                 .localizedCaseInsensitiveCompare(state.displayName(forPackage: rhs.packageName)) == .orderedAscending
         }
@@ -36,8 +37,10 @@ struct InstalledAppsView: View {
     }
 
     var body: some View {
+        @Bindable var device = state.device
+
         Group {
-            if state.selectedDevice?.state.isReady != true {
+            if device.selectedDevice?.state.isReady != true {
                 ContentUnavailableView(
                     "No Authorized Device Connected",
                     systemImage: "iphone.slash",
@@ -50,7 +53,7 @@ struct InstalledAppsView: View {
                     description: Text("No matching third-party packages were returned by the connected device.")
                 )
             } else {
-                List(selection: $state.selectedInstalledPackageName) {
+                List(selection: $device.selectedInstalledPackageName) {
                     if !managedPackages.isEmpty {
                         Section("Managed Apps (\(managedPackages.count))") {
                             ForEach(managedPackages) { pkg in
@@ -58,12 +61,12 @@ struct InstalledAppsView: View {
                                     pkg: pkg,
                                     displayName: state.displayName(forPackage: pkg.packageName),
                                     source: state.resolvedSource(for: pkg),
-                                    isIgnored: state.ignoredPackages.contains(pkg.packageName),
+                                    isIgnored: state.updates.ignoredPackages.contains(pkg.packageName),
                                     onToggleIgnored: { ignored in
-                                        state.setIgnored(ignored, for: pkg.packageName)
+                                        state.updates.setIgnored(ignored, for: pkg.packageName)
                                     },
                                     onUninstall: {
-                                        state.pendingUninstallPackage = pkg.packageName
+                                        state.alerts.pendingUninstallPackage = pkg.packageName
                                     }
                                 )
                                 .tag(pkg.packageName)
@@ -78,12 +81,12 @@ struct InstalledAppsView: View {
                                     pkg: pkg,
                                     displayName: state.displayName(forPackage: pkg.packageName),
                                     source: state.resolvedSource(for: pkg),
-                                    isIgnored: state.ignoredPackages.contains(pkg.packageName),
+                                    isIgnored: state.updates.ignoredPackages.contains(pkg.packageName),
                                     onToggleIgnored: { ignored in
-                                        state.setIgnored(ignored, for: pkg.packageName)
+                                        state.updates.setIgnored(ignored, for: pkg.packageName)
                                     },
                                     onUninstall: {
-                                        state.pendingUninstallPackage = pkg.packageName
+                                        state.alerts.pendingUninstallPackage = pkg.packageName
                                     }
                                 )
                                 .tag(pkg.packageName)
@@ -102,12 +105,12 @@ struct InstalledAppsView: View {
                                         pkg: pkg,
                                         displayName: state.displayName(forPackage: pkg.packageName),
                                         source: state.resolvedSource(for: pkg),
-                                        isIgnored: state.ignoredPackages.contains(pkg.packageName),
+                                        isIgnored: state.updates.ignoredPackages.contains(pkg.packageName),
                                         onToggleIgnored: { ignored in
-                                            state.setIgnored(ignored, for: pkg.packageName)
+                                            state.updates.setIgnored(ignored, for: pkg.packageName)
                                         },
                                         onUninstall: {
-                                            state.pendingUninstallPackage = pkg.packageName
+                                            state.alerts.pendingUninstallPackage = pkg.packageName
                                         }
                                     )
                                     .tag(pkg.packageName)
@@ -123,11 +126,11 @@ struct InstalledAppsView: View {
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
                 Button {
-                    Task { await state.refreshSelectedDeviceDetails() }
+                    Task { await device.refreshSelectedDeviceDetails() }
                 } label: {
                     Label("Refresh Installed Apps", systemImage: "arrow.clockwise")
                 }
-                .disabled(state.selectedDevice?.state.isReady != true || state.isLoadingDevice)
+                .disabled(device.selectedDevice?.state.isReady != true || device.isLoadingDevice)
             }
         }
     }
@@ -136,7 +139,7 @@ struct InstalledAppsView: View {
 private struct InstalledPackageRowView: View {
     let pkg: InstalledPackageInfo
     let displayName: String
-    let source: AppState.InstalledAppSource
+    let source: InstalledAppSource
     let isIgnored: Bool
     let onToggleIgnored: (Bool) -> Void
     let onUninstall: () -> Void
@@ -219,12 +222,12 @@ struct InstalledAppDetailView: View {
     @Bindable var state: AppState
     let pkg: InstalledPackageInfo
 
-    private var source: AppState.InstalledAppSource {
+    private var source: InstalledAppSource {
         state.resolvedSource(for: pkg)
     }
 
     private var isIgnored: Bool {
-        state.ignoredPackages.contains(pkg.packageName)
+        state.updates.ignoredPackages.contains(pkg.packageName)
     }
 
     var body: some View {
@@ -274,9 +277,9 @@ struct InstalledAppDetailView: View {
                         }
 
                         Button("Uninstall", role: .destructive) {
-                            state.pendingUninstallPackage = pkg.packageName
+                            state.alerts.pendingUninstallPackage = pkg.packageName
                         }
-                        .disabled(state.selectedDevice?.state.isReady != true)
+                        .disabled(state.device.selectedDevice?.state.isReady != true)
                     }
                 }
 
@@ -287,7 +290,7 @@ struct InstalledAppDetailView: View {
                         "Ignore updates for this app",
                         isOn: Binding(
                             get: { isIgnored },
-                            set: { state.setIgnored($0, for: pkg.packageName) }
+                            set: { state.updates.setIgnored($0, for: pkg.packageName) }
                         )
                     )
                     .padding(6)
