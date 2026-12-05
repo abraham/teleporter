@@ -51,20 +51,20 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import studio.teleporter.companion.R
-import studio.teleporter.companion.data.db.GitReleaseAppEntity
-import studio.teleporter.companion.data.scanner.InstalledAppInfo
-import studio.teleporter.companion.domain.GitRepoValidationResult
-import studio.teleporter.companion.domain.SourceInputValidator
+import studio.teleporter.companion.domain.model.GitReleaseApp
+import studio.teleporter.companion.domain.model.InstalledApp
+import studio.teleporter.companion.domain.validation.GitRepoValidationResult
+import studio.teleporter.companion.domain.validation.SourceInputValidator
 import studio.teleporter.companion.ui.theme.TeleporterTheme
 
 @Composable
 fun MonitoredAppsScreen(
-    installedApps: List<InstalledAppInfo>,
-    gitApps: List<GitReleaseAppEntity>,
+    installedApps: List<InstalledApp>,
+    gitApps: List<GitReleaseApp>,
     ignoredPackages: Set<String>,
     onRefresh: () -> Unit,
     onToggleIgnored: (String, Boolean) -> Unit,
-    onLinkGitRepo: (InstalledAppInfo, String) -> String?,
+    onLinkGitRepo: (InstalledApp, String) -> String?,
     fdroidMatchedSources: Map<String, String> = emptyMap(),
 ) {
     val focusManager = LocalFocusManager.current
@@ -282,8 +282,8 @@ fun MonitoredAppsScreen(
 
 @Composable
 private fun MonitoredAppCard(
-    app: InstalledAppInfo,
-    linkedGit: GitReleaseAppEntity?,
+    app: InstalledApp,
+    linkedGit: GitReleaseApp?,
     matchedFDroidRepoName: String?,
     isIgnored: Boolean,
     onToggleIgnored: (Boolean) -> Unit,
@@ -382,7 +382,7 @@ private fun MonitoredAppCard(
 
 @Composable
 private fun LinkGitRepoDialog(
-    app: InstalledAppInfo,
+    app: InstalledApp,
     onDismiss: () -> Unit,
     onConfirm: (String) -> String?,
 ) {
@@ -455,12 +455,12 @@ private fun MonitoredAppsScreenPreview() {
     TeleporterTheme {
         MonitoredAppsScreen(
             installedApps = listOf(
-                InstalledAppInfo(
+                InstalledApp(
                     packageName = "org.example.notes",
                     appName = "Notes",
                     versionCode = 140,
                     versionName = "1.4.0",
-                    initiatingPackageName = InstalledAppInfo.SHELL_PACKAGE,
+                    initiatingPackageName = InstalledApp.SHELL_PACKAGE,
                 ),
             ),
             gitApps = emptyList(),

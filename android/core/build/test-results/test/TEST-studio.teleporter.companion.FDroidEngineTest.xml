@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="studio.teleporter.companion.FDroidEngineTest" tests="5" skipped="0" failures="0" errors="0" timestamp="2026-12-05T03:41:20.060Z" hostname="mac.lan" time="0.169">
+  <properties/>
+  <testcase name="streamingV2ParserFiltersStrictlyToInstalledPackagesAndVerifiesSha256" classname="studio.teleporter.companion.FDroidEngineTest" time="0.114"/>
+  <testcase name="incrementalDiffSyncRollbackProtectionAndNewAppResync" classname="studio.teleporter.companion.FDroidEngineTest" time="0.034"/>
+  <testcase name="jarVerifierValidatesSignedEntryJarAndRejectsWrongFingerprintOrTampering" classname="studio.teleporter.companion.FDroidEngineTest" time="0.01"/>
+  <testcase name="v2SyncRejectsTamperedIndexChecksum" classname="studio.teleporter.companion.FDroidEngineTest" time="0.006"/>
+  <testcase name="indexV1FallbackParsesFilteredInstalledPackagesAndEnforcesRollback" classname="studio.teleporter.companion.FDroidEngineTest" time="0.005"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>

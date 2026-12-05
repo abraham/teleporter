@@ -5,6 +5,7 @@ import java.time.Instant
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import studio.teleporter.companion.domain.model.NotificationHistory
 
 data class CompanionSettings(
     val checkIntervalHours: Long = DEFAULT_CHECK_INTERVAL_HOURS,
@@ -21,11 +22,6 @@ data class CompanionSettings(
         val SUPPORTED_INTERVALS_HOURS = listOf(12L, 24L, 48L)
     }
 }
-
-data class NotificationHistory(
-    val lastNotifiedDigest: String? = null,
-    val lastNotifiedEpochMillis: Long? = null,
-)
 
 class CompanionPreferences(context: Context) {
     private val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)

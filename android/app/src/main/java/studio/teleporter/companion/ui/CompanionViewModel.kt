@@ -18,26 +18,25 @@ import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import studio.teleporter.companion.AppContainer
-import studio.teleporter.companion.data.db.AvailableUpdateEntity
 import studio.teleporter.companion.data.db.CompanionSettings
-import studio.teleporter.companion.data.db.FDroidRepoEntity
-import studio.teleporter.companion.data.db.GitReleaseAppEntity
-import studio.teleporter.companion.data.gitreleases.KeystoreTokenStore
-import studio.teleporter.companion.data.gitreleases.TokenStore
 import studio.teleporter.companion.data.scanner.AdvancedProtectionStatus
-import studio.teleporter.companion.data.scanner.InstalledAppInfo
-import studio.teleporter.companion.domain.FDroidRepoValidationResult
-import studio.teleporter.companion.domain.GitRepoValidationResult
-import studio.teleporter.companion.domain.SourceInputValidator
 import studio.teleporter.companion.domain.SourceManagementCoordinator
+import studio.teleporter.companion.domain.model.AvailableUpdate
+import studio.teleporter.companion.domain.model.FDroidRepo
+import studio.teleporter.companion.domain.model.GitReleaseApp
+import studio.teleporter.companion.domain.model.InstalledApp
+import studio.teleporter.companion.domain.model.TokenStore
+import studio.teleporter.companion.domain.validation.FDroidRepoValidationResult
+import studio.teleporter.companion.domain.validation.GitRepoValidationResult
+import studio.teleporter.companion.domain.validation.SourceInputValidator
 
 data class CompanionUiState(
-    val updates: List<AvailableUpdateEntity> = emptyList(),
+    val updates: List<AvailableUpdate> = emptyList(),
     val isCheckingNow: Boolean = false,
-    val installedApps: List<InstalledAppInfo> = emptyList(),
+    val installedApps: List<InstalledApp> = emptyList(),
     val fdroidMatchedSources: Map<String, String> = emptyMap(),
-    val fdroidRepos: List<FDroidRepoEntity> = emptyList(),
-    val gitApps: List<GitReleaseAppEntity> = emptyList(),
+    val fdroidRepos: List<FDroidRepo> = emptyList(),
+    val gitApps: List<GitReleaseApp> = emptyList(),
     val ignoredPackages: Set<String> = emptySet(),
     val settings: CompanionSettings = CompanionSettings(),
     val advancedProtectionStatus: AdvancedProtectionStatus = AdvancedProtectionStatus.UNAVAILABLE,
@@ -48,25 +47,25 @@ data class CompanionUiState(
 sealed class CompanionUiEvent {
     data class ShowMessage(val message: String) : CompanionUiEvent()
     data class ShowUndoDeleteFDroidRepo(
-        val repo: FDroidRepoEntity,
-        val removedUpdates: List<AvailableUpdateEntity>,
+        val repo: FDroidRepo,
+        val removedUpdates: List<AvailableUpdate>,
     ) : CompanionUiEvent()
     data class ShowUndoDeleteGitApp(
-        val app: GitReleaseAppEntity,
-        val removedUpdates: List<AvailableUpdateEntity>,
+        val app: GitReleaseApp,
+        val removedUpdates: List<AvailableUpdate>,
     ) : CompanionUiEvent()
 }
 
 private data class SourcesSnapshot(
-    val installedApps: List<InstalledAppInfo>,
+    val installedApps: List<InstalledApp>,
     val fdroidMatchedSources: Map<String, String>,
-    val fdroidRepos: List<FDroidRepoEntity>,
-    val gitApps: List<GitReleaseAppEntity>,
+    val fdroidRepos: List<FDroidRepo>,
+    val gitApps: List<GitReleaseApp>,
     val ignoredPackages: Set<String>,
 )
 
 private data class StatusSnapshot(
-    val updates: List<AvailableUpdateEntity>,
+    val updates: List<AvailableUpdate>,
     val isCheckingNow: Boolean,
     val settings: CompanionSettings,
     val advancedProtectionStatus: AdvancedProtectionStatus,
@@ -74,12 +73,12 @@ private data class StatusSnapshot(
 )
 
 class CompanionViewModel(
-    availableUpdates: Flow<List<AvailableUpdateEntity>>,
+    availableUpdates: Flow<List<AvailableUpdate>>,
     isCheckingNow: Flow<Boolean>,
-    installedApps: Flow<List<InstalledAppInfo>>,
+    installedApps: Flow<List<InstalledApp>>,
     fdroidMatchedSources: Flow<Map<String, String>>,
-    fdroidRepos: Flow<List<FDroidRepoEntity>>,
-    gitApps: Flow<List<GitReleaseAppEntity>>,
+    fdroidRepos: Flow<List<FDroidRepo>>,
+    gitApps: Flow<List<GitReleaseApp>>,
     ignoredPackages: Flow<List<String>>,
     settings: Flow<CompanionSettings>,
     advancedProtectionStatus: Flow<AdvancedProtectionStatus>,
@@ -156,7 +155,7 @@ class CompanionViewModel(
 
     init {
         scope.launch(ioDispatcher) {
-            hasGitHubToken.value = !tokenStore.readToken(KeystoreTokenStore.ACCOUNT_GITHUB).isNullOrEmpty()
+            hasGitHubToken.value = !tokenStore.readToken(TokenStore.ACCOUNT_GITHUB).isNullOrEmpty()
         }
     }
 
@@ -180,7 +179,7 @@ class CompanionViewModel(
         }
     }
 
-    fun linkGitRepo(installed: InstalledAppInfo, input: String): String? {
+    fun linkGitRepo(installed: InstalledApp, input: String): String? {
         return when (val result = SourceInputValidator.validateGitRepo(repoInput = input, displayName = installed.appName)) {
             is GitRepoValidationResult.Invalid -> result.primaryError
             is GitRepoValidationResult.Valid -> {
@@ -210,7 +209,7 @@ class CompanionViewModel(
         }
     }
 
-    fun deleteFDroidRepo(repo: FDroidRepoEntity) {
+    fun deleteFDroidRepo(repo: FDroidRepo) {
         scope.launch(ioDispatcher) {
             val removedUpdates = sourceCoordinator.deleteFDroidRepo(repo)
             _events.send(CompanionUiEvent.ShowUndoDeleteFDroidRepo(repo, removedUpdates))
@@ -218,8 +217,8 @@ class CompanionViewModel(
     }
 
     fun undoDeleteFDroidRepo(
-        repo: FDroidRepoEntity,
-        removedUpdates: List<AvailableUpdateEntity>,
+        repo: FDroidRepo,
+        removedUpdates: List<AvailableUpdate>,
     ) {
         scope.launch(ioDispatcher) {
             sourceCoordinator.restoreFDroidRepo(repo, removedUpdates)
@@ -249,7 +248,7 @@ class CompanionViewModel(
         }
     }
 
-    fun deleteGitApp(app: GitReleaseAppEntity) {
+    fun deleteGitApp(app: GitReleaseApp) {
         scope.launch(ioDispatcher) {
             val removedUpdates = sourceCoordinator.deleteGitReleaseApp(app)
             _events.send(CompanionUiEvent.ShowUndoDeleteGitApp(app, removedUpdates))
@@ -257,8 +256,8 @@ class CompanionViewModel(
     }
 
     fun undoDeleteGitApp(
-        app: GitReleaseAppEntity,
-        removedUpdates: List<AvailableUpdateEntity>,
+        app: GitReleaseApp,
+        removedUpdates: List<AvailableUpdate>,
     ) {
         scope.launch(ioDispatcher) {
             sourceCoordinator.restoreGitReleaseApp(app, removedUpdates)
@@ -280,10 +279,10 @@ class CompanionViewModel(
     fun saveGitHubToken(token: String) {
         scope.launch(ioDispatcher) {
             val saved = runCatching {
-                tokenStore.saveToken(KeystoreTokenStore.ACCOUNT_GITHUB, token)
+                tokenStore.saveToken(TokenStore.ACCOUNT_GITHUB, token)
             }
             if (saved.isSuccess) {
-                hasGitHubToken.value = !tokenStore.readToken(KeystoreTokenStore.ACCOUNT_GITHUB).isNullOrEmpty()
+                hasGitHubToken.value = !tokenStore.readToken(TokenStore.ACCOUNT_GITHUB).isNullOrEmpty()
                 _events.send(CompanionUiEvent.ShowMessage("GitHub token saved"))
             } else {
                 _events.send(
@@ -297,7 +296,7 @@ class CompanionViewModel(
 
     fun clearGitHubToken() {
         scope.launch(ioDispatcher) {
-            tokenStore.deleteToken(KeystoreTokenStore.ACCOUNT_GITHUB)
+            tokenStore.deleteToken(TokenStore.ACCOUNT_GITHUB)
             hasGitHubToken.value = false
             _events.send(CompanionUiEvent.ShowMessage("GitHub token removed"))
         }

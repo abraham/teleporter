@@ -8,24 +8,25 @@ import okhttp3.OkHttpClient
 import studio.teleporter.companion.data.db.CompanionDatabase
 import studio.teleporter.companion.data.db.CompanionPreferences
 import studio.teleporter.companion.data.db.CompanionRepository
-import studio.teleporter.companion.data.fdroid.FDroidRepoChecker
-import studio.teleporter.companion.data.fdroid.OkHttpFDroidClient
-import studio.teleporter.companion.data.gitreleases.GitReleaseChecker
-import studio.teleporter.companion.data.gitreleases.KeystoreTokenStore
-import studio.teleporter.companion.data.gitreleases.OkHttpGitHttpClient
+import studio.teleporter.companion.data.network.OkHttpFDroidClient
+import studio.teleporter.companion.data.network.OkHttpGitHttpClient
 import studio.teleporter.companion.data.scanner.AdvancedProtectionMonitor
 import studio.teleporter.companion.data.scanner.AdvancedProtectionStatus
 import studio.teleporter.companion.data.scanner.PackageScanner
-import studio.teleporter.companion.domain.FDroidSourceMatcher
+import studio.teleporter.companion.data.security.KeystoreTokenStore
 import studio.teleporter.companion.domain.PackageReconciliationCoordinator
 import studio.teleporter.companion.domain.SourceManagementCoordinator
+import studio.teleporter.companion.domain.engine.FDroidSourceMatcher
+import studio.teleporter.companion.domain.engine.UpdateCheckEngine
+import studio.teleporter.companion.fdroid.FDroidRepoChecker
+import studio.teleporter.companion.fdroid.FDroidSnapshotStore
+import studio.teleporter.companion.fdroid.FileFDroidSnapshotStore
+import studio.teleporter.companion.gitreleases.GitReleaseChecker
 import studio.teleporter.companion.notifications.UpdateNotificationManager
 import studio.teleporter.companion.sync.SyncRequestHandler
 import studio.teleporter.companion.sync.SyncSocketServer
 import studio.teleporter.companion.ui.AppIconLoader
 import studio.teleporter.companion.ui.PackageManagerAppIconLoader
-import studio.teleporter.companion.worker.FDroidSnapshotCache
-import studio.teleporter.companion.worker.UpdateCheckEngine
 import studio.teleporter.companion.worker.UpdateWorkScheduler
 
 class AppContainer(context: Context) {
@@ -52,14 +53,15 @@ class AppContainer(context: Context) {
     val appIconLoader: AppIconLoader = PackageManagerAppIconLoader(appContext)
     val advancedProtectionMonitor: AdvancedProtectionMonitor = AdvancedProtectionMonitor(appContext)
     val notificationManager: UpdateNotificationManager = UpdateNotificationManager(appContext, preferences)
-    val snapshotCache: FDroidSnapshotCache = FDroidSnapshotCache(File(appContext.cacheDir, "fdroid"))
+    val snapshotStore: FDroidSnapshotStore = FileFDroidSnapshotStore(File(appContext.cacheDir, "fdroid"))
     val updateCheckEngine: UpdateCheckEngine = UpdateCheckEngine(
         fdroidChecker = FDroidRepoChecker(httpClient = OkHttpFDroidClient(client = httpClient)),
         gitChecker = GitReleaseChecker(
             httpClient = OkHttpGitHttpClient(client = httpClient),
             tokenStore = tokenStore,
+            userAgent = "TeleporterCompanion/${BuildConfig.VERSION_NAME}",
         ),
-        snapshotCache = snapshotCache,
+        snapshotStore = snapshotStore,
     )
     val packageReconciliationCoordinator: PackageReconciliationCoordinator = PackageReconciliationCoordinator(
         repository = repository,
@@ -70,7 +72,7 @@ class AppContainer(context: Context) {
                 fdroidRepos = repos,
                 installedApps = apps,
                 availableUpdates = updates,
-                readSnapshotJson = { repoId -> snapshotCache.read(repoId)?.filteredIndexV2Json },
+                readSnapshotJson = { repoId -> snapshotStore.read(repoId)?.filteredIndexV2Json },
             )
         },
         hasActiveNotificationHistory = { preferences.readNotificationHistory().lastNotifiedDigest != null },

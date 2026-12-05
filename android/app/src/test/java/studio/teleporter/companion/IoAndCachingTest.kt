@@ -17,14 +17,14 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import studio.teleporter.companion.data.db.AvailableUpdateEntity
-import studio.teleporter.companion.data.db.FDroidRepoEntity
-import studio.teleporter.companion.data.fdroid.FDroidCheckState
-import studio.teleporter.companion.data.fdroid.OkHttpFDroidClient
-import studio.teleporter.companion.data.scanner.InstalledAppInfo
-import studio.teleporter.companion.domain.FDroidSourceMatcher
+import studio.teleporter.companion.data.network.OkHttpFDroidClient
+import studio.teleporter.companion.domain.engine.FDroidSourceMatcher
+import studio.teleporter.companion.domain.model.AvailableUpdate
+import studio.teleporter.companion.domain.model.FDroidRepo
+import studio.teleporter.companion.domain.model.InstalledApp
+import studio.teleporter.companion.fdroid.FDroidCheckState
+import studio.teleporter.companion.fdroid.FileFDroidSnapshotStore
 import studio.teleporter.companion.ui.CachedAppIconLoader
-import studio.teleporter.companion.worker.FDroidSnapshotCache
 
 class IoAndCachingTest {
     private val json = Json { ignoreUnknownKeys = true }
@@ -91,7 +91,7 @@ class IoAndCachingTest {
     fun fdroidSnapshotCacheWritesAtomicallyWithoutLeavingTempFiles() {
         val tempDir = Files.createTempDirectory("teleporter-atomic-cache").toFile()
         try {
-            val cache = FDroidSnapshotCache(tempDir)
+            val cache = FileFDroidSnapshotStore(tempDir)
             assertNull(cache.read("missing"))
 
             val jsonV1 = json.parseToJsonElement("""{"repo":{"timestamp":100},"packages":{}}""").jsonObject
@@ -121,7 +121,7 @@ class IoAndCachingTest {
         val signerA = "A".repeat(64)
         val signerB = "B".repeat(64)
 
-        val highPriorityRepo = FDroidRepoEntity(
+        val highPriorityRepo = FDroidRepo(
             id = "repo-primary",
             name = "Primary",
             url = "https://primary.example/repo",
@@ -129,7 +129,7 @@ class IoAndCachingTest {
             enabled = true,
             priority = 0,
         )
-        val secondaryRepo = FDroidRepoEntity(
+        val secondaryRepo = FDroidRepo(
             id = "repo-secondary",
             name = "Secondary",
             url = "https://secondary.example/repo",
@@ -137,7 +137,7 @@ class IoAndCachingTest {
             enabled = true,
             priority = 1,
         )
-        val disabledRepo = FDroidRepoEntity(
+        val disabledRepo = FDroidRepo(
             id = "repo-disabled",
             name = "Disabled",
             url = "https://disabled.example/repo",
@@ -208,13 +208,13 @@ class IoAndCachingTest {
         )
 
         val installed = listOf(
-            InstalledAppInfo("org.example.shared", "Shared", 1, "1.0", signerSha256s = listOf(signerA)),
-            InstalledAppInfo("org.example.mismatch", "Mismatch", 1, "1.0", signerSha256s = listOf(signerA)),
-            InstalledAppInfo("org.example.disabled", "Disabled App", 1, "1.0", signerSha256s = listOf(signerA)),
-            InstalledAppInfo("org.example.v1", "V1 App", 1, "1.0", signerSha256s = listOf(signerA)),
+            InstalledApp("org.example.shared", "Shared", 1, "1.0", signerSha256s = listOf(signerA)),
+            InstalledApp("org.example.mismatch", "Mismatch", 1, "1.0", signerSha256s = listOf(signerA)),
+            InstalledApp("org.example.disabled", "Disabled App", 1, "1.0", signerSha256s = listOf(signerA)),
+            InstalledApp("org.example.v1", "V1 App", 1, "1.0", signerSha256s = listOf(signerA)),
         )
         val updates = listOf(
-            AvailableUpdateEntity(
+            AvailableUpdate(
                 packageName = "org.example.v1",
                 appName = "V1 App",
                 sourceId = "repo-secondary",
@@ -225,7 +225,7 @@ class IoAndCachingTest {
                 availableVersionCode = 2,
                 detectedAt = 100L,
             ),
-            AvailableUpdateEntity(
+            AvailableUpdate(
                 packageName = "org.example.disabled",
                 appName = "Disabled App",
                 sourceId = "repo-disabled",

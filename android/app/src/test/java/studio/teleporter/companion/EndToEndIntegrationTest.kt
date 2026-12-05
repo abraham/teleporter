@@ -18,19 +18,20 @@ import kotlinx.serialization.json.jsonPrimitive
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import studio.teleporter.companion.data.db.FDroidRepoEntity
-import studio.teleporter.companion.data.db.GitReleaseAppEntity
-import studio.teleporter.companion.data.db.NotificationHistory
-import studio.teleporter.companion.data.fdroid.FDroidRepoChecker
-import studio.teleporter.companion.data.fdroid.OkHttpFDroidClient
-import studio.teleporter.companion.data.gitreleases.GitReleaseChecker
-import studio.teleporter.companion.data.gitreleases.OkHttpGitHttpClient
-import studio.teleporter.companion.data.scanner.InstalledAppInfo
-import studio.teleporter.companion.notifications.NotificationDecision
-import studio.teleporter.companion.notifications.NotificationDeduplicator
-import studio.teleporter.companion.receiver.PendingUpdateReconciler
-import studio.teleporter.companion.worker.FDroidSnapshotCache
-import studio.teleporter.companion.worker.UpdateCheckEngine
+import studio.teleporter.companion.data.network.OkHttpFDroidClient
+import studio.teleporter.companion.data.network.OkHttpGitHttpClient
+import studio.teleporter.companion.domain.engine.NotificationDecision
+import studio.teleporter.companion.domain.engine.NotificationDeduplicator
+import studio.teleporter.companion.domain.engine.PendingUpdateReconciler
+import studio.teleporter.companion.domain.engine.UpdateCheckEngine
+import studio.teleporter.companion.domain.model.FDroidRepo
+import studio.teleporter.companion.domain.model.GitProvider
+import studio.teleporter.companion.domain.model.GitReleaseApp
+import studio.teleporter.companion.domain.model.InstalledApp
+import studio.teleporter.companion.domain.model.NotificationHistory
+import studio.teleporter.companion.fdroid.FDroidRepoChecker
+import studio.teleporter.companion.fdroid.FileFDroidSnapshotStore
+import studio.teleporter.companion.gitreleases.GitReleaseChecker
 
 private data class LocalHttpResponse(
     val statusCode: Int,
@@ -175,25 +176,25 @@ class EndToEndIntegrationTest {
         val tempDir = Files.createTempDirectory("teleporter-android-e2e").toFile()
         try {
             val baseUrl = server.baseUrl
-            val snapshotCache = FDroidSnapshotCache(tempDir)
+            val snapshotStore = FileFDroidSnapshotStore(tempDir)
             val engine = UpdateCheckEngine(
                 fdroidChecker = FDroidRepoChecker(OkHttpFDroidClient()),
                 gitChecker = GitReleaseChecker(
                     httpClient = OkHttpGitHttpClient(),
                     githubApiBaseUrl = baseUrl,
                 ),
-                snapshotCache = snapshotCache,
+                snapshotStore = snapshotStore,
             )
 
             val installedV1 = listOf(
-                InstalledAppInfo(
+                InstalledApp(
                     packageName = pkgName,
                     appName = "Fixture App",
                     versionCode = 1L,
                     versionName = "1.0.0",
                     signerSha256s = listOf(signerA),
                 ),
-                InstalledAppInfo(
+                InstalledApp(
                     packageName = "org.git.fixture",
                     appName = "Git Fixture",
                     versionCode = 1L,
@@ -202,7 +203,7 @@ class EndToEndIntegrationTest {
                 ),
             )
             val fdroidRepos = listOf(
-                FDroidRepoEntity(
+                FDroidRepo(
                     id = "fdroid-local",
                     name = "Local F-Droid",
                     url = "$baseUrl/fdroid/repo",
@@ -210,9 +211,9 @@ class EndToEndIntegrationTest {
                 ),
             )
             val gitApps = listOf(
-                GitReleaseAppEntity(
+                GitReleaseApp(
                     id = "gh-fixture",
-                    provider = "github",
+                    provider = GitProvider.GITHUB,
                     displayName = "Git Fixture",
                     repoUrl = "https://github.com/teleporter-studio/fixture-app",
                     owner = "teleporter-studio",

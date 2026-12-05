@@ -5,14 +5,15 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import studio.teleporter.companion.data.db.AvailableUpdateEntity
-import studio.teleporter.companion.data.db.GitReleaseAppEntity
-import studio.teleporter.companion.data.scanner.InstalledAppInfo
 import studio.teleporter.companion.data.scanner.PackageScanner
-import studio.teleporter.companion.data.scanner.SigningCertExtractor
-import studio.teleporter.companion.receiver.PackageChangeAction
-import studio.teleporter.companion.receiver.PackageChangeDecision
-import studio.teleporter.companion.receiver.PendingUpdateReconciler
+import studio.teleporter.companion.domain.crypto.SigningCertExtractor
+import studio.teleporter.companion.domain.engine.PackageChangeAction
+import studio.teleporter.companion.domain.engine.PackageChangeDecision
+import studio.teleporter.companion.domain.engine.PendingUpdateReconciler
+import studio.teleporter.companion.domain.model.AvailableUpdate
+import studio.teleporter.companion.domain.model.GitProvider
+import studio.teleporter.companion.domain.model.GitReleaseApp
+import studio.teleporter.companion.domain.model.InstalledApp
 
 class PackageScannerTest {
     @Test
@@ -38,7 +39,7 @@ class PackageScannerTest {
         val rotatedSig = "B".repeat(64)
         val otherSig = "C".repeat(64)
 
-        val app = InstalledAppInfo(
+        val app = InstalledApp(
             packageName = "studio.teleporter.fixtureapp",
             appName = "Fixture App",
             versionCode = 2,
@@ -75,7 +76,7 @@ class PackageScannerTest {
             PackageChangeDecision.classify(Intent.ACTION_PACKAGE_REPLACED, isReplacing = true),
         )
 
-        val fdroidPending = AvailableUpdateEntity(
+        val fdroidPending = AvailableUpdate(
             packageName = "org.example.app",
             appName = "Example",
             sourceId = "fdroid-official",
@@ -98,7 +99,7 @@ class PackageScannerTest {
     @Test
     fun pendingUpdateReconcilerClearsUpdatedUninstalledAndTagMatchedPackages() {
         val pending = listOf(
-            AvailableUpdateEntity(
+            AvailableUpdate(
                 packageName = "org.fdroid.updated",
                 appName = "FDroid Updated",
                 sourceId = "fdroid-official",
@@ -109,7 +110,7 @@ class PackageScannerTest {
                 availableVersionCode = 20,
                 detectedAt = 1000L,
             ),
-            AvailableUpdateEntity(
+            AvailableUpdate(
                 packageName = "org.fdroid.stillold",
                 appName = "FDroid Still Old",
                 sourceId = "fdroid-official",
@@ -120,7 +121,7 @@ class PackageScannerTest {
                 availableVersionCode = 20,
                 detectedAt = 1000L,
             ),
-            AvailableUpdateEntity(
+            AvailableUpdate(
                 packageName = "org.removed.app",
                 appName = "Removed App",
                 sourceId = "fdroid-official",
@@ -131,7 +132,7 @@ class PackageScannerTest {
                 availableVersionCode = 2,
                 detectedAt = 1000L,
             ),
-            AvailableUpdateEntity(
+            AvailableUpdate(
                 packageName = "org.git.bumped",
                 appName = "Git Bumped",
                 sourceId = "gh-bumped",
@@ -142,7 +143,7 @@ class PackageScannerTest {
                 availableVersionCode = null,
                 detectedAt = 1000L,
             ),
-            AvailableUpdateEntity(
+            AvailableUpdate(
                 packageName = "org.git.tagmatched",
                 appName = "Git Tag Matched",
                 sourceId = "gh-tag",
@@ -156,15 +157,15 @@ class PackageScannerTest {
         )
 
         val installed = listOf(
-            InstalledAppInfo("org.fdroid.updated", "FDroid Updated", 20L, "2.0"),
-            InstalledAppInfo("org.fdroid.stillold", "FDroid Still Old", 10L, "1.0"),
-            InstalledAppInfo("org.git.bumped", "Git Bumped", 101L, "1.1.0"),
-            InstalledAppInfo("org.git.tagmatched", "Git Tag Matched", 100L, "1.2.0"),
+            InstalledApp("org.fdroid.updated", "FDroid Updated", 20L, "2.0"),
+            InstalledApp("org.fdroid.stillold", "FDroid Still Old", 10L, "1.0"),
+            InstalledApp("org.git.bumped", "Git Bumped", 101L, "1.1.0"),
+            InstalledApp("org.git.tagmatched", "Git Tag Matched", 100L, "1.2.0"),
         )
         val gitApps = listOf(
-            GitReleaseAppEntity(
+            GitReleaseApp(
                 id = "gh-tag",
-                provider = "github",
+                provider = GitProvider.GITHUB,
                 displayName = "Git Tag Matched",
                 repoUrl = "https://github.com/o/tag",
                 owner = "o",

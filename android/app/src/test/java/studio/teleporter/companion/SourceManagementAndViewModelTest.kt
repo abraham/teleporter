@@ -14,20 +14,20 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import studio.teleporter.companion.data.db.AvailableUpdateEntity
 import studio.teleporter.companion.data.db.CompanionRepository
 import studio.teleporter.companion.data.db.CompanionSettings
-import studio.teleporter.companion.data.db.FDroidRepoEntity
-import studio.teleporter.companion.data.db.GitReleaseAppEntity
-import studio.teleporter.companion.data.gitreleases.GitRepoUrlParser
-import studio.teleporter.companion.data.gitreleases.KeystoreTokenStore
-import studio.teleporter.companion.data.gitreleases.TokenStore
 import studio.teleporter.companion.data.scanner.AdvancedProtectionStatus
-import studio.teleporter.companion.data.scanner.InstalledAppInfo
-import studio.teleporter.companion.domain.FDroidRepoValidationResult
-import studio.teleporter.companion.domain.GitRepoValidationResult
-import studio.teleporter.companion.domain.SourceInputValidator
 import studio.teleporter.companion.domain.SourceManagementCoordinator
+import studio.teleporter.companion.domain.model.AvailableUpdate
+import studio.teleporter.companion.domain.model.FDroidRepo
+import studio.teleporter.companion.domain.model.GitProvider
+import studio.teleporter.companion.domain.model.GitReleaseApp
+import studio.teleporter.companion.domain.model.InstalledApp
+import studio.teleporter.companion.domain.model.TokenStore
+import studio.teleporter.companion.domain.validation.FDroidRepoValidationResult
+import studio.teleporter.companion.domain.validation.GitRepoValidationResult
+import studio.teleporter.companion.domain.validation.SourceInputValidator
+import studio.teleporter.companion.gitreleases.GitRepoUrlParser
 import studio.teleporter.companion.ui.CompanionUiEvent
 import studio.teleporter.companion.ui.CompanionViewModel
 
@@ -150,14 +150,14 @@ class SourceManagementAndViewModelTest {
     fun coordinatorIgnoringAndUnignoringPackageAlwaysRefreshesNotifications() = runBlocking {
         val dao = InMemoryCompanionDao()
         val repository = CompanionRepository(dao)
-        dao.insertAvailableUpdates(
+        repository.insertAvailableUpdates(
             listOf(
                 sampleUpdate("org.example.one", "fdroid-official"),
                 sampleUpdate("org.example.two", "fdroid-official"),
             )
         )
 
-        val notifiedBatches = mutableListOf<List<AvailableUpdateEntity>>()
+        val notifiedBatches = mutableListOf<List<AvailableUpdate>>()
         val coordinator = SourceManagementCoordinator(
             repository = repository,
             refreshFDroidMatchedSources = {},
@@ -213,7 +213,7 @@ class SourceManagementAndViewModelTest {
         ) as GitRepoValidationResult.Valid).input
         val addedGit = coordinator.addGitRepo(gitInput)
         assertEquals("github-teleporter-studio-app", addedGit.id)
-        assertEquals("github", addedGit.provider)
+        assertEquals(GitProvider.GITHUB, addedGit.provider)
         assertEquals("Teleporter App", addedGit.displayName)
         assertEquals("arm64", addedGit.assetFilterRegex)
         assertTrue(addedGit.includePrereleases)
@@ -222,7 +222,7 @@ class SourceManagementAndViewModelTest {
         coordinator.setGitReleaseAppEnabled(addedGit.id, false)
         assertFalse(dao.getGitReleaseApps().single().enabled)
 
-        val installedWithSigner = InstalledAppInfo(
+        val installedWithSigner = InstalledApp(
             packageName = "org.example.signed",
             appName = "Signed App",
             versionCode = 42L,
@@ -245,23 +245,23 @@ class SourceManagementAndViewModelTest {
     fun coordinatorDeleteAndRestoreSourcePrunesAndRestoresUpdatesAndNotifications() = runBlocking {
         val dao = InMemoryCompanionDao()
         val repository = CompanionRepository(dao)
-        val repo = FDroidRepoEntity(
+        val repo = FDroidRepo(
             id = "fdroid-custom",
             name = "Custom Repo",
             url = "https://repo.example.org/fdroid/repo",
             fingerprintSha256 = "A".repeat(64),
         )
-        val gitApp = GitReleaseAppEntity(
+        val gitApp = GitReleaseApp(
             id = "github-o-r",
-            provider = "github",
+            provider = GitProvider.GITHUB,
             displayName = "Demo",
             repoUrl = "https://github.com/o/r",
             owner = "o",
             repo = "r",
         )
-        dao.upsertFDroidRepos(listOf(repo))
-        dao.upsertGitReleaseApps(listOf(gitApp))
-        dao.insertAvailableUpdates(
+        repository.upsertFDroidRepo(repo)
+        repository.upsertGitReleaseApp(gitApp)
+        repository.insertAvailableUpdates(
             listOf(
                 sampleUpdate("org.example.fdroid", repo.id),
                 sampleUpdate("org.example.git", gitApp.id),
@@ -305,18 +305,18 @@ class SourceManagementAndViewModelTest {
     fun viewModelCoordinatesStateValidationTokenAndUndoEvents() = runBlocking {
         val dao = InMemoryCompanionDao()
         val repository = CompanionRepository(dao)
-        val repo = FDroidRepoEntity(
+        val repo = FDroidRepo(
             id = "fdroid-custom",
             name = "IzzyOnDroid",
             url = "https://apt.izzysoft.de/fdroid/repo",
             fingerprintSha256 = "B".repeat(64),
         )
-        dao.upsertFDroidRepos(listOf(repo))
-        dao.insertAvailableUpdates(listOf(sampleUpdate("org.example.app", repo.id)))
+        repository.upsertFDroidRepo(repo)
+        repository.insertAvailableUpdates(listOf(sampleUpdate("org.example.app", repo.id)))
 
         val tokenStore = FakeTokenStore()
         val isCheckingFlow = MutableStateFlow(false)
-        val notified = mutableListOf<List<AvailableUpdateEntity>>()
+        val notified = mutableListOf<List<AvailableUpdate>>()
         var installedRefreshes = 0
         val coordinator = SourceManagementCoordinator(
             repository = repository,
@@ -332,7 +332,7 @@ class SourceManagementAndViewModelTest {
                 isCheckingNow = isCheckingFlow,
                 installedApps = MutableStateFlow(
                     listOf(
-                        InstalledAppInfo(
+                        InstalledApp(
                             packageName = "org.example.app",
                             appName = "Sample",
                             versionCode = 10,
@@ -365,24 +365,20 @@ class SourceManagementAndViewModelTest {
             assertEquals("v0.1.1 (101)", viewModel.uiState.value.companionVersionLabel)
             assertEquals(1, viewModel.uiState.value.updates.size)
 
-            // Reactive combined flow updates reflect in uiState.
             isCheckingFlow.value = true
             assertTrue(viewModel.uiState.value.isCheckingNow)
 
-            // Invalid and valid F-Droid repo additions.
             assertNotNull(viewModel.addFDroidRepo("Bad", "http://example.org", "short"))
             assertEquals(1, dao.getFDroidRepos().size)
             assertNull(viewModel.addFDroidRepo("Custom", "https://custom.example.org/repo", "D".repeat(64)))
             assertEquals(2, dao.getFDroidRepos().size)
 
-            // Toggle F-Droid repo enabled state.
             viewModel.toggleFDroidRepo("fdroid-fixed123", false)
             assertFalse(dao.getFDroidRepos().first { it.id == "fdroid-fixed123" }.enabled)
 
-            // Invalid and valid Git repo add & link.
             assertNotNull(viewModel.addGitRepo("https://gitlab.com/o/r", "", null, false))
             assertNull(viewModel.addGitRepo("owner/tracked", "Tracked", "arm64", true))
-            val trackedGit = dao.getGitReleaseApps().first { it.id == "github-owner-tracked" }
+            val trackedGit = repository.getGitReleaseApps().first { it.id == "github-owner-tracked" }
 
             viewModel.toggleGitApp(trackedGit.id, false)
             assertFalse(dao.getGitReleaseApps().first { it.id == trackedGit.id }.enabled)
@@ -395,7 +391,6 @@ class SourceManagementAndViewModelTest {
                 dao.getGitReleaseApps().first { it.id == "github-teleporter-studio-sample" }.pinnedPackageName,
             )
 
-            // Delete F-Droid repo emits Undo event, refreshes notifications, and Undo restores both repo and update.
             viewModel.deleteFDroidRepo(repo)
             val undoFDroidEvent = viewModel.events.first() as CompanionUiEvent.ShowUndoDeleteFDroidRepo
             assertEquals(repo.id, undoFDroidEvent.repo.id)
@@ -407,8 +402,7 @@ class SourceManagementAndViewModelTest {
             assertEquals(1, dao.getAvailableUpdates().size)
             assertEquals(1, notified.last().size)
 
-            // Delete Git app emits Undo event and Undo restores it + its updates.
-            dao.insertAvailableUpdates(listOf(sampleUpdate("org.example.gitpkg", trackedGit.id)))
+            repository.insertAvailableUpdates(listOf(sampleUpdate("org.example.gitpkg", trackedGit.id)))
             viewModel.deleteGitApp(trackedGit)
             val undoGitEvent = viewModel.events.first() as CompanionUiEvent.ShowUndoDeleteGitApp
             assertEquals(trackedGit.id, undoGitEvent.app.id)
@@ -418,21 +412,18 @@ class SourceManagementAndViewModelTest {
             assertTrue(dao.getGitReleaseApps().any { it.id == trackedGit.id })
             assertTrue(dao.getAvailableUpdates().any { it.packageName == "org.example.gitpkg" })
 
-            // Ignoring a package updates ignoredPackages set and refreshes notifications.
             val notifiedBeforeIgnore = notified.size
             viewModel.setPackageIgnored("org.example.app", true)
             assertTrue("org.example.app" in viewModel.uiState.value.ignoredPackages)
             assertEquals(notifiedBeforeIgnore + 1, notified.size)
             assertFalse(notified.last().any { it.packageName == "org.example.app" })
 
-            // Refresh installed apps invokes callback.
             viewModel.refreshInstalledApps()
             assertEquals(1, installedRefreshes)
 
-            // Token save success, blank save, clear, and save failure.
             viewModel.saveGitHubToken("  ghp_saved  ")
             assertTrue(viewModel.uiState.value.hasGitHubToken)
-            assertEquals("ghp_saved", tokenStore.readToken(KeystoreTokenStore.ACCOUNT_GITHUB))
+            assertEquals("ghp_saved", tokenStore.readToken(TokenStore.ACCOUNT_GITHUB))
             assertEquals("GitHub token saved", (viewModel.events.first() as CompanionUiEvent.ShowMessage).message)
 
             viewModel.clearGitHubToken()
@@ -451,7 +442,7 @@ class SourceManagementAndViewModelTest {
         }
     }
 
-    private fun sampleUpdate(packageName: String, sourceId: String) = AvailableUpdateEntity(
+    private fun sampleUpdate(packageName: String, sourceId: String) = AvailableUpdate(
         packageName = packageName,
         appName = packageName,
         sourceId = sourceId,

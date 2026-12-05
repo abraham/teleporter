@@ -51,12 +51,12 @@ import androidx.compose.ui.unit.dp
 import java.text.DateFormat
 import java.util.Date
 import studio.teleporter.companion.R
-import studio.teleporter.companion.data.db.AvailableUpdateEntity
+import studio.teleporter.companion.domain.model.AvailableUpdate
 import studio.teleporter.companion.ui.theme.TeleporterTheme
 
 @Composable
 fun UpdatesScreen(
-    updates: List<AvailableUpdateEntity>,
+    updates: List<AvailableUpdate>,
     lastCheckEpochMillis: Long?,
     lastCheckIssues: List<String>,
     isCheckingNow: Boolean,
@@ -217,7 +217,7 @@ fun UpdatesScreen(
 
 @Composable
 private fun UpdateItemCard(
-    item: AvailableUpdateEntity,
+    item: AvailableUpdate,
     onIgnore: () -> Unit,
 ) {
     var expanded by rememberSaveable(item.packageName) { mutableStateOf(false) }
@@ -342,7 +342,7 @@ private fun UpdatesScreenPreview() {
     TeleporterTheme {
         UpdatesScreen(
             updates = listOf(
-                AvailableUpdateEntity(
+                AvailableUpdate(
                     packageName = "org.example.notes",
                     appName = "Notes",
                     sourceId = "fdroid-official",

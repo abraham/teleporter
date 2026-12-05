@@ -9,13 +9,14 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import studio.teleporter.companion.data.db.AvailableUpdateEntity
 import studio.teleporter.companion.data.db.CompanionRepository
-import studio.teleporter.companion.data.db.FDroidSyncStateUpdate
-import studio.teleporter.companion.data.db.GitReleaseCacheUpdate
-import studio.teleporter.companion.data.scanner.InstalledAppInfo
 import studio.teleporter.companion.domain.PackageReconciliationCoordinator
-import studio.teleporter.companion.receiver.PackageChangeAction
+import studio.teleporter.companion.domain.engine.FDroidSyncUpdate
+import studio.teleporter.companion.domain.engine.GitCacheUpdate
+import studio.teleporter.companion.domain.engine.PackageChangeAction
+import studio.teleporter.companion.domain.model.AvailableUpdate
+import studio.teleporter.companion.domain.model.FDroidRepo
+import studio.teleporter.companion.domain.model.InstalledApp
 import studio.teleporter.companion.sync.FDroidRepoConfig
 import studio.teleporter.companion.sync.GitProviderKind
 import studio.teleporter.companion.sync.GitReleaseAppConfig
@@ -39,9 +40,9 @@ class SyncHandlerAndReconciliationTest {
         var macSyncCount = 0
         var reconcileCount = 0
         var matchedRefreshes = 0
-        val notifiedBatches = mutableListOf<List<AvailableUpdateEntity>>()
+        val notifiedBatches = mutableListOf<List<AvailableUpdate>>()
         val scannedApps = listOf(
-            InstalledAppInfo(
+            InstalledApp(
                 packageName = "org.example.app",
                 appName = "Sample App",
                 versionCode = 20L,
@@ -90,7 +91,7 @@ class SyncHandlerAndReconciliationTest {
         val incoming = SyncConfig(
             schemaVersion = 1,
             updatedAt = "2026-12-04T20:00:00Z",
-            fdroidRepos = listOf(CompanionRepository.OFFICIAL_FDROID_REPO),
+            fdroidRepos = listOf(FDroidRepoConfig.fromDomain(FDroidRepo.OFFICIAL_FDROID_REPO)),
             gitReleaseApps = listOf(
                 GitReleaseAppConfig(
                     id = "github-o-r",
@@ -136,7 +137,7 @@ class SyncHandlerAndReconciliationTest {
         var scanCount = 0
         var resolveCount = 0
         val currentApps = listOf(
-            InstalledAppInfo(
+            InstalledApp(
                 packageName = "org.example.notes",
                 appName = "Notes",
                 versionCode = 2L,
@@ -191,7 +192,7 @@ class SyncHandlerAndReconciliationTest {
         val repository = CompanionRepository(dao)
         repository.insertAvailableUpdates(
             listOf(
-                AvailableUpdateEntity(
+                AvailableUpdate(
                     packageName = "org.example.updated",
                     appName = "Updated",
                     sourceId = "fdroid-official",
@@ -206,7 +207,7 @@ class SyncHandlerAndReconciliationTest {
         )
 
         var installedApps = listOf(
-            InstalledAppInfo(
+            InstalledApp(
                 packageName = "org.example.updated",
                 appName = "Updated",
                 versionCode = 2L,
@@ -215,7 +216,7 @@ class SyncHandlerAndReconciliationTest {
         )
         var hasHistory = true
         var cancelCalls = 0
-        val notifiedBatches = mutableListOf<List<AvailableUpdateEntity>>()
+        val notifiedBatches = mutableListOf<List<AvailableUpdate>>()
 
         val coordinator = PackageReconciliationCoordinator(
             repository = repository,
@@ -246,7 +247,7 @@ class SyncHandlerAndReconciliationTest {
         // Package change broadcast clears matching pending update and updates installedApps + matched sources.
         repository.insertAvailableUpdates(
             listOf(
-                AvailableUpdateEntity(
+                AvailableUpdate(
                     packageName = "org.example.removed",
                     appName = "Removed",
                     sourceId = "fdroid-official",
@@ -315,9 +316,9 @@ class SyncHandlerAndReconciliationTest {
         assertEquals("2026-12-04T10:00:00Z", lastUpdatedAt)
 
         repository.applyUpdateCheckResult(
-            fdroidSyncUpdates = listOf(FDroidSyncStateUpdate("fdroid-a", 1_700_000_000_000L)),
+            fdroidSyncUpdates = listOf(FDroidSyncUpdate("fdroid-a", 1_700_000_000_000L)),
             gitCacheUpdates = listOf(
-                GitReleaseCacheUpdate(
+                GitCacheUpdate(
                     appId = "github-o-r",
                     etag = "\"etag-1\"",
                     releaseId = "42",
@@ -326,7 +327,7 @@ class SyncHandlerAndReconciliationTest {
                 ),
             ),
             availableUpdates = listOf(
-                AvailableUpdateEntity(
+                AvailableUpdate(
                     packageName = "org.example.app",
                     appName = "App",
                     sourceId = "fdroid-a",

@@ -2,9 +2,10 @@ package studio.teleporter.companion.data.db
 
 import androidx.room.Entity
 import androidx.room.PrimaryKey
-import studio.teleporter.companion.sync.FDroidRepoConfig
-import studio.teleporter.companion.sync.GitProviderKind
-import studio.teleporter.companion.sync.GitReleaseAppConfig
+import studio.teleporter.companion.domain.model.AvailableUpdate
+import studio.teleporter.companion.domain.model.FDroidRepo
+import studio.teleporter.companion.domain.model.GitProvider
+import studio.teleporter.companion.domain.model.GitReleaseApp
 
 @Entity(tableName = "fdroid_repos")
 data class FDroidRepoEntity(
@@ -17,28 +18,27 @@ data class FDroidRepoEntity(
     val lastTimestamp: Long? = null,
     val lastSyncedAt: Long? = null,
 ) {
-    fun toConfig(): FDroidRepoConfig = FDroidRepoConfig(
+    fun toDomain(): FDroidRepo = FDroidRepo(
         id = id,
         name = name,
         url = url,
         fingerprintSha256 = fingerprintSha256,
         enabled = enabled,
         priority = priority,
+        lastTimestamp = lastTimestamp,
+        lastSyncedAt = lastSyncedAt,
     )
 
     companion object {
-        fun fromConfig(
-            config: FDroidRepoConfig,
-            existing: FDroidRepoEntity? = null,
-        ): FDroidRepoEntity = FDroidRepoEntity(
-            id = config.id,
-            name = config.name,
-            url = config.url,
-            fingerprintSha256 = config.fingerprintSha256.uppercase(),
-            enabled = config.enabled,
-            priority = config.priority,
-            lastTimestamp = existing?.lastTimestamp,
-            lastSyncedAt = existing?.lastSyncedAt,
+        fun fromDomain(repo: FDroidRepo): FDroidRepoEntity = FDroidRepoEntity(
+            id = repo.id,
+            name = repo.name,
+            url = repo.url,
+            fingerprintSha256 = repo.fingerprintSha256.uppercase(),
+            enabled = repo.enabled,
+            priority = repo.priority,
+            lastTimestamp = repo.lastTimestamp,
+            lastSyncedAt = repo.lastSyncedAt,
         )
     }
 }
@@ -65,12 +65,12 @@ data class GitReleaseAppEntity(
     val latestReleaseNotes: String? = null,
     val lastCheckedAt: Long? = null,
 ) {
-    fun toConfig(): GitReleaseAppConfig = GitReleaseAppConfig(
+    fun toDomain(): GitReleaseApp = GitReleaseApp(
         id = id,
         provider = when (provider.lowercase()) {
-            "gitlab" -> GitProviderKind.GITLAB
-            "gitea" -> GitProviderKind.GITEA
-            else -> GitProviderKind.GITHUB
+            "gitlab" -> GitProvider.GITLAB
+            "gitea" -> GitProvider.GITEA
+            else -> GitProvider.GITHUB
         },
         displayName = displayName,
         repoUrl = repoUrl,
@@ -84,32 +84,34 @@ data class GitReleaseAppEntity(
         lastInstalledReleaseId = lastInstalledReleaseId,
         lastInstalledVersionCode = lastInstalledVersionCode,
         enabled = enabled,
+        etag = etag,
+        latestReleaseId = latestReleaseId,
+        latestReleaseTag = latestReleaseTag,
+        latestReleaseNotes = latestReleaseNotes,
+        lastCheckedAt = lastCheckedAt,
     )
 
     companion object {
-        fun fromConfig(
-            config: GitReleaseAppConfig,
-            existing: GitReleaseAppEntity? = null,
-        ): GitReleaseAppEntity = GitReleaseAppEntity(
-            id = config.id,
-            provider = config.provider.name.lowercase(),
-            displayName = config.displayName,
-            repoUrl = config.repoUrl,
-            owner = config.owner,
-            repo = config.repo,
-            assetFilterRegex = config.assetFilterRegex,
-            includePrereleases = config.includePrereleases,
-            pinnedPackageName = config.pinnedPackageName,
-            pinnedSignerSha256 = config.pinnedSignerSha256?.uppercase(),
-            lastInstalledTag = config.lastInstalledTag,
-            lastInstalledReleaseId = config.lastInstalledReleaseId,
-            lastInstalledVersionCode = config.lastInstalledVersionCode,
-            enabled = config.enabled,
-            etag = existing?.etag,
-            latestReleaseId = existing?.latestReleaseId,
-            latestReleaseTag = existing?.latestReleaseTag,
-            latestReleaseNotes = existing?.latestReleaseNotes,
-            lastCheckedAt = existing?.lastCheckedAt,
+        fun fromDomain(app: GitReleaseApp): GitReleaseAppEntity = GitReleaseAppEntity(
+            id = app.id,
+            provider = app.provider.name.lowercase(),
+            displayName = app.displayName,
+            repoUrl = app.repoUrl,
+            owner = app.owner,
+            repo = app.repo,
+            assetFilterRegex = app.assetFilterRegex,
+            includePrereleases = app.includePrereleases,
+            pinnedPackageName = app.pinnedPackageName,
+            pinnedSignerSha256 = app.pinnedSignerSha256?.uppercase(),
+            lastInstalledTag = app.lastInstalledTag,
+            lastInstalledReleaseId = app.lastInstalledReleaseId,
+            lastInstalledVersionCode = app.lastInstalledVersionCode,
+            enabled = app.enabled,
+            etag = app.etag,
+            latestReleaseId = app.latestReleaseId,
+            latestReleaseTag = app.latestReleaseTag,
+            latestReleaseNotes = app.latestReleaseNotes,
+            lastCheckedAt = app.lastCheckedAt,
         )
     }
 }
@@ -126,7 +128,35 @@ data class AvailableUpdateEntity(
     val availableVersionCode: Long? = null,
     val releaseNotes: String? = null,
     val detectedAt: Long,
-)
+) {
+    fun toDomain(): AvailableUpdate = AvailableUpdate(
+        packageName = packageName,
+        appName = appName,
+        sourceId = sourceId,
+        sourceLabel = sourceLabel,
+        installedVersionName = installedVersionName,
+        installedVersionCode = installedVersionCode,
+        availableVersionLabel = availableVersionLabel,
+        availableVersionCode = availableVersionCode,
+        releaseNotes = releaseNotes,
+        detectedAt = detectedAt,
+    )
+
+    companion object {
+        fun fromDomain(update: AvailableUpdate): AvailableUpdateEntity = AvailableUpdateEntity(
+            packageName = update.packageName,
+            appName = update.appName,
+            sourceId = update.sourceId,
+            sourceLabel = update.sourceLabel,
+            installedVersionName = update.installedVersionName,
+            installedVersionCode = update.installedVersionCode,
+            availableVersionLabel = update.availableVersionLabel,
+            availableVersionCode = update.availableVersionCode,
+            releaseNotes = update.releaseNotes,
+            detectedAt = update.detectedAt,
+        )
+    }
+}
 
 @Entity(tableName = "ignored_packages")
 data class IgnoredPackageEntity(

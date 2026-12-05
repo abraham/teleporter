@@ -15,8 +15,10 @@ import studio.teleporter.companion.data.db.AvailableUpdateEntity
 import studio.teleporter.companion.data.db.CompanionDao
 import studio.teleporter.companion.data.db.CompanionDatabase
 import studio.teleporter.companion.data.db.CompanionRepository
-import studio.teleporter.companion.data.db.FDroidSyncStateUpdate
-import studio.teleporter.companion.data.db.GitReleaseCacheUpdate
+import studio.teleporter.companion.domain.engine.FDroidSyncUpdate
+import studio.teleporter.companion.domain.engine.GitCacheUpdate
+import studio.teleporter.companion.domain.model.AvailableUpdate
+import studio.teleporter.companion.domain.model.FDroidRepo
 import studio.teleporter.companion.sync.FDroidRepoConfig
 import studio.teleporter.companion.sync.GitProviderKind
 import studio.teleporter.companion.sync.GitReleaseAppConfig
@@ -219,7 +221,7 @@ class CompanionRepositoryInstrumentedTest {
                 ),
             ),
         )
-        val updateA = AvailableUpdateEntity(
+        val updateA = AvailableUpdate(
             packageName = "org.example.a",
             appName = "App A",
             sourceId = "fdroid-a",
@@ -230,7 +232,7 @@ class CompanionRepositoryInstrumentedTest {
             availableVersionCode = 2,
             detectedAt = 1_700_000_000_000L,
         )
-        val updateB = AvailableUpdateEntity(
+        val updateB = AvailableUpdate(
             packageName = "org.example.b",
             appName = "App B",
             sourceId = "github-o-b",
@@ -266,7 +268,7 @@ class CompanionRepositoryInstrumentedTest {
             SyncConfig(
                 schemaVersion = 1,
                 updatedAt = "2026-12-04T12:00:00Z",
-                fdroidRepos = listOf(CompanionRepository.OFFICIAL_FDROID_REPO),
+                fdroidRepos = listOf(FDroidRepoConfig.fromDomain(FDroidRepo.OFFICIAL_FDROID_REPO)),
                 gitReleaseApps = listOf(
                     GitReleaseAppConfig(
                         id = "github-o-r",
@@ -280,7 +282,7 @@ class CompanionRepositoryInstrumentedTest {
             ),
         )
 
-        val update = AvailableUpdateEntity(
+        val update = AvailableUpdate(
             packageName = "org.example.app",
             appName = "App",
             sourceId = CompanionRepository.OFFICIAL_FDROID_REPO.id,
@@ -293,10 +295,10 @@ class CompanionRepositoryInstrumentedTest {
         )
         repository.applyUpdateCheckResult(
             fdroidSyncUpdates = listOf(
-                FDroidSyncStateUpdate(CompanionRepository.OFFICIAL_FDROID_REPO.id, 1_700_000_000_000L),
+                FDroidSyncUpdate(CompanionRepository.OFFICIAL_FDROID_REPO.id, 1_700_000_000_000L),
             ),
             gitCacheUpdates = listOf(
-                GitReleaseCacheUpdate(
+                GitCacheUpdate(
                     appId = "github-o-r",
                     etag = "\"etag-9\"",
                     releaseId = "99",

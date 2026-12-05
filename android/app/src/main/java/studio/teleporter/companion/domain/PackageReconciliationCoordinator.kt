@@ -5,13 +5,13 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
-import studio.teleporter.companion.data.db.AvailableUpdateEntity
 import studio.teleporter.companion.data.db.CompanionRepository
-import studio.teleporter.companion.data.db.FDroidRepoEntity
-import studio.teleporter.companion.data.scanner.InstalledAppInfo
-import studio.teleporter.companion.receiver.PackageChangeAction
-import studio.teleporter.companion.receiver.PackageChangeDecision
-import studio.teleporter.companion.receiver.PendingUpdateReconciler
+import studio.teleporter.companion.domain.engine.PackageChangeAction
+import studio.teleporter.companion.domain.engine.PackageChangeDecision
+import studio.teleporter.companion.domain.engine.PendingUpdateReconciler
+import studio.teleporter.companion.domain.model.AvailableUpdate
+import studio.teleporter.companion.domain.model.FDroidRepo
+import studio.teleporter.companion.domain.model.InstalledApp
 
 /**
  * Owns the in-memory snapshot of installed packages and matched F-Droid sources, and serializes
@@ -20,15 +20,15 @@ import studio.teleporter.companion.receiver.PendingUpdateReconciler
  */
 class PackageReconciliationCoordinator(
     private val repository: CompanionRepository,
-    private val scanInstalledApps: () -> List<InstalledAppInfo>,
-    private val inspectPackage: (String) -> InstalledAppInfo?,
+    private val scanInstalledApps: () -> List<InstalledApp>,
+    private val inspectPackage: (String) -> InstalledApp?,
     private val resolveFDroidMatchedRepos: (
-        List<FDroidRepoEntity>,
-        List<InstalledAppInfo>,
-        List<AvailableUpdateEntity>,
+        List<FDroidRepo>,
+        List<InstalledApp>,
+        List<AvailableUpdate>,
     ) -> Map<String, String>,
     private val hasActiveNotificationHistory: () -> Boolean,
-    private val refreshNotifications: (List<AvailableUpdateEntity>) -> Unit,
+    private val refreshNotifications: (List<AvailableUpdate>) -> Unit,
     private val cancelNotification: () -> Unit,
     private val onPackageChanged: (String) -> Unit = {},
     private val clockMillis: () -> Long = System::currentTimeMillis,
@@ -37,20 +37,20 @@ class PackageReconciliationCoordinator(
     private val reconcileMutex = Mutex()
     private var lastReconciledAtMillis: Long? = null
 
-    private val _installedApps = MutableStateFlow<List<InstalledAppInfo>>(emptyList())
-    val installedApps: StateFlow<List<InstalledAppInfo>> = _installedApps.asStateFlow()
+    private val _installedApps = MutableStateFlow<List<InstalledApp>>(emptyList())
+    val installedApps: StateFlow<List<InstalledApp>> = _installedApps.asStateFlow()
 
     private val _fdroidMatchedSources = MutableStateFlow<Map<String, String>>(emptyMap())
     val fdroidMatchedSources: StateFlow<Map<String, String>> = _fdroidMatchedSources.asStateFlow()
 
-    fun refreshInstalledApps(): List<InstalledAppInfo> {
+    fun refreshInstalledApps(): List<InstalledApp> {
         val scanned = scanInstalledApps()
         _installedApps.value = scanned
         return scanned
     }
 
     suspend fun refreshFDroidMatchedSources(
-        installedApps: List<InstalledAppInfo>? = null,
+        installedApps: List<InstalledApp>? = null,
     ): Map<String, String> {
         val repos = repository.getFDroidRepos()
         val updates = repository.getAvailableUpdates()
@@ -64,7 +64,7 @@ class PackageReconciliationCoordinator(
      * Coalesced startup / foreground-resume reconciliation: serializes concurrent callers and skips
      * a redundant scan when a reconciliation completed within [minRescanIntervalMillis].
      */
-    suspend fun reconcileAndRefreshIfStale(): List<InstalledAppInfo> = reconcileMutex.withLock {
+    suspend fun reconcileAndRefreshIfStale(): List<InstalledApp> = reconcileMutex.withLock {
         val now = clockMillis()
         val last = lastReconciledAtMillis
         val cached = _installedApps.value
@@ -83,8 +83,8 @@ class PackageReconciliationCoordinator(
      * installed or removed, and updates or cancels the active update notification.
      */
     suspend fun reconcilePendingUpdates(
-        scannedApps: List<InstalledAppInfo>? = null,
-    ): List<InstalledAppInfo> = reconcileMutex.withLock {
+        scannedApps: List<InstalledApp>? = null,
+    ): List<InstalledApp> = reconcileMutex.withLock {
         val apps = scannedApps ?: refreshInstalledApps()
         reconcilePendingUpdatesInternal(apps)
         lastReconciledAtMillis = clockMillis()
@@ -111,7 +111,7 @@ class PackageReconciliationCoordinator(
             lastReconciledAtMillis = clockMillis()
         }
 
-    private suspend fun reconcilePendingUpdatesInternal(apps: List<InstalledAppInfo>) {
+    private suspend fun reconcilePendingUpdatesInternal(apps: List<InstalledApp>) {
         val pending = repository.getAvailableUpdates()
         val gitApps = repository.getGitReleaseApps()
         val toClear = PendingUpdateReconciler.packagesToClear(

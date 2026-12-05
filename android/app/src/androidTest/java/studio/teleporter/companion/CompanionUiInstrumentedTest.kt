@@ -17,11 +17,12 @@ import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
-import studio.teleporter.companion.data.db.AvailableUpdateEntity
 import studio.teleporter.companion.data.db.CompanionSettings
-import studio.teleporter.companion.data.db.GitReleaseAppEntity
 import studio.teleporter.companion.data.scanner.AdvancedProtectionStatus
-import studio.teleporter.companion.data.scanner.InstalledAppInfo
+import studio.teleporter.companion.domain.model.AvailableUpdate
+import studio.teleporter.companion.domain.model.GitProvider
+import studio.teleporter.companion.domain.model.GitReleaseApp
+import studio.teleporter.companion.domain.model.InstalledApp
 import studio.teleporter.companion.ui.MonitoredAppsScreen
 import studio.teleporter.companion.ui.SettingsScreen
 import studio.teleporter.companion.ui.SourcesScreen
@@ -37,7 +38,7 @@ class CompanionUiInstrumentedTest {
     fun updatesScreenShowsNonClickableSourceBadgeAndDismissibleIssues() {
         var dismissedIssues = false
         var checkClicked = false
-        val update = AvailableUpdateEntity(
+        val update = AvailableUpdate(
             packageName = "org.example.notes",
             appName = "Notes",
             sourceId = "fdroid-official",
@@ -81,9 +82,9 @@ class CompanionUiInstrumentedTest {
         var addedCalled = false
         var addedFDroidUrl: String? = null
         var deletedId: String? = null
-        val trackedApp = GitReleaseAppEntity(
+        val trackedApp = GitReleaseApp(
             id = "github-o-r",
-            provider = "github",
+            provider = GitProvider.GITHUB,
             displayName = "Demo App",
             repoUrl = "https://github.com/o/r",
             owner = "o",
@@ -184,19 +185,19 @@ class CompanionUiInstrumentedTest {
 
     @Test
     fun monitoredAppsScreenShowsFDroidBadgeAndCollapsibleUnmatchedSideloaded() {
-        val fdroidApp = InstalledAppInfo(
+        val fdroidApp = InstalledApp(
             packageName = "org.fdroid.calc",
             appName = "OpenCalc",
             versionCode = 53L,
             versionName = "3.2.0",
-            initiatingPackageName = InstalledAppInfo.SHELL_PACKAGE,
+            initiatingPackageName = InstalledApp.SHELL_PACKAGE,
         )
-        val unmatchedApp = InstalledAppInfo(
+        val unmatchedApp = InstalledApp(
             packageName = "org.custom.unmatched",
             appName = "Unmatched Tool",
             versionCode = 1L,
             versionName = "1.0.0",
-            initiatingPackageName = InstalledAppInfo.SHELL_PACKAGE,
+            initiatingPackageName = InstalledApp.SHELL_PACKAGE,
         )
 
         composeRule.setContent {

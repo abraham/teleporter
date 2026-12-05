@@ -51,24 +51,24 @@ import androidx.compose.ui.unit.dp
 import java.text.DateFormat
 import java.util.Date
 import studio.teleporter.companion.R
-import studio.teleporter.companion.data.db.CompanionRepository
-import studio.teleporter.companion.data.db.FDroidRepoEntity
-import studio.teleporter.companion.data.db.GitReleaseAppEntity
-import studio.teleporter.companion.domain.FDroidRepoValidationResult
-import studio.teleporter.companion.domain.GitRepoValidationResult
-import studio.teleporter.companion.domain.SourceInputValidator
+import studio.teleporter.companion.domain.model.FDroidRepo
+import studio.teleporter.companion.domain.model.GitProvider
+import studio.teleporter.companion.domain.model.GitReleaseApp
+import studio.teleporter.companion.domain.validation.FDroidRepoValidationResult
+import studio.teleporter.companion.domain.validation.GitRepoValidationResult
+import studio.teleporter.companion.domain.validation.SourceInputValidator
 import studio.teleporter.companion.ui.theme.TeleporterTheme
 
 @Composable
 fun SourcesScreen(
-    fdroidRepos: List<FDroidRepoEntity>,
-    gitApps: List<GitReleaseAppEntity>,
+    fdroidRepos: List<FDroidRepo>,
+    gitApps: List<GitReleaseApp>,
     onToggleFDroidRepo: (String, Boolean) -> Unit,
     onToggleGitApp: (String, Boolean) -> Unit,
-    onDeleteGitApp: (GitReleaseAppEntity) -> Unit,
+    onDeleteGitApp: (GitReleaseApp) -> Unit,
     onAddGitRepo: (input: String, displayName: String, regex: String?, includePrereleases: Boolean) -> String?,
     onAddFDroidRepo: (name: String, url: String, fingerprintSha256: String) -> String? = { _, _, _ -> null },
-    onDeleteFDroidRepo: (FDroidRepoEntity) -> Unit = {},
+    onDeleteFDroidRepo: (FDroidRepo) -> Unit = {},
 ) {
     val dateFormat = remember { DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT) }
     var showingAddDialog by rememberSaveable { mutableStateOf(false) }
@@ -141,7 +141,7 @@ fun SourcesScreen(
                                 onCheckedChange = null,
                             )
                         }
-                        if (repo.id != CompanionRepository.OFFICIAL_FDROID_REPO.id) {
+                        if (repo.id != FDroidRepo.OFFICIAL_FDROID_REPO.id) {
                             IconButton(onClick = { pendingDeleteFDroidId = repo.id }) {
                                 Icon(Icons.Filled.Delete, contentDescription = "Remove ${repo.name}")
                             }
@@ -217,7 +217,7 @@ fun SourcesScreen(
                                 Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
                                     Text(app.displayName, style = MaterialTheme.typography.titleSmall)
                                     Text(
-                                        text = "${app.owner}/${app.repo} • ${app.provider}",
+                                        text = "${app.owner}/${app.repo} • ${app.provider.name.lowercase()}",
                                         style = MaterialTheme.typography.bodySmall,
                                         fontFamily = FontFamily.Monospace,
                                     )
@@ -596,7 +596,7 @@ private fun SourcesScreenPreview() {
     TeleporterTheme {
         SourcesScreen(
             fdroidRepos = listOf(
-                FDroidRepoEntity(
+                FDroidRepo(
                     id = "fdroid-official",
                     name = "F-Droid",
                     url = "https://f-droid.org/repo",
@@ -605,9 +605,9 @@ private fun SourcesScreenPreview() {
                 ),
             ),
             gitApps = listOf(
-                GitReleaseAppEntity(
+                GitReleaseApp(
                     id = "github-example-app",
-                    provider = "github",
+                    provider = GitProvider.GITHUB,
                     displayName = "Example App",
                     repoUrl = "https://github.com/example/app",
                     owner = "example",

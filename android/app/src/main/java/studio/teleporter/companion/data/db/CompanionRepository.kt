@@ -2,22 +2,15 @@ package studio.teleporter.companion.data.db
 
 import java.time.Instant
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
+import studio.teleporter.companion.domain.engine.FDroidSyncUpdate
+import studio.teleporter.companion.domain.engine.GitCacheUpdate
+import studio.teleporter.companion.domain.model.AvailableUpdate
+import studio.teleporter.companion.domain.model.FDroidRepo
+import studio.teleporter.companion.domain.model.GitReleaseApp
 import studio.teleporter.companion.sync.FDroidRepoConfig
+import studio.teleporter.companion.sync.GitReleaseAppConfig
 import studio.teleporter.companion.sync.SyncConfig
-
-data class FDroidSyncStateUpdate(
-    val repoId: String,
-    val timestamp: Long,
-)
-
-data class GitReleaseCacheUpdate(
-    val appId: String,
-    val etag: String?,
-    val releaseId: String?,
-    val releaseTag: String?,
-    val releaseNotes: String?,
-    val clearCachedRelease: Boolean = false,
-)
 
 class CompanionRepository(
     private val dao: CompanionDao,
@@ -25,14 +18,14 @@ class CompanionRepository(
     private val recordConfigUpdatedAt: (String) -> Unit = {},
     private val inTransaction: suspend (suspend () -> Unit) -> Unit = { it() },
 ) {
-    val fdroidRepos: Flow<List<FDroidRepoEntity>> = dao.observeFDroidRepos()
-    val gitReleaseApps: Flow<List<GitReleaseAppEntity>> = dao.observeGitReleaseApps()
-    val availableUpdates: Flow<List<AvailableUpdateEntity>> = dao.observeAvailableUpdates()
+    val fdroidRepos: Flow<List<FDroidRepo>> = dao.observeFDroidRepos().map { list -> list.map(FDroidRepoEntity::toDomain) }
+    val gitReleaseApps: Flow<List<GitReleaseApp>> = dao.observeGitReleaseApps().map { list -> list.map(GitReleaseAppEntity::toDomain) }
+    val availableUpdates: Flow<List<AvailableUpdate>> = dao.observeAvailableUpdates().map { list -> list.map(AvailableUpdateEntity::toDomain) }
     val ignoredPackages: Flow<List<String>> = dao.observeIgnoredPackages()
 
     suspend fun seedDefaultsIfEmpty() {
         if (dao.getFDroidRepos().isEmpty()) {
-            dao.upsertFDroidRepos(listOf(FDroidRepoEntity.fromConfig(OFFICIAL_FDROID_REPO)))
+            dao.upsertFDroidRepos(listOf(FDroidRepoEntity.fromDomain(FDroidRepo.OFFICIAL_FDROID_REPO)))
         }
     }
 
@@ -42,8 +35,8 @@ class CompanionRepository(
         recordConfigUpdatedAt(Instant.now().toString())
     }
 
-    suspend fun upsertFDroidRepo(repo: FDroidRepoEntity) {
-        dao.upsertFDroidRepos(listOf(repo))
+    suspend fun upsertFDroidRepo(repo: FDroidRepo) {
+        dao.upsertFDroidRepos(listOf(FDroidRepoEntity.fromDomain(repo)))
         recordConfigUpdatedAt(Instant.now().toString())
     }
 
@@ -55,8 +48,8 @@ class CompanionRepository(
         recordConfigUpdatedAt(Instant.now().toString())
     }
 
-    suspend fun upsertGitReleaseApp(app: GitReleaseAppEntity) {
-        dao.upsertGitReleaseApps(listOf(app))
+    suspend fun upsertGitReleaseApp(app: GitReleaseApp) {
+        dao.upsertGitReleaseApps(listOf(GitReleaseAppEntity.fromDomain(app)))
         recordConfigUpdatedAt(Instant.now().toString())
     }
 
@@ -74,20 +67,20 @@ class CompanionRepository(
         recordConfigUpdatedAt(Instant.now().toString())
     }
 
-    suspend fun getFDroidRepos(): List<FDroidRepoEntity> = dao.getFDroidRepos()
+    suspend fun getFDroidRepos(): List<FDroidRepo> = dao.getFDroidRepos().map(FDroidRepoEntity::toDomain)
 
-    suspend fun getGitReleaseApps(): List<GitReleaseAppEntity> = dao.getGitReleaseApps()
+    suspend fun getGitReleaseApps(): List<GitReleaseApp> = dao.getGitReleaseApps().map(GitReleaseAppEntity::toDomain)
 
-    suspend fun getAvailableUpdates(): List<AvailableUpdateEntity> = dao.getAvailableUpdates()
+    suspend fun getAvailableUpdates(): List<AvailableUpdate> = dao.getAvailableUpdates().map(AvailableUpdateEntity::toDomain)
 
     suspend fun getIgnoredPackages(): List<String> = dao.getIgnoredPackages()
 
     suspend fun getPinnedSources(): Map<String, String> =
         dao.getPinnedSources().associate { it.packageName to it.sourceId }
 
-    suspend fun insertAvailableUpdates(updates: List<AvailableUpdateEntity>) {
+    suspend fun insertAvailableUpdates(updates: List<AvailableUpdate>) {
         if (updates.isNotEmpty()) {
-            dao.insertAvailableUpdates(updates)
+            dao.insertAvailableUpdates(updates.map(AvailableUpdateEntity::fromDomain))
         }
     }
 
@@ -108,9 +101,9 @@ class CompanionRepository(
     }
 
     suspend fun applyUpdateCheckResult(
-        fdroidSyncUpdates: List<FDroidSyncStateUpdate>,
-        gitCacheUpdates: List<GitReleaseCacheUpdate>,
-        availableUpdates: List<AvailableUpdateEntity>,
+        fdroidSyncUpdates: List<FDroidSyncUpdate>,
+        gitCacheUpdates: List<GitCacheUpdate>,
+        availableUpdates: List<AvailableUpdate>,
         checkedAt: Long,
     ) {
         inTransaction {
@@ -128,13 +121,13 @@ class CompanionRepository(
                     checkedAt = checkedAt,
                 )
             }
-            dao.replaceAvailableUpdates(availableUpdates)
+            dao.replaceAvailableUpdates(availableUpdates.map(AvailableUpdateEntity::fromDomain))
         }
     }
 
     suspend fun exportSyncConfig(updatedAt: String? = null): SyncConfig {
-        val repos = dao.getFDroidRepos().map { it.toConfig() }
-        val gitApps = dao.getGitReleaseApps().map { it.toConfig() }
+        val repos = dao.getFDroidRepos().map { FDroidRepoConfig.fromDomain(it.toDomain()) }
+        val gitApps = dao.getGitReleaseApps().map { GitReleaseAppConfig.fromDomain(it.toDomain()) }
         val ignored = dao.getIgnoredPackages()
         val pinned = dao.getPinnedSources().associate { it.packageName to it.sourceId }
         val resolvedUpdatedAt = updatedAt ?: readConfigUpdatedAt() ?: EPOCH_TIMESTAMP
@@ -150,7 +143,7 @@ class CompanionRepository(
 
     suspend fun importSyncConfig(config: SyncConfig) {
         inTransaction {
-            val existingRepos = dao.getFDroidRepos().associateBy { it.id }
+            val existingRepos = dao.getFDroidRepos().associate { it.id to it.toDomain() }
             val incomingRepoIds = config.fdroidRepos.map { it.id }.toSet()
             for (oldId in existingRepos.keys) {
                 if (oldId !in incomingRepoIds) {
@@ -158,10 +151,10 @@ class CompanionRepository(
                 }
             }
             dao.upsertFDroidRepos(
-                config.fdroidRepos.map { FDroidRepoEntity.fromConfig(it, existingRepos[it.id]) }
+                config.fdroidRepos.map { FDroidRepoEntity.fromDomain(it.toDomain(existingRepos[it.id])) }
             )
 
-            val existingGit = dao.getGitReleaseApps().associateBy { it.id }
+            val existingGit = dao.getGitReleaseApps().associate { it.id to it.toDomain() }
             val incomingGitIds = config.gitReleaseApps.map { it.id }.toSet()
             for (oldId in existingGit.keys) {
                 if (oldId !in incomingGitIds) {
@@ -169,7 +162,7 @@ class CompanionRepository(
                 }
             }
             dao.upsertGitReleaseApps(
-                config.gitReleaseApps.map { GitReleaseAppEntity.fromConfig(it, existingGit[it.id]) }
+                config.gitReleaseApps.map { GitReleaseAppEntity.fromDomain(it.toDomain(existingGit[it.id])) }
             )
 
             dao.clearIgnoredPackages()
@@ -191,14 +184,6 @@ class CompanionRepository(
 
     companion object {
         const val EPOCH_TIMESTAMP = "1970-01-01T00:00:00Z"
-
-        val OFFICIAL_FDROID_REPO = FDroidRepoConfig(
-            id = "fdroid-official",
-            name = "F-Droid",
-            url = "https://f-droid.org/repo",
-            fingerprintSha256 = "43238D512C1E5EB2D6569F4A3AFBF5523418B82E0A3ED1552770ABB9A9C9CCAB",
-            enabled = true,
-            priority = 0,
-        )
+        val OFFICIAL_FDROID_REPO: FDroidRepo = FDroidRepo.OFFICIAL_FDROID_REPO
     }
 }

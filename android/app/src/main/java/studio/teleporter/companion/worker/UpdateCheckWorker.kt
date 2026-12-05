@@ -5,8 +5,6 @@ import android.os.Build
 import androidx.work.CoroutineWorker
 import androidx.work.WorkerParameters
 import studio.teleporter.companion.TeleporterApplication
-import studio.teleporter.companion.data.db.FDroidSyncStateUpdate
-import studio.teleporter.companion.data.db.GitReleaseCacheUpdate
 
 /**
  * Daily background update checker scheduled via WorkManager.
@@ -51,19 +49,8 @@ class UpdateCheckWorker(
         }
 
         repository.applyUpdateCheckResult(
-            fdroidSyncUpdates = outcome.fdroidSyncUpdates.map {
-                FDroidSyncStateUpdate(repoId = it.repoId, timestamp = it.timestamp)
-            },
-            gitCacheUpdates = outcome.gitCacheUpdates.map {
-                GitReleaseCacheUpdate(
-                    appId = it.appId,
-                    etag = it.etag,
-                    releaseId = it.releaseId,
-                    releaseTag = it.releaseTag,
-                    releaseNotes = it.releaseNotes,
-                    clearCachedRelease = it.clearCachedRelease,
-                )
-            },
+            fdroidSyncUpdates = outcome.fdroidSyncUpdates,
+            gitCacheUpdates = outcome.gitCacheUpdates,
             availableUpdates = outcome.availableUpdates,
             checkedAt = now,
         )

@@ -1,9 +1,9 @@
 package studio.teleporter.companion.sync
 
 import kotlinx.coroutines.CancellationException
-import studio.teleporter.companion.data.db.AvailableUpdateEntity
 import studio.teleporter.companion.data.db.CompanionRepository
-import studio.teleporter.companion.data.scanner.InstalledAppInfo
+import studio.teleporter.companion.domain.model.AvailableUpdate
+import studio.teleporter.companion.domain.model.InstalledApp
 
 /**
  * Pure suspend sync RPC dispatcher shared by `SyncContentProvider` (Binder) and `SyncSocketServer`
@@ -14,9 +14,9 @@ class SyncRequestHandler(
     private val repository: CompanionRepository,
     private val readCompanionVersionCode: () -> Long,
     private val isAdvancedProtectionEnabled: () -> Boolean,
-    private val reconcileAndRefreshInstalledApps: suspend () -> List<InstalledAppInfo>,
+    private val reconcileAndRefreshInstalledApps: suspend () -> List<InstalledApp>,
     private val refreshFDroidMatchedSources: suspend () -> Unit = {},
-    private val refreshNotifications: (List<AvailableUpdateEntity>) -> Unit,
+    private val refreshNotifications: (List<AvailableUpdate>) -> Unit,
     private val recordLastMacSync: () -> Unit,
 ) {
     suspend fun handle(request: SyncSocketRequest): SyncSocketResponse = when (request.method) {

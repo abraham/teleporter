@@ -1,11 +1,13 @@
 package studio.teleporter.companion.domain
 
 import java.util.UUID
-import studio.teleporter.companion.data.db.AvailableUpdateEntity
 import studio.teleporter.companion.data.db.CompanionRepository
-import studio.teleporter.companion.data.db.FDroidRepoEntity
-import studio.teleporter.companion.data.db.GitReleaseAppEntity
-import studio.teleporter.companion.data.scanner.InstalledAppInfo
+import studio.teleporter.companion.domain.model.AvailableUpdate
+import studio.teleporter.companion.domain.model.FDroidRepo
+import studio.teleporter.companion.domain.model.GitReleaseApp
+import studio.teleporter.companion.domain.model.InstalledApp
+import studio.teleporter.companion.domain.validation.ValidatedFDroidRepoInput
+import studio.teleporter.companion.domain.validation.ValidatedGitRepoInput
 
 /**
  * Coordinates user-initiated mutations to tracked sources and ignored packages so persistence,
@@ -14,7 +16,7 @@ import studio.teleporter.companion.data.scanner.InstalledAppInfo
 class SourceManagementCoordinator(
     private val repository: CompanionRepository,
     private val refreshFDroidMatchedSources: suspend () -> Unit,
-    private val refreshNotifications: (List<AvailableUpdateEntity>) -> Unit,
+    private val refreshNotifications: (List<AvailableUpdate>) -> Unit,
     private val idGenerator: () -> String = { UUID.randomUUID().toString().take(8).lowercase() },
 ) {
     suspend fun setPackageIgnored(packageName: String, ignored: Boolean) {
@@ -30,9 +32,9 @@ class SourceManagementCoordinator(
     suspend fun addFDroidRepo(
         input: ValidatedFDroidRepoInput,
         priority: Int? = null,
-    ): FDroidRepoEntity {
+    ): FDroidRepo {
         val resolvedPriority = priority ?: repository.getFDroidRepos().size
-        val entity = FDroidRepoEntity(
+        val repo = FDroidRepo(
             id = "fdroid-${idGenerator()}",
             name = input.name,
             url = input.url,
@@ -40,12 +42,12 @@ class SourceManagementCoordinator(
             enabled = true,
             priority = resolvedPriority,
         )
-        repository.upsertFDroidRepo(entity)
+        repository.upsertFDroidRepo(repo)
         refreshFDroidMatchedSources()
-        return entity
+        return repo
     }
 
-    suspend fun deleteFDroidRepo(repo: FDroidRepoEntity): List<AvailableUpdateEntity> {
+    suspend fun deleteFDroidRepo(repo: FDroidRepo): List<AvailableUpdate> {
         val removedUpdates = repository.getAvailableUpdates().filter { it.sourceId == repo.id }
         repository.deleteFDroidRepo(repo.id)
         refreshFDroidMatchedSources()
@@ -54,8 +56,8 @@ class SourceManagementCoordinator(
     }
 
     suspend fun restoreFDroidRepo(
-        repo: FDroidRepoEntity,
-        removedUpdates: List<AvailableUpdateEntity> = emptyList(),
+        repo: FDroidRepo,
+        removedUpdates: List<AvailableUpdate> = emptyList(),
     ) {
         repository.upsertFDroidRepo(repo)
         if (removedUpdates.isNotEmpty()) {
@@ -69,11 +71,11 @@ class SourceManagementCoordinator(
         repository.setGitReleaseAppEnabled(id, enabled)
     }
 
-    suspend fun addGitRepo(input: ValidatedGitRepoInput): GitReleaseAppEntity {
+    suspend fun addGitRepo(input: ValidatedGitRepoInput): GitReleaseApp {
         val parsed = input.parsed
-        val entity = GitReleaseAppEntity(
+        val app = GitReleaseApp(
             id = parsed.id,
-            provider = parsed.provider.name.lowercase(),
+            provider = parsed.provider,
             displayName = input.displayName,
             repoUrl = parsed.canonicalUrl,
             owner = parsed.owner,
@@ -82,18 +84,18 @@ class SourceManagementCoordinator(
             includePrereleases = input.includePrereleases,
             enabled = true,
         )
-        repository.upsertGitReleaseApp(entity)
-        return entity
+        repository.upsertGitReleaseApp(app)
+        return app
     }
 
     suspend fun linkInstalledAppToGitRepo(
-        installed: InstalledAppInfo,
+        installed: InstalledApp,
         input: ValidatedGitRepoInput,
-    ): GitReleaseAppEntity {
+    ): GitReleaseApp {
         val parsed = input.parsed
-        val entity = GitReleaseAppEntity(
+        val app = GitReleaseApp(
             id = parsed.id,
-            provider = parsed.provider.name.lowercase(),
+            provider = parsed.provider,
             displayName = installed.appName,
             repoUrl = parsed.canonicalUrl,
             owner = parsed.owner,
@@ -103,11 +105,11 @@ class SourceManagementCoordinator(
             lastInstalledVersionCode = installed.versionCode.toInt(),
             enabled = true,
         )
-        repository.upsertGitReleaseApp(entity)
-        return entity
+        repository.upsertGitReleaseApp(app)
+        return app
     }
 
-    suspend fun deleteGitReleaseApp(app: GitReleaseAppEntity): List<AvailableUpdateEntity> {
+    suspend fun deleteGitReleaseApp(app: GitReleaseApp): List<AvailableUpdate> {
         val removedUpdates = repository.getAvailableUpdates().filter { it.sourceId == app.id }
         repository.deleteGitReleaseApp(app.id)
         refreshNotifications(repository.getAvailableUpdates())
@@ -115,8 +117,8 @@ class SourceManagementCoordinator(
     }
 
     suspend fun restoreGitReleaseApp(
-        app: GitReleaseAppEntity,
-        removedUpdates: List<AvailableUpdateEntity> = emptyList(),
+        app: GitReleaseApp,
+        removedUpdates: List<AvailableUpdate> = emptyList(),
     ) {
         repository.upsertGitReleaseApp(app)
         if (removedUpdates.isNotEmpty()) {
