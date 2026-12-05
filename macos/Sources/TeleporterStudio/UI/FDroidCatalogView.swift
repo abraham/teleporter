@@ -162,6 +162,8 @@ struct FDroidAppDetailView: View {
 
                 versionPickerSection
 
+                screenshotsSection
+
                 if let whatsNew = selectedVersion?.whatsNew, !whatsNew.isEmpty {
                     GroupBox("What's New") {
                         MarkdownNotesView(markdown: whatsNew)
@@ -175,6 +177,8 @@ struct FDroidAppDetailView: View {
                             .padding(6)
                     }
                 }
+
+                permissionsSection
 
                 metadataSection
             }
@@ -287,6 +291,61 @@ struct FDroidAppDetailView: View {
             .padding(6)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
+    }
+
+    @ViewBuilder
+    private var screenshotsSection: some View {
+        let urls = state.screenshotURLs(for: app)
+        if !urls.isEmpty {
+            GroupBox("Screenshots (\(urls.count))") {
+                ScrollView(.horizontal, showsIndicators: true) {
+                    HStack(spacing: 12) {
+                        ForEach(urls, id: \.self) { url in
+                            RemoteScreenshotView(url: url, cache: state.screenshotCache, height: 260)
+                        }
+                    }
+                    .padding(6)
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var permissionsSection: some View {
+        if let v = selectedVersion {
+            GroupBox("Permissions (\(v.permissions.count))") {
+                VStack(alignment: .leading, spacing: 6) {
+                    if v.permissions.isEmpty {
+                        Text("No Android permissions requested by this version.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    } else {
+                        ForEach(v.permissions, id: \.self) { permission in
+                            HStack(spacing: 8) {
+                                Image(systemName: "lock.shield")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                VStack(alignment: .leading, spacing: 1) {
+                                    Text(Self.shortPermissionName(permission))
+                                        .font(.caption.weight(.medium))
+                                    Text(permission)
+                                        .font(.caption2.monospaced())
+                                        .foregroundStyle(.secondary)
+                                        .textSelection(.enabled)
+                                }
+                            }
+                        }
+                    }
+                }
+                .padding(6)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
+    }
+
+    private static func shortPermissionName(_ fullName: String) -> String {
+        let raw = fullName.split(separator: ".").last.map(String.init) ?? fullName
+        return raw.replacingOccurrences(of: "_", with: " ").capitalized
     }
 
     private var metadataSection: some View {

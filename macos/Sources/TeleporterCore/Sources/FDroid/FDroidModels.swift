@@ -68,6 +68,7 @@ public struct FDroidApp: Equatable, Sendable {
     public let categories: [String]
     public let sourceCode: String?
     public let iconPath: String?
+    public let screenshots: [String]
     public let added: Int64?
     public let lastUpdated: Int64?
     /// Sorted descending by `versionCode`.
@@ -82,6 +83,7 @@ public struct FDroidApp: Equatable, Sendable {
         categories: [String] = [],
         sourceCode: String? = nil,
         iconPath: String? = nil,
+        screenshots: [String] = [],
         added: Int64? = nil,
         lastUpdated: Int64? = nil,
         versions: [FDroidPackageVersion] = []
@@ -94,6 +96,7 @@ public struct FDroidApp: Equatable, Sendable {
         self.categories = categories
         self.sourceCode = sourceCode
         self.iconPath = iconPath
+        self.screenshots = screenshots
         self.added = added
         self.lastUpdated = lastUpdated
         self.versions = versions
@@ -114,8 +117,42 @@ public struct FDroidPackageVersion: Equatable, Sendable {
     public let signerSha256s: [String]
     /// Empty means architecture-independent (universal).
     public let nativeCode: [String]
+    /// Android `uses-permission` names declared in the manifest.
+    public let permissions: [String]
     public let added: Int64?
     public let whatsNew: String?
+
+    public init(
+        packageName: String,
+        versionCode: Int64,
+        versionName: String,
+        apkPath: String,
+        sha256: String,
+        size: Int64,
+        minSdkVersion: Int? = nil,
+        targetSdkVersion: Int? = nil,
+        maxSdkVersion: Int? = nil,
+        signerSha256s: [String] = [],
+        nativeCode: [String] = [],
+        permissions: [String] = [],
+        added: Int64? = nil,
+        whatsNew: String? = nil
+    ) {
+        self.packageName = packageName
+        self.versionCode = versionCode
+        self.versionName = versionName
+        self.apkPath = apkPath
+        self.sha256 = sha256
+        self.size = size
+        self.minSdkVersion = minSdkVersion
+        self.targetSdkVersion = targetSdkVersion
+        self.maxSdkVersion = maxSdkVersion
+        self.signerSha256s = signerSha256s
+        self.nativeCode = nativeCode
+        self.permissions = permissions
+        self.added = added
+        self.whatsNew = whatsNew
+    }
 }
 
 /// Resolves localized F-Droid string maps (`{"en-US": "...", ...}`) using preferred locale fallbacks.

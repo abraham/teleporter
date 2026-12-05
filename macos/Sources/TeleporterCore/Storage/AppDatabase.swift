@@ -172,6 +172,18 @@ public final class AppDatabase: Sendable {
             }
         }
 
+        migrator.registerMigration("v3_screenshots_permissions_and_recent_releases") { db in
+            try db.alter(table: "fdroid_apps") { t in
+                t.add(column: "screenshots_json", .text).notNull().defaults(to: "[]")
+            }
+            try db.alter(table: "fdroid_versions") { t in
+                t.add(column: "permissions_json", .text).notNull().defaults(to: "[]")
+            }
+            try db.alter(table: "git_release_apps") { t in
+                t.add(column: "recent_releases_json", .text)
+            }
+        }
+
         return migrator
     }
 }

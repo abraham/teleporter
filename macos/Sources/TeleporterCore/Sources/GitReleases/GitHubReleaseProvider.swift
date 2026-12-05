@@ -81,13 +81,37 @@ public struct GitHubReleaseProvider: GitReleaseProvider {
         }
     }
 
+    /// Fetches up to `limit` recent non-draft releases (honoring `includePrereleases` and ETag `304`),
+    /// used by Teleporter Studio to populate the recent-releases picker in GitHub App Detail.
+    public func fetchRecentReleases(
+        owner: String,
+        repo: String,
+        includePrereleases: Bool,
+        limit: Int = 10,
+        etag: String? = nil
+    ) async throws -> GitReleaseFetchResult {
+        let cleanOwner = owner.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanRepo = repo.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleanOwner.isEmpty, !cleanRepo.isEmpty else {
+            throw GitReleaseError.invalidRepositoryReference("\(owner)/\(repo)")
+        }
+        return try await fetchReleaseList(
+            owner: cleanOwner,
+            repo: cleanRepo,
+            includePrereleases: includePrereleases,
+            limit: max(1, min(limit, 30)),
+            etag: etag
+        )
+    }
+
     private func fetchReleaseList(
         owner: String,
         repo: String,
         includePrereleases: Bool,
+        limit: Int = 10,
         etag: String?
     ) async throws -> GitReleaseFetchResult {
-        let listURL = buildURL(path: "/repos/\(owner)/\(repo)/releases", query: "per_page=10")
+        let listURL = buildURL(path: "/repos/\(owner)/\(repo)/releases", query: "per_page=\(limit)")
         let response = try await sendRequest(url: listURL, etag: etag)
         let rateLimit = parseRateLimit(from: response)
         let responseEtag = response.headerValue(for: "ETag") ?? etag

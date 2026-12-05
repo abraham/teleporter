@@ -18,6 +18,10 @@ public enum FDroidIndexV2Parser {
                 .map { v in
                     let normalizedSigners = (v.manifest.signer?.sha256 ?? [])
                         .map { $0.uppercased() }
+                    let permissions = Self.extractPermissions(
+                        primary: v.manifest.usesPermission,
+                        sdk23: v.manifest.usesPermissionSdk23
+                    )
                     return FDroidPackageVersion(
                         packageName: packageName,
                         versionCode: v.manifest.versionCode,
@@ -30,6 +34,7 @@ public enum FDroidIndexV2Parser {
                         maxSdkVersion: v.manifest.maxSdkVersion,
                         signerSha256s: normalizedSigners,
                         nativeCode: v.manifest.nativecode ?? [],
+                        permissions: permissions,
                         added: v.added,
                         whatsNew: v.whatsNew.map { FDroidLocalization.resolve($0) }
                     )
@@ -46,6 +51,7 @@ public enum FDroidIndexV2Parser {
                 let resolved = FDroidLocalization.resolve(pathMap)
                 return resolved.isEmpty ? nil : resolved
             }
+            let screenshots = Self.resolveScreenshots(meta.screenshots)
 
             apps[packageName] = FDroidApp(
                 packageName: packageName,
@@ -56,6 +62,7 @@ public enum FDroidIndexV2Parser {
                 categories: meta.categories ?? [],
                 sourceCode: meta.sourceCode,
                 iconPath: iconPath,
+                screenshots: screenshots,
                 added: meta.added,
                 lastUpdated: meta.lastUpdated,
                 versions: versions
@@ -99,6 +106,13 @@ public enum FDroidIndexV2Parser {
         let categories: [String]?
         let sourceCode: String?
         let icon: [String: RawIconFile]?
+        let screenshots: RawScreenshots?
+    }
+
+    private struct RawScreenshots: Decodable {
+        let phone: [String: [RawIconFile]]?
+        let sevenInch: [String: [RawIconFile]]?
+        let tenInch: [String: [RawIconFile]]?
     }
 
     private struct RawIconFile: Decodable {
@@ -118,6 +132,10 @@ public enum FDroidIndexV2Parser {
         let size: Int64
     }
 
+    private struct RawPermission: Decodable {
+        let name: String
+    }
+
     private struct RawManifest: Decodable {
         let versionName: String?
         let versionCode: Int64
@@ -125,6 +143,41 @@ public enum FDroidIndexV2Parser {
         let maxSdkVersion: Int?
         let signer: RawSigner?
         let nativecode: [String]?
+        let usesPermission: [RawPermission]?
+        let usesPermissionSdk23: [RawPermission]?
+    }
+
+    private static func resolveScreenshots(_ screenshots: RawScreenshots?) -> [String] {
+        guard let screenshots else { return [] }
+        for group in [screenshots.phone, screenshots.sevenInch, screenshots.tenInch] {
+            guard let localized = group, !localized.isEmpty else { continue }
+            for locale in ["en-US", "en"] {
+                if let files = localized[locale], !files.isEmpty {
+                    return files.map(\.name)
+                }
+            }
+            if let firstKey = localized.keys.sorted().first,
+               let files = localized[firstKey],
+               !files.isEmpty {
+                return files.map(\.name)
+            }
+        }
+        return []
+    }
+
+    private static func extractPermissions(
+        primary: [RawPermission]?,
+        sdk23: [RawPermission]?
+    ) -> [String] {
+        var seen: Set<String> = []
+        var result: [String] = []
+        for entry in (primary ?? []) + (sdk23 ?? []) {
+            let trimmed = entry.name.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmed.isEmpty, seen.insert(trimmed).inserted {
+                result.append(trimmed)
+            }
+        }
+        return result
     }
 
     private struct RawUsesSdk: Decodable {
