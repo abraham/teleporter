@@ -208,4 +208,17 @@ enum PresentationTestFixtures {
             }
         )
     }
+
+    @MainActor
+    static func waitUntil(
+        timeout: Duration = .seconds(2),
+        pollInterval: Duration = .milliseconds(5),
+        _ condition: () -> Bool
+    ) async {
+        let clock = ContinuousClock()
+        let deadline = clock.now + timeout
+        while !condition() && clock.now < deadline {
+            try? await Task.sleep(for: pollInterval)
+        }
+    }
 }

@@ -60,6 +60,7 @@ public final class DeviceStore {
     private var suppressDeviceSelectionRefresh = false
     private var deviceTrackingTask: Task<Void, Never>?
     private var deviceRefreshTask: Task<Void, Never>?
+    private var activeRefreshGeneration = 0
     private var adbPathDebounceTask: Task<Void, Never>?
     private var autoSyncTask: Task<Void, Never>?
     private var needsFollowUpAutoSync = false
@@ -145,6 +146,16 @@ public final class DeviceStore {
     }
 
     public func refreshSelectedDeviceDetails() async {
+        deviceRefreshTask?.cancel()
+        deviceRefreshTask = nil
+        await performRefreshSelectedDeviceDetails()
+    }
+
+    private func performRefreshSelectedDeviceDetails() async {
+        guard !Task.isCancelled else { return }
+        activeRefreshGeneration += 1
+        let generation = activeRefreshGeneration
+
         guard let device = selectedDevice, device.state.isReady else {
             deviceProperties = nil
             companionPing = nil
@@ -160,7 +171,11 @@ public final class DeviceStore {
 
         isLoadingDevice = true
         deviceInspectionState.beginLoading()
-        defer { isLoadingDevice = false }
+        defer {
+            if activeRefreshGeneration == generation {
+                isLoadingDevice = false
+            }
+        }
 
         let client = container.makeADBClient(effectiveADBOverridePath)
         let syncClient = container.makeCompanionSyncClient(effectiveADBOverridePath)
@@ -170,7 +185,7 @@ public final class DeviceStore {
             async let pingTask = syncClient.ping(serial: device.serial)
             let resolvedProps = try await propsTask
             let resolvedPing = (try? await pingTask) ?? nil
-            guard !Task.isCancelled else { return }
+            guard !Task.isCancelled, activeRefreshGeneration == generation else { return }
             deviceProperties = resolvedProps
             companionPing = resolvedPing
 
@@ -183,21 +198,21 @@ public final class DeviceStore {
             } else {
                 resolvedPkgs = try await client.listInstalledThirdPartyPackages(serial: device.serial)
             }
-            guard !Task.isCancelled else { return }
+            guard !Task.isCancelled, activeRefreshGeneration == generation else { return }
             installedPackages = Dictionary(uniqueKeysWithValues: resolvedPkgs.map { ($0.packageName, $0) })
             await refreshInstalledFDroidMatches()
 
             if resolvedPing != nil {
                 await syncWithCompanion(silent: true)
             }
-            guard !Task.isCancelled else { return }
+            guard !Task.isCancelled, activeRefreshGeneration == generation else { return }
             deviceInspectionState.succeed(resolvedProps)
             await onDeviceContextChanged?()
             await refreshCompanionAvailability()
         } catch is CancellationError {
             return
         } catch {
-            guard !Task.isCancelled else { return }
+            guard !Task.isCancelled, activeRefreshGeneration == generation else { return }
             Self.logger.error("Failed to inspect device: \(error.localizedDescription, privacy: .public)")
             let message = "Failed to inspect device: \(error.localizedDescription)"
             deviceInspectionState.fail(message)
@@ -383,8 +398,8 @@ public final class DeviceStore {
     private func scheduleSelectedDeviceRefresh() {
         deviceRefreshTask?.cancel()
         deviceRefreshTask = Task { [weak self] in
-            guard let self else { return }
-            await self.refreshSelectedDeviceDetails()
+            guard !Task.isCancelled, let self else { return }
+            await self.performRefreshSelectedDeviceDetails()
         }
     }
 }

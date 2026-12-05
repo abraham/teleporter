@@ -96,7 +96,7 @@ struct FDroidCatalogStoreTests {
 
         // Selecting an app loads its versions asynchronously and prefers arm64-v8a over 32-bit even with higher versionCode.
         store.selectedAppId = "r1::org.example.calc"
-        try await Task.sleep(for: .milliseconds(40))
+        await PresentationTestFixtures.waitUntil { store.selectedAppVersions.count == 2 }
         #expect(store.selectedApp?.name == "Open Calculator")
         #expect(store.selectedAppVersions.count == 2)
         #expect(store.selectedAppVersionOptions.count == 2)
@@ -111,14 +111,14 @@ struct FDroidCatalogStoreTests {
 
         // Debounced search query
         store.searchQuery = "Quill"
-        try await Task.sleep(for: .milliseconds(50))
+        await PresentationTestFixtures.waitUntil { store.catalogApps.map(\.packageName) == ["org.example.notes"] }
         #expect(store.catalogApps.map(\.packageName) == ["org.example.notes"])
 
         // Clearing search & filtering by repo reloads categories
         store.searchQuery = ""
-        try await Task.sleep(for: .milliseconds(50))
+        await PresentationTestFixtures.waitUntil { store.catalogApps.count == 2 }
         store.selectedRepoId = "r1"
-        try await Task.sleep(for: .milliseconds(40))
+        await PresentationTestFixtures.waitUntil { store.categories == ["Science"] && store.catalogApps.map(\.packageName) == ["org.example.calc"] }
         #expect(store.categories == ["Science"])
         #expect(store.catalogApps.map(\.packageName) == ["org.example.calc"])
 
@@ -131,17 +131,17 @@ struct FDroidCatalogStoreTests {
 
         // Repo add / toggle / delete mutations
         try store.addRepo(name: "Custom", url: "https://custom.example/repo", fingerprint: fp)
-        try await Task.sleep(for: .milliseconds(40))
+        await PresentationTestFixtures.waitUntil { store.repos.count == 3 }
         #expect(store.repos.count == 3)
         let customId = try #require(store.repos.first(where: { $0.config.name == "Custom" })?.id)
 
         store.toggleRepo(id: customId, enabled: false)
-        try await Task.sleep(for: .milliseconds(40))
+        await PresentationTestFixtures.waitUntil { store.repos.first(where: { $0.id == customId })?.config.enabled == false }
         #expect(store.repos.first(where: { $0.id == customId })?.config.enabled == false)
 
         store.selectedRepoId = customId
         store.deleteRepo(id: customId)
-        try await Task.sleep(for: .milliseconds(40))
+        await PresentationTestFixtures.waitUntil { store.repos.count == 2 && mutations == 3 }
         #expect(store.selectedRepoId == nil)
         #expect(store.repos.count == 2)
         #expect(mutations == 3)
