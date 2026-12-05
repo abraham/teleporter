@@ -29,6 +29,7 @@ public enum FDroidIndexV1Parser {
                     }
                     let apkPath = v.apkName.hasPrefix("/") ? v.apkName : "/\(v.apkName)"
                     let signers = v.signer.map { [$0.uppercased()] } ?? []
+                    let permissions = Self.extractPermissions(v.usesPermission, v.usesPermissionSdk23)
                     return FDroidPackageVersion(
                         packageName: packageName,
                         versionCode: v.versionCode,
@@ -41,6 +42,7 @@ public enum FDroidIndexV1Parser {
                         maxSdkVersion: v.maxSdkVersion,
                         signerSha256s: signers,
                         nativeCode: v.nativecode ?? [],
+                        permissions: permissions,
                         added: v.added,
                         whatsNew: nil
                     )
@@ -55,6 +57,7 @@ public enum FDroidIndexV1Parser {
             let iconPath = meta?.icon.map { icon in
                 icon.hasPrefix("/") ? icon : "/icons-640/\(icon)"
             }
+            let screenshots = Self.resolveScreenshots(packageName: packageName, localized: meta?.localized)
 
             apps[packageName] = FDroidApp(
                 packageName: packageName,
@@ -65,6 +68,7 @@ public enum FDroidIndexV1Parser {
                 categories: meta?.categories ?? [],
                 sourceCode: meta?.sourceCode,
                 iconPath: iconPath,
+                screenshots: screenshots,
                 added: meta?.added,
                 lastUpdated: meta?.lastUpdated,
                 versions: versions
@@ -105,6 +109,20 @@ public enum FDroidIndexV1Parser {
         let icon: String?
         let added: Int64?
         let lastUpdated: Int64?
+        let localized: [String: RawLocalized]?
+    }
+
+    private struct RawLocalized: Decodable {
+        let phoneScreenshots: [String]?
+    }
+
+    private struct RawPermissionTuple: Decodable {
+        let name: String?
+
+        init(from decoder: Decoder) throws {
+            var container = try decoder.unkeyedContainer()
+            name = try? container.decode(String.self)
+        }
     }
 
     private struct RawPackageVersion: Decodable {
@@ -120,5 +138,48 @@ public enum FDroidIndexV1Parser {
         let size: Int64?
         let versionCode: Int64
         let versionName: String?
+        let usesPermission: [RawPermissionTuple]?
+        let usesPermissionSdk23: [RawPermissionTuple]?
+
+        enum CodingKeys: String, CodingKey {
+            case added, apkName, hash, hashType, minSdkVersion, targetSdkVersion, maxSdkVersion
+            case nativecode, signer, size, versionCode, versionName
+            case usesPermission = "uses-permission"
+            case usesPermissionSdk23 = "uses-permission-sdk-23"
+        }
+    }
+
+    private static func resolveScreenshots(
+        packageName: String,
+        localized: [String: RawLocalized]?
+    ) -> [String] {
+        guard let localized, !localized.isEmpty else { return [] }
+        for locale in ["en-US", "en"] {
+            if let files = localized[locale]?.phoneScreenshots, !files.isEmpty {
+                return files.map { "/\(packageName)/\(locale)/phoneScreenshots/\($0)" }
+            }
+        }
+        if let firstKey = localized.keys.sorted().first,
+           let files = localized[firstKey]?.phoneScreenshots,
+           !files.isEmpty {
+            return files.map { "/\(packageName)/\(firstKey)/phoneScreenshots/\($0)" }
+        }
+        return []
+    }
+
+    private static func extractPermissions(
+        _ primary: [RawPermissionTuple]?,
+        _ sdk23: [RawPermissionTuple]?
+    ) -> [String] {
+        var seen: Set<String> = []
+        var result: [String] = []
+        for entry in (primary ?? []) + (sdk23 ?? []) {
+            if let name = entry.name?.trimmingCharacters(in: .whitespacesAndNewlines),
+               !name.isEmpty,
+               seen.insert(name).inserted {
+                result.append(name)
+            }
+        }
+        return result
     }
 }

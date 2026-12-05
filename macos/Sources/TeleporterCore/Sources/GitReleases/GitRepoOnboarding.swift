@@ -39,6 +39,7 @@ public enum TOFUPinDecision: Equatable, Sendable {
 public struct GitRepoPreview: Equatable, Sendable {
     public let reference: GitRepoReference
     public let latestRelease: GitRelease?
+    public let recentReleases: [GitRelease]
     public let etag: String?
     public let rateLimit: GitRateLimitInfo?
     public let rankedAssets: [RankedAPKAsset]
@@ -137,6 +138,7 @@ public struct GitRepoOnboardingService: Sendable {
         return GitRepoPreview(
             reference: ref,
             latestRelease: selectedRelease,
+            recentReleases: Array(releases.prefix(10)),
             etag: etag,
             rateLimit: rateLimit,
             rankedAssets: ranked,

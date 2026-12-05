@@ -456,6 +456,95 @@ struct FDroidEngineTests {
         #expect(parsedV1.apps["org.example.old"]?.versions.isEmpty == true)
     }
 
+    @Test("FDroidIndexV2Parser and FDroidIndexV1Parser extract screenshots and permissions")
+    func parseScreenshotsAndPermissions() throws {
+        let v2JSON = Data("""
+        {
+          "repo": {"address": "https://f-droid.org/repo", "timestamp": 100, "name": {"en-US": "F-Droid"}},
+          "packages": {
+            "org.example.demo": {
+              "metadata": {
+                "name": {"en-US": "Demo"},
+                "screenshots": {
+                  "phone": {
+                    "en-US": [
+                      {"name": "/org.example.demo/en-US/phoneScreenshots/1.png"},
+                      {"name": "/org.example.demo/en-US/phoneScreenshots/2.png"}
+                    ]
+                  }
+                }
+              },
+              "versions": {
+                "abc": {
+                  "file": {"name": "/demo.apk", "sha256": "\(String(repeating: "a", count: 64))", "size": 100},
+                  "manifest": {
+                    "versionCode": 1,
+                    "versionName": "1.0",
+                    "usesPermission": [
+                      {"name": "android.permission.INTERNET"},
+                      {"name": "android.permission.CAMERA"}
+                    ],
+                    "usesPermissionSdk23": [
+                      {"name": "android.permission.POST_NOTIFICATIONS"},
+                      {"name": "android.permission.INTERNET"}
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        }
+        """.utf8)
+
+        let v2 = try FDroidIndexV2Parser.parse(data: v2JSON)
+        let v2App = try #require(v2.apps["org.example.demo"])
+        #expect(v2App.screenshots == [
+            "/org.example.demo/en-US/phoneScreenshots/1.png",
+            "/org.example.demo/en-US/phoneScreenshots/2.png",
+        ])
+        #expect(v2App.versions[0].permissions == [
+            "android.permission.INTERNET",
+            "android.permission.CAMERA",
+            "android.permission.POST_NOTIFICATIONS",
+        ])
+
+        let v1JSON = Data("""
+        {
+          "repo": {"timestamp": 100, "name": "F-Droid", "address": "https://f-droid.org/repo"},
+          "apps": [
+            {
+              "packageName": "org.example.v1",
+              "name": "V1 App",
+              "localized": {
+                "en-US": {"phoneScreenshots": ["screen1.png"]}
+              }
+            }
+          ],
+          "packages": {
+            "org.example.v1": [
+              {
+                "apkName": "v1.apk",
+                "hash": "\(String(repeating: "b", count: 64))",
+                "hashType": "sha256",
+                "versionCode": 5,
+                "versionName": "5.0",
+                "uses-permission": [["android.permission.INTERNET", null]],
+                "uses-permission-sdk-23": [["android.permission.POST_NOTIFICATIONS", null]]
+              }
+            ]
+          }
+        }
+        """.utf8)
+
+        let v1 = try FDroidIndexV1Parser.parse(data: v1JSON)
+        let v1App = try #require(v1.apps["org.example.v1"])
+        #expect(v1App.screenshots == ["/org.example.v1/en-US/phoneScreenshots/screen1.png"])
+        #expect(v1App.versions[0].permissions == [
+            "android.permission.INTERNET",
+            "android.permission.POST_NOTIFICATIONS",
+        ])
+    }
+
     @Test("ZIPArchive rejects duplicate entry names and corrupted CRC-32")
     func zipSecurityGuards() throws {
         let entryJar = try loadFixture("fdroid/entry.jar")

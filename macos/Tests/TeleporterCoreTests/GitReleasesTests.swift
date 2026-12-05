@@ -186,6 +186,20 @@ struct GitReleasesTests {
         #expect(asset.name == "fixture-app-v1.2.0-beta.1-arm64-v8a.apk")
         #expect(etag == "\"list-etag\"")
         #expect(transport.requests[0].headers["Authorization"] == "Bearer ghp_test_secret_123")
+
+        // fetchRecentReleases returns multiple releases while filtering prereleases when includePrereleases=false.
+        let recentStable = try await provider.fetchRecentReleases(
+            owner: "teleporter-studio",
+            repo: "fixture-app",
+            includePrereleases: false,
+            limit: 10
+        )
+        guard case let .releases(stableItems, _, _) = recentStable else {
+            Issue.record("Expected stable recent releases")
+            return
+        }
+        #expect(stableItems.allSatisfy { !$0.isPrerelease && !$0.isDraft })
+        #expect(stableItems.first?.tagName == "v1.1.0")
     }
 
     @Test("GitHubReleaseProvider falls back to releases list when latest release has no APK assets")

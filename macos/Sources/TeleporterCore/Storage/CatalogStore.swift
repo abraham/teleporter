@@ -19,19 +19,69 @@ public struct StoredFDroidApp: Equatable, Identifiable, Sendable {
     public let categories: [String]
     public let sourceCode: String?
     public let iconPath: String?
+    public let screenshots: [String]
     public let added: Int64?
     public let lastUpdated: Int64?
 
     public var id: String { "\(repoId)::\(packageName)" }
+
+    public init(
+        repoId: String,
+        packageName: String,
+        name: String,
+        summary: String,
+        description: String,
+        license: String? = nil,
+        categories: [String] = [],
+        sourceCode: String? = nil,
+        iconPath: String? = nil,
+        screenshots: [String] = [],
+        added: Int64? = nil,
+        lastUpdated: Int64? = nil
+    ) {
+        self.repoId = repoId
+        self.packageName = packageName
+        self.name = name
+        self.summary = summary
+        self.description = description
+        self.license = license
+        self.categories = categories
+        self.sourceCode = sourceCode
+        self.iconPath = iconPath
+        self.screenshots = screenshots
+        self.added = added
+        self.lastUpdated = lastUpdated
+    }
 }
 
 public struct StoredGitReleaseApp: Equatable, Identifiable, Sendable {
     public let config: GitReleaseAppConfig
     public let etag: String?
     public let latestRelease: GitRelease?
+    public let recentReleases: [GitRelease]
     public let lastCheckedAt: String?
 
     public var id: String { config.id }
+
+    public init(
+        config: GitReleaseAppConfig,
+        etag: String? = nil,
+        latestRelease: GitRelease? = nil,
+        recentReleases: [GitRelease]? = nil,
+        lastCheckedAt: String? = nil
+    ) {
+        self.config = config
+        self.etag = etag
+        self.latestRelease = latestRelease
+        if let recentReleases, !recentReleases.isEmpty {
+            self.recentReleases = recentReleases
+        } else if let latestRelease {
+            self.recentReleases = [latestRelease]
+        } else {
+            self.recentReleases = []
+        }
+        self.lastCheckedAt = lastCheckedAt
+    }
 }
 
 public struct InstalledFDroidMatch: Equatable, Sendable {
@@ -205,20 +255,21 @@ public struct CatalogStore: Sendable {
         let insertApp = try db.makeStatement(sql: """
             INSERT INTO fdroid_apps (
                 repo_id, package_name, name, summary, description,
-                license, categories_json, source_code, icon_path, added, last_updated
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                license, categories_json, source_code, icon_path, screenshots_json, added, last_updated
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """)
 
         let insertVersion = try db.makeStatement(sql: """
             INSERT INTO fdroid_versions (
                 repo_id, package_name, sha256, version_code, version_name,
                 apk_path, size, min_sdk_version, target_sdk_version, max_sdk_version,
-                signer_sha256s_json, native_code_json, added, whats_new
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                signer_sha256s_json, native_code_json, permissions_json, added, whats_new
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """)
 
         for app in index.apps.values {
             let categoriesJSON = String(data: try encoder.encode(app.categories), encoding: .utf8) ?? "[]"
+            let screenshotsJSON = String(data: try encoder.encode(app.screenshots), encoding: .utf8) ?? "[]"
             try insertApp.execute(arguments: [
                 repoId,
                 app.packageName,
@@ -229,6 +280,7 @@ public struct CatalogStore: Sendable {
                 categoriesJSON,
                 app.sourceCode,
                 app.iconPath,
+                screenshotsJSON,
                 app.added,
                 app.lastUpdated,
             ])
@@ -236,6 +288,7 @@ public struct CatalogStore: Sendable {
             for v in app.versions {
                 let signersJSON = String(data: try encoder.encode(v.signerSha256s), encoding: .utf8) ?? "[]"
                 let nativeJSON = String(data: try encoder.encode(v.nativeCode), encoding: .utf8) ?? "[]"
+                let permissionsJSON = String(data: try encoder.encode(v.permissions), encoding: .utf8) ?? "[]"
                 try insertVersion.execute(arguments: [
                     repoId,
                     v.packageName,
@@ -249,6 +302,7 @@ public struct CatalogStore: Sendable {
                     v.maxSdkVersion,
                     signersJSON,
                     nativeJSON,
+                    permissionsJSON,
                     v.added,
                     v.whatsNew,
                 ])
@@ -294,7 +348,7 @@ public struct CatalogStore: Sendable {
             var sql = """
                 SELECT a.repo_id, a.package_name, a.name, a.summary, a.description,
                        a.license, a.categories_json, a.source_code, a.icon_path,
-                       a.added, a.last_updated
+                       a.screenshots_json, a.added, a.last_updated
                 FROM fdroid_apps_fts f
                 JOIN fdroid_apps a ON a.rowid = f.rowid
                 JOIN fdroid_repos r ON r.id = a.repo_id
@@ -316,7 +370,7 @@ public struct CatalogStore: Sendable {
             var sql = """
                 SELECT a.repo_id, a.package_name, a.name, a.summary, a.description,
                        a.license, a.categories_json, a.source_code, a.icon_path,
-                       a.added, a.last_updated
+                       a.screenshots_json, a.added, a.last_updated
                 FROM fdroid_apps a
                 JOIN fdroid_repos r ON r.id = a.repo_id
                 WHERE r.enabled = 1
@@ -374,7 +428,7 @@ public struct CatalogStore: Sendable {
                 sql: """
                 SELECT repo_id, package_name, name, summary, description,
                        license, categories_json, source_code, icon_path,
-                       added, last_updated
+                       screenshots_json, added, last_updated
                 FROM fdroid_apps
                 WHERE repo_id = ? AND package_name = ?
                 """,
@@ -396,7 +450,7 @@ public struct CatalogStore: Sendable {
                 sql: """
                 SELECT a.repo_id, a.package_name, a.name, a.summary, a.description,
                        a.license, a.categories_json, a.source_code, a.icon_path,
-                       a.added, a.last_updated,
+                       a.screenshots_json, a.added, a.last_updated,
                        r.name AS repo_name, r.url AS repo_url, r.fingerprint_sha256 AS repo_fp,
                        r.enabled AS repo_enabled, r.priority AS repo_priority
                 FROM fdroid_apps a
@@ -462,7 +516,7 @@ public struct CatalogStore: Sendable {
                 SELECT v.package_name, v.sha256, v.version_code, v.version_name,
                        v.apk_path, v.size, v.min_sdk_version, v.target_sdk_version,
                        v.max_sdk_version, v.signer_sha256s_json, v.native_code_json,
-                       v.added, v.whats_new
+                       v.permissions_json, v.added, v.whats_new
                 FROM fdroid_versions v
                 JOIN fdroid_repos r ON r.id = v.repo_id
                 WHERE v.package_name = ? AND r.enabled = 1
@@ -557,17 +611,37 @@ public struct CatalogStore: Sendable {
         release: GitRelease?,
         checkedAt: Date = Date()
     ) throws {
+        try updateGitReleaseCache(
+            id: id,
+            etag: etag,
+            releases: release.map { [$0] },
+            checkedAt: checkedAt
+        )
+    }
+
+    public func updateGitReleaseCache(
+        id: String,
+        etag: String?,
+        releases: [GitRelease]?,
+        checkedAt: Date = Date()
+    ) throws {
         let isoNow = Self.iso8601String(from: checkedAt)
+        let trimmedReleases = releases.map { Array($0.prefix(10)) }
+        let latest = trimmedReleases?.first
         let assetsJSON: String?
-        if let release {
-            let codableAssets = release.assets.map(StoredAssetPayload.init)
+        let recentReleasesJSON: String?
+        if let latest {
+            let codableAssets = latest.assets.map(StoredAssetPayload.init)
             assetsJSON = String(data: try JSONEncoder().encode(codableAssets), encoding: .utf8)
+            let codableRecent = (trimmedReleases ?? [latest]).map(StoredReleasePayload.init)
+            recentReleasesJSON = String(data: try JSONEncoder().encode(codableRecent), encoding: .utf8)
         } else {
             assetsJSON = nil
+            recentReleasesJSON = nil
         }
 
         try database.writer.write { db in
-            if let release {
+            if let latest {
                 try db.execute(
                     sql: """
                     UPDATE git_release_apps SET
@@ -580,19 +654,21 @@ public struct CatalogStore: Sendable {
                         latest_release_published_at = ?,
                         latest_release_html_url = ?,
                         latest_assets_json = ?,
+                        recent_releases_json = ?,
                         last_checked_at = ?
                     WHERE id = ?
                     """,
                     arguments: [
                         etag,
-                        release.id,
-                        release.tagName,
-                        release.name,
-                        release.body,
-                        release.isPrerelease,
-                        release.publishedAt,
-                        release.htmlURL?.absoluteString,
+                        latest.id,
+                        latest.tagName,
+                        latest.name,
+                        latest.body,
+                        latest.isPrerelease,
+                        latest.publishedAt,
+                        latest.htmlURL?.absoluteString,
                         assetsJSON,
+                        recentReleasesJSON,
                         isoNow,
                         id,
                     ]
@@ -902,6 +978,7 @@ public struct CatalogStore: Sendable {
             categories: decodeStringArray(row["categories_json"]),
             sourceCode: row["source_code"],
             iconPath: row["icon_path"],
+            screenshots: decodeStringArray(row["screenshots_json"]),
             added: row["added"],
             lastUpdated: row["last_updated"]
         )
@@ -920,6 +997,7 @@ public struct CatalogStore: Sendable {
             maxSdkVersion: row["max_sdk_version"],
             signerSha256s: decodeStringArray(row["signer_sha256s_json"]),
             nativeCode: decodeStringArray(row["native_code_json"]),
+            permissions: decodeStringArray(row["permissions_json"]),
             added: row["added"],
             whatsNew: row["whats_new"]
         )
@@ -971,12 +1049,60 @@ public struct CatalogStore: Sendable {
             latestRelease = nil
         }
 
+        let recentReleasesJSON: String? = row["recent_releases_json"]
+        let decodedRecent: [GitRelease] = {
+            guard let data = recentReleasesJSON?.data(using: .utf8),
+                  let payloads = try? JSONDecoder().decode([StoredReleasePayload].self, from: data) else {
+                return latestRelease.map { [$0] } ?? []
+            }
+            let mapped = payloads.map { $0.toDomain() }
+            if !mapped.isEmpty { return mapped }
+            return latestRelease.map { [$0] } ?? []
+        }()
+
         return StoredGitReleaseApp(
             config: config,
             etag: row["etag"],
             latestRelease: latestRelease,
+            recentReleases: decodedRecent,
             lastCheckedAt: row["last_checked_at"]
         )
+    }
+
+    private struct StoredReleasePayload: Codable {
+        let id: String
+        let tagName: String
+        let name: String
+        let body: String
+        let isPrerelease: Bool
+        let publishedAt: String?
+        let htmlURL: String?
+        let assets: [StoredAssetPayload]
+
+        init(_ release: GitRelease) {
+            self.id = release.id
+            self.tagName = release.tagName
+            self.name = release.name
+            self.body = release.body
+            self.isPrerelease = release.isPrerelease
+            self.publishedAt = release.publishedAt
+            self.htmlURL = release.htmlURL?.absoluteString
+            self.assets = release.assets.map(StoredAssetPayload.init)
+        }
+
+        func toDomain() -> GitRelease {
+            GitRelease(
+                id: id,
+                tagName: tagName,
+                name: name,
+                body: body,
+                isDraft: false,
+                isPrerelease: isPrerelease,
+                publishedAt: publishedAt,
+                htmlURL: htmlURL.flatMap(URL.init(string:)),
+                assets: assets.compactMap { $0.toDomain() }
+            )
+        }
     }
 
     private struct StoredAssetPayload: Codable {

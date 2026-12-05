@@ -49,6 +49,7 @@ struct CatalogStoreTests {
             license: "GPL-3.0",
             categories: ["Utilities", "Science"],
             iconPath: "/icons-640/opencalc.png",
+            screenshots: ["/com.darkempire78.opencalculator/en-US/phoneScreenshots/1.png"],
             lastUpdated: 200,
             versions: [
                 FDroidPackageVersion(
@@ -63,6 +64,7 @@ struct CatalogStoreTests {
                     maxSdkVersion: nil,
                     signerSha256s: [String(repeating: "B", count: 64)],
                     nativeCode: [],
+                    permissions: ["android.permission.VIBRATE"],
                     added: 200,
                     whatsNew: "Fixes"
                 ),
@@ -120,6 +122,8 @@ struct CatalogStoreTests {
         let versions = try store.versions(forPackage: "com.darkempire78.opencalculator")
         #expect(versions.count == 1)
         #expect(versions[0].versionCode == 53)
+        #expect(versions[0].permissions == ["android.permission.VIBRATE"])
+        #expect(calcMatches[0].screenshots == ["/com.darkempire78.opencalculator/en-US/phoneScreenshots/1.png"])
 
         // Batch F-Droid match lookup for installed packages returns repo metadata and signers.
         let matches = try store.fdroidMatches(forPackages: ["com.darkempire78.opencalculator", "org.unknown.pkg"])
@@ -172,7 +176,18 @@ struct CatalogStoreTests {
             htmlURL: URL(string: "https://github.com/teleporter-studio/fixture-app/releases/tag/v1.1.0-beta.1"),
             assets: [asset]
         )
-        try store.updateGitReleaseCache(id: "gh-fixture-app", etag: "\"etag-1\"", release: release)
+        let olderRelease = GitRelease(
+            id: "9001001",
+            tagName: "v1.0.0",
+            name: "Fixture App v1.0.0",
+            body: "Initial release",
+            isDraft: false,
+            isPrerelease: false,
+            publishedAt: "2026-11-01T18:00:00Z",
+            htmlURL: URL(string: "https://github.com/teleporter-studio/fixture-app/releases/tag/v1.0.0"),
+            assets: [asset]
+        )
+        try store.updateGitReleaseCache(id: "gh-fixture-app", etag: "\"etag-1\"", releases: [release, olderRelease])
         try store.updateGitInstallPin(
             id: "gh-fixture-app",
             packageName: "studio.teleporter.fixtureapp",
@@ -187,14 +202,16 @@ struct CatalogStoreTests {
         #expect(storedGit.latestRelease?.tagName == "v1.1.0-beta.1")
         #expect(storedGit.latestRelease?.isPrerelease == true)
         #expect(storedGit.latestRelease?.assets.count == 1)
+        #expect(storedGit.recentReleases.map(\.tagName) == ["v1.1.0-beta.1", "v1.0.0"])
         #expect(storedGit.config.lastInstalledVersionCode == 2)
         #expect(storedGit.config.pinnedSignerSha256 == String(repeating: "D", count: 64))
 
-        // 304 touch preserves cached release while updating checked timestamp & ETag.
+        // 304 touch preserves cached releases while updating checked timestamp & ETag.
         try store.updateGitReleaseCache(id: "gh-fixture-app", etag: "\"etag-2\"", release: nil)
         let after304 = try #require(try store.gitReleaseApp(id: "gh-fixture-app"))
         #expect(after304.etag == "\"etag-2\"")
         #expect(after304.latestRelease?.tagName == "v1.1.0-beta.1")
+        #expect(after304.recentReleases.map(\.tagName) == ["v1.1.0-beta.1", "v1.0.0"])
 
         // Test setIgnored, pinSource, and importSyncConfig deletions.
         try store.setIgnored(true, packageName: "org.example.mute")

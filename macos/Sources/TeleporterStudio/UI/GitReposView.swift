@@ -110,8 +110,16 @@ struct GitAppDetailView: View {
         app.config.pinnedPackageName.flatMap { state.installedPackages[$0] }
     }
 
+    private var displayedRelease: GitRelease? {
+        if let chosenId = state.selectedGitReleaseIdByApp[app.id],
+           let match = app.recentReleases.first(where: { $0.id == chosenId }) {
+            return match
+        }
+        return app.recentReleases.first ?? app.latestRelease
+    }
+
     private var rankedAssetsResult: (ranked: [RankedAPKAsset], regexError: String?) {
-        guard let release = app.latestRelease else { return ([], nil) }
+        guard let release = displayedRelease else { return ([], nil) }
         do {
             let ranked = try APKAssetResolver.rankedCandidates(
                 from: release.assets,
@@ -142,6 +150,10 @@ struct GitAppDetailView: View {
 
                 Divider()
 
+                if app.recentReleases.count > 1 {
+                    recentReleasesSection
+                }
+
                 apkAssetPickerSection
 
                 pinnedIdentitySection
@@ -152,6 +164,45 @@ struct GitAppDetailView: View {
         }
         .onAppear { syncDraftsFromApp() }
         .onChange(of: app.id) { _, _ in syncDraftsFromApp() }
+    }
+
+    @ViewBuilder
+    private var recentReleasesSection: some View {
+        GroupBox("Releases (\(app.recentReleases.count) recent)") {
+            HStack(spacing: 12) {
+                Picker(
+                    "Release",
+                    selection: Binding(
+                        get: { displayedRelease?.id ?? "" },
+                        set: { newId in
+                            state.selectedGitReleaseIdByApp[app.id] = newId
+                            state.selectedGitAssetIdByApp.removeValue(forKey: app.id)
+                        }
+                    )
+                ) {
+                    ForEach(Array(app.recentReleases.enumerated()), id: \.element.id) { idx, release in
+                        let latestTag = idx == 0 ? " [Latest]" : ""
+                        let preTag = release.isPrerelease ? " [Pre-release]" : ""
+                        let dateSuffix = release.publishedAt.map { " • \($0.prefix(10))" } ?? ""
+                        Text("\(release.tagName)\(latestTag)\(preTag)\(dateSuffix)")
+                            .tag(release.id)
+                    }
+                }
+                .pickerStyle(.menu)
+
+                Spacer()
+
+                if let release = displayedRelease, release.id != app.latestRelease?.id {
+                    Button("Jump to Latest") {
+                        state.selectedGitReleaseIdByApp.removeValue(forKey: app.id)
+                        state.selectedGitAssetIdByApp.removeValue(forKey: app.id)
+                    }
+                    .controlSize(.small)
+                }
+            }
+            .padding(6)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
     }
 
     private func syncDraftsFromApp() {
@@ -174,14 +225,14 @@ struct GitAppDetailView: View {
                 HStack(spacing: 8) {
                     Text(app.config.displayName)
                         .font(.title.bold())
-                    if let tag = app.latestRelease?.tagName {
+                    if let tag = displayedRelease?.tagName {
                         Text(tag)
                             .font(.subheadline.monospaced())
                             .padding(.horizontal, 7)
                             .padding(.vertical, 2)
                             .background(Color.accentColor.opacity(0.14), in: Capsule())
                     }
-                    if app.latestRelease?.isPrerelease == true {
+                    if displayedRelease?.isPrerelease == true {
                         Text("Pre-release")
                             .font(.caption.weight(.semibold))
                             .foregroundStyle(.orange)
@@ -196,7 +247,7 @@ struct GitAppDetailView: View {
                         Link("\(app.config.owner)/\(app.config.repo)", destination: url)
                             .font(.caption.monospaced())
                     }
-                    if let releaseURL = app.latestRelease?.htmlURL {
+                    if let releaseURL = displayedRelease?.htmlURL {
                         Link("Release Page", destination: releaseURL)
                             .font(.caption)
                     }
@@ -213,7 +264,7 @@ struct GitAppDetailView: View {
 
             VStack(alignment: .trailing, spacing: 6) {
                 HStack(spacing: 8) {
-                    Button("Check Release") {
+                    Button("Check Releases") {
                         Task { await state.refreshGitRepo(id: app.id) }
                     }
                     if let pkg = app.config.pinnedPackageName, installed != nil {
@@ -223,7 +274,7 @@ struct GitAppDetailView: View {
                         .disabled(state.selectedDevice?.state.isReady != true || state.activeInstallStages[app.id] != nil)
                     }
                     Button(installed == nil ? "Install APK" : "Update APK") {
-                        if let release = app.latestRelease, let asset = selectedAsset {
+                        if let release = displayedRelease, let asset = selectedAsset {
                             Task { await state.installGitReleaseApp(app: app, release: release, asset: asset) }
                         }
                     }
@@ -367,8 +418,8 @@ struct GitAppDetailView: View {
     }
 
     private var releaseNotesSection: some View {
-        GroupBox("Release Notes") {
-            if let body = app.latestRelease?.body, !body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+        GroupBox("Release Notes\(displayedRelease.map { " (\($0.tagName))" } ?? "")") {
+            if let body = displayedRelease?.body, !body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 MarkdownNotesView(markdown: body)
                     .padding(6)
             } else {

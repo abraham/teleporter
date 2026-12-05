@@ -173,6 +173,7 @@ final class AppState {
     // GitHub / Git Releases
     var gitApps: [StoredGitReleaseApp] = []
     var selectedGitAppId: String? = nil
+    var selectedGitReleaseIdByApp: [String: String] = [:]
     var selectedGitAssetIdByApp: [String: String] = [:]
     var isRefreshingGitRepos = false
     var showingAddGitRepoSheet = false
@@ -306,6 +307,7 @@ final class AppState {
     // Core services
     let store: CatalogStore
     let iconCache: IconCache
+    let screenshotCache: IconCache
     let downloadManager: APKDownloadManager
     private let fdroidClient = FDroidRepoClient()
     private let tokenStore = KeychainTokenStore()
@@ -360,6 +362,12 @@ final class AppState {
 
         self.store = CatalogStore(database: database)
         self.iconCache = IconCache(cacheDirectory: caches.appendingPathComponent("icons", isDirectory: true))
+        self.screenshotCache = IconCache(
+            cacheDirectory: caches.appendingPathComponent("screenshots", isDirectory: true),
+            maxIconBytes: 8 * 1024 * 1024,
+            maxMemoryEntries: 64,
+            maxDiskBytes: 128 * 1024 * 1024
+        )
         self.downloadManager = APKDownloadManager(cacheDirectory: caches.appendingPathComponent("apks", isDirectory: true))
 
         refreshADBPath()
@@ -758,6 +766,19 @@ final class AppState {
         return URL(string: cleanBase + cleanPath)
     }
 
+    func screenshotURLs(for app: StoredFDroidApp) -> [URL] {
+        guard !app.screenshots.isEmpty,
+              let repo = fdroidRepos.first(where: { $0.id == app.repoId }) else {
+            return []
+        }
+        let cleanBase = repo.config.url.hasSuffix("/") ? String(repo.config.url.dropLast()) : repo.config.url
+        return app.screenshots.compactMap { path in
+            guard !path.isEmpty else { return nil }
+            let cleanPath = path.hasPrefix("/") ? path : "/\(path)"
+            return URL(string: cleanBase + cleanPath)
+        }
+    }
+
     func toggleFDroidRepo(id: String, enabled: Bool) {
         guard var config = fdroidRepos.first(where: { $0.id == id })?.config else { return }
         config.enabled = enabled
@@ -865,8 +886,11 @@ final class AppState {
             expectedCertFingerprint: expectedCertFingerprint
         )
         try store.upsertGitReleaseApp(config)
-        // Seed the already-fetched release + ETag so we don't make a duplicate GitHub API call.
-        try store.updateGitReleaseCache(id: config.id, etag: preview.etag, release: preview.latestRelease)
+        // Seed the already-fetched releases + ETag so we don't make a duplicate GitHub API call.
+        let seededReleases = preview.recentReleases.isEmpty
+            ? preview.latestRelease.map { [$0] }
+            : preview.recentReleases
+        try store.updateGitReleaseCache(id: config.id, etag: preview.etag, releases: seededReleases)
         if let selectedAssetId {
             selectedGitAssetIdByApp[config.id] = selectedAssetId
         }
@@ -951,20 +975,21 @@ final class AppState {
         errorMessage = nil
         let provider = GitHubReleaseProvider(tokenStore: tokenStore)
         do {
-            let fetched = try await provider.fetchReleases(
+            let fetched = try await provider.fetchRecentReleases(
                 owner: stored.config.owner,
                 repo: stored.config.repo,
                 includePrereleases: stored.config.includePrereleases,
+                limit: 10,
                 etag: stored.etag
             )
             switch fetched {
             case let .notModified(etag, _):
-                try store.updateGitReleaseCache(id: id, etag: etag, release: nil)
+                try store.updateGitReleaseCache(id: id, etag: etag, releases: nil)
                 statusMessage = "\(stored.config.displayName) is unchanged (304)."
             case let .releases(releases, etag, _):
-                try store.updateGitReleaseCache(id: id, etag: etag, release: releases.first)
+                try store.updateGitReleaseCache(id: id, etag: etag, releases: releases)
                 if let latest = releases.first {
-                    statusMessage = "Updated \(stored.config.displayName) to \(latest.tagName)."
+                    statusMessage = "Loaded \(releases.count) release(s) for \(stored.config.displayName) (latest \(latest.tagName))."
                 }
             }
             reloadAllFromStore()

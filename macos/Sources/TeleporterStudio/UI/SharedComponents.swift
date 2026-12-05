@@ -45,6 +45,64 @@ struct RemoteIconView: View {
     }
 }
 
+struct RemoteScreenshotView: View {
+    let url: URL
+    let cache: IconCache
+    var height: CGFloat = 260
+
+    @LocalState private var image: NSImage?
+    @LocalState private var failed = false
+
+    var body: some View {
+        Group {
+            if let image {
+                Image(nsImage: image)
+                    .resizable()
+                    .interpolation(.high)
+                    .aspectRatio(contentMode: .fit)
+                    .frame(height: height)
+                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                            .stroke(Color.secondary.opacity(0.2), lineWidth: 1)
+                    )
+            } else if failed {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .fill(Color.secondary.opacity(0.10))
+                    Image(systemName: "photo")
+                        .foregroundStyle(.secondary)
+                }
+                .frame(width: height * 0.56, height: height)
+            } else {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .fill(Color.secondary.opacity(0.10))
+                    ProgressView().controlSize(.small)
+                }
+                .frame(width: height * 0.56, height: height)
+            }
+        }
+        .task(id: url) {
+            image = nil
+            failed = false
+            do {
+                let data = try await cache.iconData(for: url)
+                guard !Task.isCancelled else { return }
+                if let loaded = NSImage(data: data) {
+                    image = loaded
+                } else {
+                    failed = true
+                }
+            } catch {
+                if !Task.isCancelled {
+                    failed = true
+                }
+            }
+        }
+    }
+}
+
 /// Renders GitHub/F-Droid Markdown release notes natively with headings, bullet points, and inline formatting.
 struct MarkdownNotesView: View {
     let markdown: String
