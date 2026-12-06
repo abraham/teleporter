@@ -140,4 +140,82 @@ class SyncProtocolTest {
         assertFalse(errResp.ok)
         assertTrue(!errResp.error.isNullOrBlank())
     }
+
+    @Test
+    fun syncConfigValidationRejectsUnknownFieldsPlaintextUrlsTraversalSlugsAndDuplicates() {
+        val base = SyncConfig(
+            schemaVersion = 1,
+            updatedAt = "2026-12-04T19:00:00Z",
+            fdroidRepos = listOf(
+                FDroidRepoConfig(
+                    id = "fdroid-official",
+                    name = "F-Droid",
+                    url = "https://f-droid.org/repo",
+                    fingerprintSha256 = "A".repeat(64),
+                ),
+            ),
+        )
+        // Valid baseline passes
+        SyncProtocolCodec.validateConfig(base)
+
+        fun assertRejected(label: String, block: () -> Unit) {
+            try {
+                block()
+                fail("Expected rejection for: $label")
+            } catch (_: Exception) {
+                // expected
+            }
+        }
+
+        // Unknown JSON key rejected
+        assertRejected("unknown top-level key") {
+            val raw = """{"schemaVersion":1,"updatedAt":"2026-12-04T19:00:00Z","fdroidRepos":[],"gitReleaseApps":[],"ignoredPackages":[],"pinnedPackageSources":{},"evil":true}"""
+            SyncProtocolCodec.decodeConfig(SyncProtocolCodec.encodeBase64Url(raw))
+        }
+
+        // Plaintext loopback F-Droid URL rejected
+        assertRejected("plaintext loopback url") {
+            SyncProtocolCodec.validateConfig(
+                base.copy(
+                    fdroidRepos = listOf(base.fdroidRepos.first().copy(url = "http://127.0.0.1:8080/repo")),
+                ),
+            )
+        }
+
+        // Duplicate F-Droid repo ID rejected
+        assertRejected("duplicate fdroid id") {
+            SyncProtocolCodec.validateConfig(base.copy(fdroidRepos = base.fdroidRepos + base.fdroidRepos))
+        }
+
+        // Path-traversal owner rejected
+        assertRejected("owner path traversal") {
+            SyncProtocolCodec.validateConfig(
+                base.copy(
+                    gitReleaseApps = listOf(
+                        GitReleaseAppConfig(
+                            id = "gh-bad",
+                            provider = GitProviderKind.GITHUB,
+                            displayName = "Bad",
+                            repoUrl = "https://github.com/o/r",
+                            owner = "..",
+                            repo = "r",
+                        ),
+                    ),
+                ),
+            )
+        }
+
+        // Invalid package name in ignoredPackages rejected
+        assertRejected("invalid ignored package name") {
+            SyncProtocolCodec.validateConfig(base.copy(ignoredPackages = listOf("not a package")))
+        }
+
+        // Socket name & token helpers
+        assertTrue(SyncProtocolCodec.isValidSocketName("teleporter_sync_0123456789abcdef01234567"))
+        assertFalse(SyncProtocolCodec.isValidSocketName("teleporter_sync"))
+        assertFalse(SyncProtocolCodec.isValidSocketName("chrome_devtools_remote"))
+        assertTrue(SyncSocketFraming.tokensMatch("deadbeef", "deadbeef"))
+        assertFalse(SyncSocketFraming.tokensMatch("deadbeef", "deadbeee"))
+        assertFalse(SyncSocketFraming.tokensMatch("deadbeef", null))
+    }
 }

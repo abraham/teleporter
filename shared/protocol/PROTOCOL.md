@@ -33,15 +33,19 @@ All JSON payloads are UTF-8 encoded and base64url-encoded (without padding) when
 | `pullConfig`           | Android → Mac | _(none)_                                   | `ok` (bool), `configBase64` (string — JSON matching `sync-config.schema.json`)                                                                                                                                                                                                                                 |
 | `pushConfig`           | Mac → Android | base64url JSON (`sync-config.schema.json`) | `ok` (bool), `appliedUpdatedAt` (string), `error` (string, optional). Also reconciles pending updates & notifications against newly ignored apps / synced Git pins.                                                                                                                                            |
 | `getInstalledPackages` | Android → Mac | _(none)_                                   | `ok` (bool), `packagesBase64` (string — JSON array of installed packages with `packageName`, `versionCode`, `versionName`, `installerPackageName`, `initiatingPackageName`, `signerSha256`, `pastSignersSha256`). Also reconciles pending updates & clears notifications for apps updated/uninstalled via ADB. |
-| `startSocketServer`    | Mac → Android | _(none)_                                   | `ok` (bool), `socketName` (string, `"teleporter_sync"`). Ensures `localabstract:teleporter_sync` is listening before Mac opens an `adb forward` tunnel for >256 KB pushes.                                                                                                                                     |
+| `startSocketServer`    | Mac → Android | _(none)_                                   | `ok` (bool), `socketName` (string, `teleporter_sync_<random_hex>`), `sessionToken` (64-hex random bearer token). Starts a single-use authenticated `localabstract:<socketName>` listener before Mac opens an `adb forward` tunnel for >256 KB pushes.                                                          |
+
+### Provider Ownership Verification
+
+Before invoking any `content call` RPC, Teleporter Studio verifies via `adb shell dumpsys package providers` that `studio.teleporter.companion.sync` resolves to `studio.teleporter.companion` (and checks any pinned Companion signing certificate SHA-256), preventing a rogue third-party app from squatting on the authority when Companion is not installed.
 
 ### Large Payload Fallback (`>256 KB`)
 
 Android Binder transactions have a 1 MB buffer ceiling. Because `sync-config.json` and `getInstalledPackages` are typically <50 KB, `content call` is fast and sufficient. When a payload exceeds **256 KB**:
 
-1. **Android → Mac (`pullConfig`, `getInstalledPackages`):** `SyncContentProvider` starts `LocalServerSocket("teleporter_sync")` and returns `ok=true, useSocketFallback=true, socketName=teleporter_sync`.
-2. **Mac → Android (`pushConfig`):** Teleporter Studio calls `startSocketServer` via `content call`, then opens `adb -s <serial> forward tcp:0 localabstract:teleporter_sync`.
-3. **Framing & Access Control:** Requests (`{"method": "...", "arg": "..."}`) and responses (`{"ok": true, ...}`) use 4-byte big-endian length-prefixed UTF-8 JSON (32 MiB cap). `SyncSocketServer` enforces `LocalSocket.peerCredentials.uid` (`SO_PEERCRED`) == `Process.SHELL_UID` (`2000`) or self UID on every connection, and Teleporter Studio always removes the forward via `adb -s <serial> forward --remove tcp:<port>`.
+1. **Android → Mac (`pullConfig`, `getInstalledPackages`):** `SyncContentProvider` starts a single-use `LocalServerSocket` with a fresh random name `teleporter_sync_<24_hex>` and 256-bit `sessionToken`, returning `ok=true, useSocketFallback=true, socketName=<name>, sessionToken=<token>`.
+2. **Mac → Android (`pushConfig`):** Teleporter Studio calls `startSocketServer` via `content call`, verifies `socketName` matches `^teleporter_sync_[0-9a-f]{16,64}$`, then opens `adb -s <serial> forward tcp:0 localabstract:<socketName>`.
+3. **Framing, Mutual Authentication & Cleanup:** Requests (`{"method": "...", "arg": "...", "sessionToken": "..."}`) and responses (`{"ok": true, "sessionToken": "...", ...}`) use 4-byte big-endian length-prefixed UTF-8 JSON (32 MiB cap). `SyncSocketServer` enforces both `SO_PEERCRED` UID == `Process.SHELL_UID` (`2000`) or self UID and constant-time `sessionToken` verification, echoes `sessionToken` back so macOS mutually authenticates the peer, and closes the listener after one authenticated exchange (or a 30s idle timeout). Teleporter Studio always removes the forward via a detached cleanup task (`adb -s <serial> forward --remove tcp:<port>`) even on task cancellation.
 
 ## 3. Conflict Resolution
 

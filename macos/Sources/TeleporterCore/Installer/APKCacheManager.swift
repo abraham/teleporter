@@ -15,15 +15,18 @@ private struct CachedETagEntry: Codable {
 public actor APKCacheManager {
     private let cacheDirectory: URL
     private let downloader: any APKStreamingDownloader
+    private let allowInsecureLoopback: Bool
     private var activeURLKeys: Set<String> = []
     private var urlWaiters: [String: [CheckedContinuation<Void, Never>]] = [:]
 
     public init(
         cacheDirectory: URL,
-        downloader: any APKStreamingDownloader = URLSessionAPKDownloader()
+        downloader: (any APKStreamingDownloader)? = nil,
+        allowInsecureLoopback: Bool = false
     ) {
         self.cacheDirectory = cacheDirectory
-        self.downloader = downloader
+        self.allowInsecureLoopback = allowInsecureLoopback
+        self.downloader = downloader ?? URLSessionAPKDownloader(allowInsecureLoopback: allowInsecureLoopback)
     }
 
     private func acquireURLSlot(_ key: String) async {
@@ -56,7 +59,7 @@ public actor APKCacheManager {
         expectedSha256: String? = nil,
         onProgress: @escaping @Sendable (APKDownloadProgress) -> Void = { _ in }
     ) async throws -> URL {
-        guard TeleporterURLSession.isAllowedURL(url) else {
+        guard TeleporterURLSession.isAllowedURL(url, allowInsecureLoopback: allowInsecureLoopback) else {
             throw APKDownloadError.insecureURL(url.absoluteString)
         }
         try FileManager.default.createDirectory(at: cacheDirectory, withIntermediateDirectories: true)

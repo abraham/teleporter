@@ -134,9 +134,16 @@ public extension APKStreamingDownloader {
 /// and Swift Task cancellation.
 public struct URLSessionAPKDownloader: APKStreamingDownloader {
     private let session: URLSession
+    private let allowInsecureLoopback: Bool
 
-    public init(session: URLSession = TeleporterURLSession.downloadSession) {
-        self.session = session
+    public init(
+        session: URLSession? = nil,
+        allowInsecureLoopback: Bool = false
+    ) {
+        self.allowInsecureLoopback = allowInsecureLoopback
+        self.session = session ?? (allowInsecureLoopback
+            ? TeleporterURLSession.makeEphemeralSession(requestTimeout: 60, resourceTimeout: 1800, allowInsecureLoopback: true)
+            : TeleporterURLSession.downloadSession)
     }
 
     public func download(
@@ -172,7 +179,7 @@ public struct URLSessionAPKDownloader: APKStreamingDownloader {
         onMetadata: @escaping @Sendable (APKDownloadMetadata) -> Void,
         onProgress: @escaping @Sendable (APKDownloadProgress) -> Void
     ) async throws -> APKDownloadOutcome {
-        guard TeleporterURLSession.isAllowedURL(url) else {
+        guard TeleporterURLSession.isAllowedURL(url, allowInsecureLoopback: allowInsecureLoopback) else {
             throw APKDownloadError.insecureURL(url.absoluteString)
         }
         try Task.checkCancellation()
@@ -236,6 +243,7 @@ public struct URLSessionAPKDownloader: APKStreamingDownloader {
                     url: url,
                     destinationURL: destinationURL,
                     requestedRangeOffset: requestedRangeOffset,
+                    allowInsecureLoopback: allowInsecureLoopback,
                     onMetadata: onMetadata,
                     onProgress: onProgress,
                     continuation: continuation
@@ -266,6 +274,7 @@ private final class StreamingAPKTaskDelegate: NSObject, URLSessionDataDelegate, 
     private let url: URL
     private let destinationURL: URL
     private let requestedRangeOffset: Int64
+    private let allowInsecureLoopback: Bool
     private let onMetadata: @Sendable (APKDownloadMetadata) -> Void
     private let onProgress: @Sendable (APKDownloadProgress) -> Void
     private let lock = NSLock()
@@ -286,6 +295,7 @@ private final class StreamingAPKTaskDelegate: NSObject, URLSessionDataDelegate, 
         url: URL,
         destinationURL: URL,
         requestedRangeOffset: Int64,
+        allowInsecureLoopback: Bool,
         onMetadata: @escaping @Sendable (APKDownloadMetadata) -> Void,
         onProgress: @escaping @Sendable (APKDownloadProgress) -> Void,
         continuation: CheckedContinuation<APKDownloadOutcome, Error>
@@ -293,6 +303,7 @@ private final class StreamingAPKTaskDelegate: NSObject, URLSessionDataDelegate, 
         self.url = url
         self.destinationURL = destinationURL
         self.requestedRangeOffset = requestedRangeOffset
+        self.allowInsecureLoopback = allowInsecureLoopback
         self.onMetadata = onMetadata
         self.onProgress = onProgress
         self.continuation = continuation
@@ -305,7 +316,8 @@ private final class StreamingAPKTaskDelegate: NSObject, URLSessionDataDelegate, 
         newRequest request: URLRequest,
         completionHandler: @escaping @Sendable (URLRequest?) -> Void
     ) {
-        guard let nextURL = request.url, TeleporterURLSession.isAllowedURL(nextURL) else {
+        guard let nextURL = request.url,
+              TeleporterURLSession.isAllowedURL(nextURL, allowInsecureLoopback: allowInsecureLoopback) else {
             lock.lock()
             recordedError = APKDownloadError.insecureURL(request.url?.absoluteString ?? "")
             lock.unlock()
@@ -319,6 +331,7 @@ private final class StreamingAPKTaskDelegate: NSObject, URLSessionDataDelegate, 
            let nextHost = nextURL.host?.lowercased(),
            originalHost != nextHost {
             sanitized.setValue(nil, forHTTPHeaderField: "Authorization")
+            sanitized.setValue(nil, forHTTPHeaderField: "PRIVATE-TOKEN")
         }
         completionHandler(sanitized)
     }

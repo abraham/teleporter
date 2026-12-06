@@ -182,11 +182,35 @@ public final class DeviceStore {
 
         do {
             async let propsTask = client.readDeviceProperties(serial: device.serial)
-            async let pingTask = syncClient.ping(serial: device.serial)
+            async let companionPkgTask = client.inspectPackage(
+                serial: device.serial,
+                packageName: CompanionSyncClient.companionPackageName
+            )
             let resolvedProps = try await propsTask
-            let resolvedPing = (try? await pingTask) ?? nil
+            let installedCompanion = (try? await companionPkgTask) ?? nil
             guard !Task.isCancelled, activeRefreshGeneration == generation else { return }
             deviceProperties = resolvedProps
+
+            // Verify Companion's package exists and, if a pinned Companion signer is stored locally,
+            // that its signing certificate matches before trusting the ContentProvider.
+            let pinnedCompanionSigner = (try? await container.store.gitReleaseAppAsync(
+                id: CompanionInstallerService.trackedAppId
+            ))?.config.pinnedSignerSha256
+            let companionTrusted: Bool = {
+                guard let installedCompanion else { return false }
+                if let pinnedCompanionSigner, !pinnedCompanionSigner.isEmpty {
+                    return installedCompanion.matchesSigner(pinnedCompanionSigner)
+                }
+                return true
+            }()
+
+            let resolvedPing: CompanionPingResult?
+            if companionTrusted {
+                resolvedPing = (try? await syncClient.ping(serial: device.serial)) ?? nil
+            } else {
+                resolvedPing = nil
+            }
+            guard !Task.isCancelled, activeRefreshGeneration == generation else { return }
             companionPing = resolvedPing
 
             // Prefer fast Companion getInstalledPackages (<100 ms); fall back to ADB dumpsys package if unavailable.
@@ -199,7 +223,10 @@ public final class DeviceStore {
                 resolvedPkgs = try await client.listInstalledThirdPartyPackages(serial: device.serial)
             }
             guard !Task.isCancelled, activeRefreshGeneration == generation else { return }
-            installedPackages = Dictionary(uniqueKeysWithValues: resolvedPkgs.map { ($0.packageName, $0) })
+            installedPackages = Dictionary(
+                resolvedPkgs.map { ($0.packageName, $0) },
+                uniquingKeysWith: { _, latest in latest }
+            )
             await refreshInstalledFDroidMatches()
 
             if resolvedPing != nil {

@@ -178,7 +178,7 @@ class EndToEndIntegrationTest {
             val baseUrl = server.baseUrl
             val snapshotStore = FileFDroidSnapshotStore(tempDir)
             val engine = UpdateCheckEngine(
-                fdroidChecker = FDroidRepoChecker(OkHttpFDroidClient()),
+                fdroidChecker = FDroidRepoChecker(OkHttpFDroidClient(), allowInsecureLoopback = true),
                 gitChecker = GitReleaseChecker(
                     httpClient = OkHttpGitHttpClient(),
                     githubApiBaseUrl = baseUrl,

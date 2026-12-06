@@ -98,12 +98,19 @@ if "$ADB_BIN" -s "$SERIAL" shell pm path "$COMPANION_PKG" >/dev/null 2>&1; then
     echo "startSocketServer failed: $START_OUT" >&2
     exit 1
   fi
-  FORWARD_PORT="$("$ADB_BIN" -s "$SERIAL" forward tcp:0 localabstract:teleporter_sync | tr -d '\r\n')"
-  python3 - "$FORWARD_PORT" <<'PY'
+  SOCKET_NAME="$(printf '%s' "$START_OUT" | sed -n 's/.*socketName=\([^,}]*\).*/\1/p')"
+  SESSION_TOKEN="$(printf '%s' "$START_OUT" | sed -n 's/.*sessionToken=\([^,}]*\).*/\1/p')"
+  if [ -z "$SOCKET_NAME" ] || [ -z "$SESSION_TOKEN" ]; then
+    echo "Missing socketName or sessionToken from startSocketServer: $START_OUT" >&2
+    exit 1
+  fi
+  FORWARD_PORT="$("$ADB_BIN" -s "$SERIAL" forward tcp:0 "localabstract:${SOCKET_NAME}" | tr -d '\r\n')"
+  python3 - "$FORWARD_PORT" "$SESSION_TOKEN" <<'PY'
 import json, socket, struct, sys
 
 port = int(sys.argv[1])
-req = json.dumps({"method": "ping"}).encode("utf-8")
+token = sys.argv[2]
+req = json.dumps({"method": "ping", "sessionToken": token}).encode("utf-8")
 with socket.create_connection(("127.0.0.1", port), timeout=10) as s:
     s.sendall(struct.pack(">I", len(req)) + req)
     hdr = s.recv(4)
@@ -116,6 +123,7 @@ with socket.create_connection(("127.0.0.1", port), timeout=10) as s:
         body += chunk
     resp = json.loads(body.decode("utf-8"))
     assert resp.get("ok") is True, f"Socket ping failed: {resp}"
+    assert resp.get("sessionToken") == token, "Socket response sessionToken mismatch"
     print(f"    adb forward socket ping OK: protocolVersion={resp.get('protocolVersion')}")
 PY
 else

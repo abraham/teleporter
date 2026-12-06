@@ -63,21 +63,37 @@ class SyncContentProviderInstrumentedTest {
         assertNotNull(unknown)
         assertFalse(unknown!!.getBoolean("ok"))
 
-        // Start abstract socket fallback server and exchange a framed ping over localabstract:teleporter_sync.
+        // Start per-session abstract socket fallback server and verify mutual session-token auth.
         val started = resolver.call(authorityUri, SyncProtocolCodec.METHOD_START_SOCKET_SERVER, null, null)
         assertNotNull(started)
         assertTrue(started!!.getBoolean("ok"))
         val socketName = started.getString("socketName")
-        assertEquals(SyncProtocolCodec.SOCKET_NAME, socketName)
+        val sessionToken = started.getString("sessionToken")
+        assertNotNull(socketName)
+        assertNotNull(sessionToken)
+        assertTrue(SyncProtocolCodec.isValidSocketName(socketName!!))
 
+        // Unauthorized request without sessionToken is rejected.
         LocalSocket().use { socket ->
-            socket.connect(LocalSocketAddress(socketName!!, LocalSocketAddress.Namespace.ABSTRACT))
-            val reqBytes = SyncSocketFraming.encodeRequest(SyncSocketRequest(method = SyncProtocolCodec.METHOD_PING))
+            socket.connect(LocalSocketAddress(socketName, LocalSocketAddress.Namespace.ABSTRACT))
+            val unauthReq = SyncSocketFraming.encodeRequest(SyncSocketRequest(method = SyncProtocolCodec.METHOD_PING))
+            SyncSocketFraming.writeFrame(socket.outputStream, unauthReq)
+            val resp = SyncSocketFraming.decodeResponse(SyncSocketFraming.readFrame(socket.inputStream))
+            assertFalse(resp.ok)
+        }
+
+        // Authorized request with sessionToken succeeds and echoes the token.
+        LocalSocket().use { socket ->
+            socket.connect(LocalSocketAddress(socketName, LocalSocketAddress.Namespace.ABSTRACT))
+            val reqBytes = SyncSocketFraming.encodeRequest(
+                SyncSocketRequest(method = SyncProtocolCodec.METHOD_PING, sessionToken = sessionToken),
+            )
             SyncSocketFraming.writeFrame(socket.outputStream, reqBytes)
             val respBytes = SyncSocketFraming.readFrame(socket.inputStream)
             val resp = SyncSocketFraming.decodeResponse(respBytes)
             assertTrue(resp.ok)
             assertEquals(SyncProtocolCodec.PROTOCOL_VERSION, resp.protocolVersion)
+            assertEquals(sessionToken, resp.sessionToken)
         }
     }
 }

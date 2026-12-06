@@ -55,6 +55,7 @@ sealed class FDroidSyncOutcome {
  */
 class FDroidRepoChecker(
     private val httpClient: FDroidHttpClient,
+    private val allowInsecureLoopback: Boolean = false,
 ) {
     private val json = Json { ignoreUnknownKeys = true }
 
@@ -245,7 +246,7 @@ class FDroidRepoChecker(
         val host = uri.host?.lowercase()
         if (host.isNullOrEmpty()) throw FDroidException.InvalidRepositoryUrl(raw)
         val valid = scheme == "https" ||
-            (scheme == "http" && (host == "localhost" || host == "127.0.0.1" || host == "::1"))
+            (allowInsecureLoopback && scheme == "http" && (host == "localhost" || host == "127.0.0.1" || host == "::1" || host == "[::1]"))
         if (!valid) throw FDroidException.InvalidRepositoryUrl(raw)
         return trimmed.trimEnd('/')
     }

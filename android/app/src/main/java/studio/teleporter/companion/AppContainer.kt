@@ -37,6 +37,22 @@ class AppContainer(context: Context) {
         .readTimeout(HTTP_READ_TIMEOUT_SECONDS, TimeUnit.SECONDS)
         .writeTimeout(HTTP_WRITE_TIMEOUT_SECONDS, TimeUnit.SECONDS)
         .callTimeout(HTTP_CALL_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+        .followSslRedirects(false)
+        .addNetworkInterceptor { chain ->
+            val request = chain.request()
+            val response = chain.proceed(request)
+            // Block any redirect that attempts to carry sensitive auth headers across hosts.
+            val location = response.header("Location")
+            if (response.isRedirect && location != null &&
+                (request.header("PRIVATE-TOKEN") != null || request.header("Authorization") != null)
+            ) {
+                val targetHost = request.url.resolve(location)?.host
+                if (targetHost != null && !targetHost.equals(request.url.host, ignoreCase = true)) {
+                    throw java.io.IOException("Blocked cross-host redirect for authenticated request")
+                }
+            }
+            response
+        }
         .build()
 
     val preferences: CompanionPreferences = CompanionPreferences(appContext)
