@@ -27,7 +27,7 @@ class TeleporterApplication : Application() {
             appContainer.repository.seedDefaultsIfEmpty()
             appContainer.packageReconciliationCoordinator.reconcileAndRefreshIfStale()
         }
-        appContainer.workScheduler.schedulePeriodicCheck(
+        appContainer.workScheduler.syncPeriodicCheck(
             settings = appContainer.preferences.settings.value,
             replaceExisting = false,
         )

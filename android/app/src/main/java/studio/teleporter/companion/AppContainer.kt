@@ -15,7 +15,6 @@ import studio.teleporter.companion.data.scanner.AdvancedProtectionStatus
 import studio.teleporter.companion.data.scanner.PackageScanner
 import studio.teleporter.companion.data.security.KeystoreTokenStore
 import studio.teleporter.companion.domain.PackageReconciliationCoordinator
-import studio.teleporter.companion.domain.SourceManagementCoordinator
 import studio.teleporter.companion.domain.engine.FDroidSourceMatcher
 import studio.teleporter.companion.domain.engine.UpdateCheckEngine
 import studio.teleporter.companion.fdroid.FDroidRepoChecker
@@ -79,11 +78,6 @@ class AppContainer(context: Context) {
         refreshNotifications = notificationManager::refreshAfterPackageChange,
         cancelNotification = notificationManager::cancel,
         onPackageChanged = appIconLoader::evict,
-    )
-    val sourceManagementCoordinator: SourceManagementCoordinator = SourceManagementCoordinator(
-        repository = repository,
-        refreshFDroidMatchedSources = { packageReconciliationCoordinator.refreshFDroidMatchedSources() },
-        refreshNotifications = notificationManager::refreshAfterPackageChange,
     )
     val syncRequestHandler: SyncRequestHandler = SyncRequestHandler(
         repository = repository,

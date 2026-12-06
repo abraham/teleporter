@@ -37,13 +37,3 @@ sealed interface UpdateCheckStatus {
     val isActive: Boolean
         get() = this is Queued || this is Running
 }
-
-/**
- * Submission lifecycle for dialogs backed by async persistence.
- */
-sealed interface DialogSubmitState {
-    data object Idle : DialogSubmitState
-    data object Submitting : DialogSubmitState
-    data object Succeeded : DialogSubmitState
-    data class Failed(val message: String) : DialogSubmitState
-}

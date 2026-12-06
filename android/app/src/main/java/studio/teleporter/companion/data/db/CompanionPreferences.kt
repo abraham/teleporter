@@ -8,6 +8,8 @@ import kotlinx.coroutines.flow.asStateFlow
 import studio.teleporter.companion.domain.model.NotificationHistory
 
 data class CompanionSettings(
+    val dailyChecksEnabled: Boolean = true,
+    val notificationsEnabled: Boolean = true,
     val checkIntervalHours: Long = DEFAULT_CHECK_INTERVAL_HOURS,
     val wifiOnly: Boolean = true,
     val weeklyReminderEnabled: Boolean = true,
@@ -28,6 +30,16 @@ class CompanionPreferences(context: Context) {
 
     private val _settings = MutableStateFlow(readCurrent())
     val settings: StateFlow<CompanionSettings> = _settings.asStateFlow()
+
+    fun setDailyChecksEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_DAILY_CHECKS_ENABLED, enabled).apply()
+        _settings.value = readCurrent()
+    }
+
+    fun setNotificationsEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_NOTIFICATIONS_ENABLED, enabled).apply()
+        _settings.value = readCurrent()
+    }
 
     fun setCheckIntervalHours(hours: Long) {
         val clamped = if (hours in CompanionSettings.SUPPORTED_INTERVALS_HOURS) {
@@ -124,6 +136,8 @@ class CompanionPreferences(context: Context) {
             ?.filter { it.isNotBlank() }
             .orEmpty()
         return CompanionSettings(
+            dailyChecksEnabled = prefs.getBoolean(KEY_DAILY_CHECKS_ENABLED, true),
+            notificationsEnabled = prefs.getBoolean(KEY_NOTIFICATIONS_ENABLED, true),
             checkIntervalHours = prefs.getLong(
                 KEY_INTERVAL_HOURS,
                 CompanionSettings.DEFAULT_CHECK_INTERVAL_HOURS,
@@ -140,6 +154,8 @@ class CompanionPreferences(context: Context) {
 
     companion object {
         private const val PREFS_NAME = "teleporter_companion_prefs"
+        private const val KEY_DAILY_CHECKS_ENABLED = "daily_checks_enabled"
+        private const val KEY_NOTIFICATIONS_ENABLED = "notifications_enabled"
         private const val KEY_INTERVAL_HOURS = "check_interval_hours"
         private const val KEY_WIFI_ONLY = "wifi_only"
         private const val KEY_WEEKLY_REMINDER = "weekly_reminder_enabled"
