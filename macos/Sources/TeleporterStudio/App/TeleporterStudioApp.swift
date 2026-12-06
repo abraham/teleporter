@@ -28,12 +28,23 @@ struct TeleporterStudioApp: App {
                 }
         }
         .defaultSize(width: 1120, height: 720)
+        .windowToolbarStyle(.unified)
         .commands {
             CommandGroup(replacing: .newItem) {
                 Button("Add Git Repository…") {
                     appState.gitRepos.showingAddSheet = true
                 }
                 .keyboardShortcut("n", modifiers: .command)
+            }
+
+            CommandGroup(after: .sidebar) {
+                Divider()
+                ForEach(Array(SidebarSection.allCases.enumerated()), id: \.element.id) { index, section in
+                    Button(section.rawValue) {
+                        appState.selectedSection = section
+                    }
+                    .keyboardShortcut(KeyEquivalent(Character("\(index + 1)")), modifiers: .command)
+                }
             }
 
             CommandMenu("Device") {

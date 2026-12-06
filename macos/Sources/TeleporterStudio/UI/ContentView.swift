@@ -4,6 +4,7 @@ import TeleporterPresentation
 
 struct ContentView: View {
     @Bindable var state: AppState
+    @LocalState private var selectedSourceItem: SourceSelection? = .fdroidRepo(AppState.officialFDroidRepo.id)
 
     var body: some View {
         @Bindable var alerts = state.alerts
@@ -11,33 +12,31 @@ struct ContentView: View {
 
         NavigationSplitView {
             SidebarView(state: state)
-                .navigationSplitViewColumnWidth(min: 210, ideal: 235, max: 280)
+                .navigationSplitViewColumnWidth(min: 195, ideal: 220, max: 260)
         } content: {
             contentColumn
                 .navigationSplitViewColumnWidth(min: 300, ideal: 360)
         } detail: {
             detailColumn
         }
-        .safeAreaInset(edge: .bottom) {
-            if let message = alerts.errorMessage ?? alerts.statusMessage {
-                HStack(spacing: 8) {
-                    Image(systemName: alerts.errorMessage != nil ? "exclamationmark.triangle.fill" : "info.circle")
-                        .foregroundStyle(alerts.errorMessage != nil ? .orange : .secondary)
-                    Text(message)
-                        .font(.caption)
-                        .lineLimit(1)
-                    Spacer()
-                    Button("Dismiss") {
-                        alerts.dismissBanner()
-                    }
-                    .buttonStyle(.borderless)
-                    .font(.caption)
-                }
-                .padding(.horizontal, 12)
-                .padding(.vertical, 6)
-                .background(.bar)
+        .toolbar {
+            ToolbarItem(placement: .status) {
+                DeviceToolbarStatusView(state: state)
             }
         }
+        .overlay(alignment: .bottom) {
+            if let message = alerts.errorMessage ?? alerts.statusMessage {
+                FloatingToastBanner(
+                    message: message,
+                    isError: alerts.errorMessage != nil,
+                    onDismiss: { alerts.dismissBanner() }
+                )
+                .padding(.bottom, 16)
+                .padding(.horizontal, 20)
+                .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
+        }
+        .animation(.snappy(duration: 0.22), value: alerts.errorMessage ?? alerts.statusMessage)
         .sheet(
             item: $alerts.pendingTOFURequest,
             onDismiss: { alerts.promoteNextTOFURequestIfNeeded() }
@@ -112,8 +111,8 @@ struct ContentView: View {
             InstalledAppsView(state: state)
                 .navigationTitle("Installed Apps")
         case .sourcesSettings:
-            SourcesSettingsView(state: state)
-                .navigationTitle("Sources & Settings")
+            SourcesListView(state: state, selection: $selectedSourceItem)
+                .navigationTitle("Sources")
         }
     }
 
@@ -161,11 +160,7 @@ struct ContentView: View {
                 )
             }
         case .sourcesSettings:
-            ContentUnavailableView(
-                state.selectedSection.rawValue,
-                systemImage: state.selectedSection.systemImage,
-                description: Text("Manage F-Droid repositories, ignored packages, GitHub credentials, and ADB settings.")
-            )
+            SourceDetailView(state: state, selection: $selectedSourceItem)
         }
     }
 }

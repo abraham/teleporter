@@ -25,15 +25,22 @@ struct TOFUConfirmationSheet: View {
             GroupBox {
                 VStack(alignment: .leading, spacing: 8) {
                     LabeledContent("Package ID") {
-                        Text(packageName).font(.caption.monospaced()).textSelection(.enabled)
+                        HStack(spacing: 6) {
+                            Text(packageName).font(.caption.monospaced()).textSelection(.enabled)
+                            CopyButton(text: packageName, label: "package ID", iconOnly: true)
+                        }
                     }
                     LabeledContent("Version") {
                         Text("v\(versionName) (code \(versionCode))").font(.caption.monospaced())
                     }
                     VStack(alignment: .leading, spacing: 4) {
-                        Text("Signing Certificate SHA-256:")
-                            .font(.caption.weight(.semibold))
-                        Text(CertificateFingerprint.formatColonSeparated(signerSha256))
+                        let formattedSha = CertificateFingerprint.formatColonSeparated(signerSha256)
+                        HStack(spacing: 6) {
+                            Text("Signing Certificate SHA-256:")
+                                .font(.caption.weight(.semibold))
+                            CopyButton(text: formattedSha, label: "fingerprint", iconOnly: true)
+                        }
+                        Text(formattedSha)
                             .font(.caption2.monospaced())
                             .textSelection(.enabled)
                     }

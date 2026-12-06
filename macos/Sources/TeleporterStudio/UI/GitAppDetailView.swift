@@ -8,6 +8,7 @@ struct GitAppDetailView: View {
 
     @LocalState private var regexDraft: String = ""
     @LocalState private var includePrereleasesDraft: Bool = false
+    @LocalState private var filterOptionsExpanded: Bool = false
 
     private var installed: InstalledPackageInfo? {
         app.config.pinnedPackageName.flatMap { state.device.installedPackages[$0] }
@@ -26,26 +27,26 @@ struct GitAppDetailView: View {
     }
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 20) {
-                headerSection
+        DetailPageContainer {
+            headerSection
 
-                Divider()
+            Divider()
 
-                if app.recentReleases.count > 1 {
-                    recentReleasesSection
-                }
-
-                apkAssetPickerSection
-
-                pinnedIdentitySection
-
-                releaseNotesSection
+            if app.recentReleases.count > 1 {
+                recentReleasesSection
             }
-            .padding(20)
+
+            apkAssetPickerSection
+
+            pinnedIdentitySection
+
+            releaseNotesSection
         }
         .onAppear { syncDraftsAndRankings() }
-        .onChange(of: app.id) { _, _ in syncDraftsAndRankings() }
+        .onChange(of: app.id) { _, _ in
+            filterOptionsExpanded = false
+            syncDraftsAndRankings()
+        }
         .onChange(of: displayedRelease?.id) { _, _ in refreshRankings() }
         .onChange(of: regexDraft) { _, _ in refreshRankings() }
         .onChange(of: state.device.activeSupportedABIs) { _, _ in refreshRankings() }
@@ -67,7 +68,7 @@ struct GitAppDetailView: View {
 
     @ViewBuilder
     private var recentReleasesSection: some View {
-        GroupBox("Releases (\(app.recentReleases.count) recent)") {
+        DetailSection("Releases (\(app.recentReleases.count) recent)") {
             HStack(spacing: 12) {
                 Picker(
                     "Release",
@@ -88,6 +89,7 @@ struct GitAppDetailView: View {
                     }
                 }
                 .pickerStyle(.menu)
+                .labelsHidden()
 
                 Spacer()
 
@@ -99,8 +101,6 @@ struct GitAppDetailView: View {
                     .controlSize(.small)
                 }
             }
-            .padding(6)
-            .frame(maxWidth: .infinity, alignment: .leading)
         }
     }
 
@@ -110,33 +110,17 @@ struct GitAppDetailView: View {
 
     private var headerSection: some View {
         HStack(alignment: .top, spacing: 14) {
-            ZStack {
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .fill(Color.accentColor.opacity(0.14))
-                Image(systemName: "shippingbox.fill")
-                    .font(.system(size: 28))
-                    .foregroundStyle(Color.accentColor)
-            }
-            .frame(width: 60, height: 60)
+            SourceGlyphIcon(systemImage: "shippingbox.fill", tint: .accentColor, size: 60)
 
             VStack(alignment: .leading, spacing: 4) {
                 HStack(spacing: 8) {
                     Text(app.config.displayName)
                         .font(.title.bold())
                     if let tag = displayedRelease?.tagName {
-                        Text(tag)
-                            .font(.subheadline.monospaced())
-                            .padding(.horizontal, 7)
-                            .padding(.vertical, 2)
-                            .background(Color.accentColor.opacity(0.14), in: Capsule())
+                        StatusBadge.tag(tag, size: .regular)
                     }
                     if displayedRelease?.isPrerelease == true {
-                        Text("Pre-release")
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(.orange)
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 2)
-                            .background(Color.orange.opacity(0.15), in: Capsule())
+                        StatusBadge.prerelease(size: .regular)
                     }
                 }
 
@@ -160,55 +144,111 @@ struct GitAppDetailView: View {
 
             Spacer()
 
-            VStack(alignment: .trailing, spacing: 6) {
-                HStack(spacing: 8) {
-                    Button {
-                        Task { await state.gitRepos.refreshRepo(id: app.id) }
-                    } label: {
-                        if releaseState.isLoading {
-                            ProgressView().controlSize(.small)
-                        } else {
-                            Text("Check Releases")
-                        }
+            AppInstallActionBar(
+                primaryTitle: installed == nil ? "Install APK" : "Update APK",
+                isDeviceReady: state.device.selectedDevice?.state.isReady == true,
+                canInstall: selectedAsset != nil,
+                canUninstall: app.config.pinnedPackageName != nil && installed != nil,
+                activeStage: state.alerts.activeInstallStages[app.id],
+                onInstall: {
+                    if let release = displayedRelease, let asset = selectedAsset {
+                        Task { await state.installGitReleaseApp(app: app, release: release, asset: asset) }
                     }
-                    .disabled(releaseState.isLoading)
-                    if let pkg = app.config.pinnedPackageName, installed != nil {
-                        Button("Uninstall", role: .destructive) {
-                            state.alerts.pendingUninstallPackage = pkg
-                        }
-                        .disabled(state.device.selectedDevice?.state.isReady != true || state.alerts.activeInstallStages[app.id] != nil)
+                },
+                onUninstall: {
+                    if let pkg = app.config.pinnedPackageName {
+                        state.alerts.pendingUninstallPackage = pkg
                     }
-                    Button(installed == nil ? "Install APK" : "Update APK") {
-                        if let release = displayedRelease, let asset = selectedAsset {
-                            Task { await state.installGitReleaseApp(app: app, release: release, asset: asset) }
-                        }
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .disabled(
-                        state.device.selectedDevice?.state.isReady != true
-                            || selectedAsset == nil
-                            || state.alerts.activeInstallStages[app.id] != nil
-                    )
+                },
+                onOpenUSBGuide: {
+                    state.alerts.showingUSBOnboarding = true
                 }
-
-                if let stage = state.alerts.activeInstallStages[app.id] {
-                    InstallStageProgressView(stage: stage)
-                } else if state.device.selectedDevice?.state.isReady != true {
-                    Button("Connect device to install…") {
-                        state.alerts.showingUSBOnboarding = true
+            ) {
+                Button {
+                    Task { await state.gitRepos.refreshRepo(id: app.id) }
+                } label: {
+                    if releaseState.isLoading {
+                        ProgressView().controlSize(.small)
+                    } else {
+                        Text("Check Releases")
                     }
-                    .buttonStyle(.link)
-                    .font(.caption2)
                 }
+                .disabled(releaseState.isLoading)
             }
         }
     }
 
     private var apkAssetPickerSection: some View {
         let evaluation = rankedAssetsResult
+        let hasCustomRegex = !(app.config.assetFilterRegex ?? "").isEmpty
 
-        return GroupBox("APK Asset Picker (\(state.device.activeSupportedABIs.joined(separator: ", ")))") {
-            VStack(alignment: .leading, spacing: 12) {
+        return DetailSection("APK Asset Picker", boxed: true) {
+            HStack(spacing: 6) {
+                Text(state.device.activeSupportedABIs.joined(separator: ", "))
+                    .font(.caption.monospaced())
+                    .foregroundStyle(.secondary)
+                if hasCustomRegex {
+                    StatusBadge(text: "Custom Regex", tint: .accentColor)
+                }
+                if app.config.includePrereleases {
+                    StatusBadge.prerelease()
+                }
+            }
+        } content: {
+            if let errorMessage = releaseState.errorMessage {
+                AsyncErrorBanner(message: errorMessage) {
+                    Task { await state.gitRepos.refreshRepo(id: app.id) }
+                }
+            } else if releaseState.isLoading {
+                HStack(spacing: 8) {
+                    ProgressView().controlSize(.small)
+                    Text("Checking GitHub releases…")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+
+            if let regexError = evaluation.regexError {
+                Text("Invalid regex: \(regexError)")
+                    .font(.caption)
+                    .foregroundStyle(.red)
+            } else if releaseState.isInitial && displayedRelease == nil {
+                Text("No release fetched yet. Click \"Check Releases\" to load APK assets.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            } else if releaseState.isLoading && displayedRelease == nil {
+                EmptyView()
+            } else if releaseState.isError && displayedRelease == nil {
+                EmptyView()
+            } else if displayedRelease == nil {
+                Text("No releases found for this repository yet.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            } else if evaluation.ranked.isEmpty {
+                Text("No compatible .apk assets matched this device's ABIs (\(state.device.activeSupportedABIs.joined(separator: ", "))).")
+                    .font(.caption)
+                    .foregroundStyle(.orange)
+            } else {
+                VStack(alignment: .leading, spacing: 6) {
+                    ForEach(evaluation.ranked, id: \.asset.id) { candidate in
+                        APKAssetRowView(
+                            candidate: candidate,
+                            isSelected: selectedAsset?.id == candidate.asset.id,
+                            onSelect: { state.gitRepos.selectedAssetIdByApp[app.id] = candidate.asset.id }
+                        )
+                    }
+                }
+            }
+
+            Divider()
+
+            DisclosureGroup(
+                "Filter & Release Options",
+                isExpanded: Binding(
+                    get: { filterOptionsExpanded || evaluation.regexError != nil },
+                    set: { filterOptionsExpanded = $0 }
+                )
+            ) {
                 HStack(spacing: 12) {
                     TextField("Optional asset regex (e.g. .*-arm64-v8a\\.apk$)", text: $regexDraft)
                         .textFieldStyle(.roundedBorder)
@@ -224,136 +264,54 @@ struct GitAppDetailView: View {
                     }
                     .controlSize(.small)
                 }
-
-                if let errorMessage = releaseState.errorMessage {
-                    AsyncErrorBanner(message: errorMessage) {
-                        Task { await state.gitRepos.refreshRepo(id: app.id) }
-                    }
-                } else if releaseState.isLoading {
-                    HStack(spacing: 8) {
-                        ProgressView().controlSize(.small)
-                        Text("Checking GitHub releases…")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                }
-
-                if let regexError = evaluation.regexError {
-                    Text("Invalid regex: \(regexError)")
-                        .font(.caption)
-                        .foregroundStyle(.red)
-                } else if releaseState.isInitial && displayedRelease == nil {
-                    Text("No release fetched yet. Click \"Check Releases\" to load APK assets.")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                } else if releaseState.isLoading && displayedRelease == nil {
-                    EmptyView()
-                } else if releaseState.isError && displayedRelease == nil {
-                    EmptyView()
-                } else if displayedRelease == nil {
-                    Text("No releases found for this repository yet.")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                } else if evaluation.ranked.isEmpty {
-                    Text("No compatible .apk assets matched this device's ABIs (\(state.device.activeSupportedABIs.joined(separator: ", "))).")
-                        .font(.caption)
-                        .foregroundStyle(.orange)
-                } else {
-                    VStack(alignment: .leading, spacing: 6) {
-                        ForEach(evaluation.ranked, id: \.asset.id) { candidate in
-                            let isSelected = selectedAsset?.id == candidate.asset.id
-                            Button {
-                                state.gitRepos.selectedAssetIdByApp[app.id] = candidate.asset.id
-                            } label: {
-                                HStack(spacing: 10) {
-                                    Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
-                                        .foregroundStyle(isSelected ? Color.accentColor : .secondary)
-
-                                    VStack(alignment: .leading, spacing: 2) {
-                                        Text(candidate.asset.name)
-                                            .font(.callout.monospaced())
-                                            .foregroundStyle(.primary)
-                                        HStack(spacing: 8) {
-                                            Text(candidate.detectedABI.rawValue)
-                                                .font(.caption2.monospaced())
-                                                .padding(.horizontal, 5)
-                                                .padding(.vertical, 1)
-                                                .background(Color.secondary.opacity(0.15), in: RoundedRectangle(cornerRadius: 4))
-                                            Text(ByteCountFormatter.string(fromByteCount: candidate.asset.size, countStyle: .file))
-                                                .font(.caption2)
-                                                .foregroundStyle(.secondary)
-                                            if let digest = candidate.asset.sha256Digest {
-                                                Text("SHA-256: \(digest.prefix(12))…")
-                                                    .font(.caption2.monospaced())
-                                                    .foregroundStyle(.secondary)
-                                            }
-                                            if candidate.isDebugBuild {
-                                                Text("Debug")
-                                                    .font(.caption2)
-                                                    .foregroundStyle(.orange)
-                                            }
-                                        }
-                                    }
-                                    Spacer()
-                                }
-                                .padding(8)
-                                .background(
-                                    isSelected ? Color.accentColor.opacity(0.10) : Color.secondary.opacity(0.05),
-                                    in: RoundedRectangle(cornerRadius: 8)
-                                )
-                            }
-                            .buttonStyle(.plain)
-                        }
-                    }
-                }
+                .padding(.top, 6)
             }
-            .padding(6)
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .font(.caption.weight(.medium))
         }
     }
 
     private var pinnedIdentitySection: some View {
-        GroupBox("Verified APK Identity (TOFU Pinning)") {
-            VStack(alignment: .leading, spacing: 6) {
-                if let pkg = app.config.pinnedPackageName {
-                    LabeledContent("Package Name") {
+        DetailSection("Verified APK Identity (TOFU Pinning)", boxed: true) {
+            if let pkg = app.config.pinnedPackageName {
+                LabeledContent("Package Name") {
+                    HStack(spacing: 6) {
                         Text(pkg).font(.caption.monospaced()).textSelection(.enabled)
+                        CopyButton(text: pkg, label: "package ID", iconOnly: true)
                     }
-                }
-                if let signer = app.config.pinnedSignerSha256 {
-                    LabeledContent("Pinned Signer SHA-256") {
-                        Text(CertificateFingerprint.formatColonSeparated(signer))
-                            .font(.caption2.monospaced())
-                            .textSelection(.enabled)
-                    }
-                }
-                if let tag = app.config.lastInstalledTag {
-                    LabeledContent("Last Installed Tag") {
-                        Text(tag).font(.caption.monospaced())
-                    }
-                }
-                if app.config.pinnedPackageName == nil && app.config.pinnedSignerSha256 == nil {
-                    Text("Package ID and APK signing certificate SHA-256 will be inspected and pinned automatically on first install.")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
                 }
             }
-            .padding(6)
-            .frame(maxWidth: .infinity, alignment: .leading)
+            if let signer = app.config.pinnedSignerSha256 {
+                let formattedSigner = CertificateFingerprint.formatColonSeparated(signer)
+                LabeledContent("Pinned Signer SHA-256") {
+                    HStack(spacing: 6) {
+                        Text(formattedSigner)
+                            .font(.caption2.monospaced())
+                            .textSelection(.enabled)
+                        CopyButton(text: formattedSigner, label: "fingerprint", iconOnly: true)
+                    }
+                }
+            }
+            if let tag = app.config.lastInstalledTag {
+                LabeledContent("Last Installed Tag") {
+                    Text(tag).font(.caption.monospaced())
+                }
+            }
+            if app.config.pinnedPackageName == nil && app.config.pinnedSignerSha256 == nil {
+                Text("Package ID and APK signing certificate SHA-256 will be inspected and pinned automatically on first install.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
         }
     }
 
     private var releaseNotesSection: some View {
-        GroupBox("Release Notes\(displayedRelease.map { " (\($0.tagName))" } ?? "")") {
+        DetailSection("Release Notes\(displayedRelease.map { " (\($0.tagName))" } ?? "")") {
             if let body = displayedRelease?.body, !body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 MarkdownNotesView(markdown: body)
-                    .padding(6)
             } else {
                 Text("No release notes available.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
-                    .padding(6)
-                    .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
     }

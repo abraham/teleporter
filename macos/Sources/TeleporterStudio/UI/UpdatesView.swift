@@ -29,6 +29,11 @@ struct UpdatesListView: View {
                     }
                 }
                 .disabled(state.fdroid.isSyncing || state.gitRepos.isRefreshing || state.device.isLoadingDevice)
+                .accessibilityLabel(
+                    (state.fdroid.isSyncing || state.gitRepos.isRefreshing || state.device.isLoadingDevice)
+                        ? "Refreshing All Sources and Device"
+                        : "Refresh All"
+                )
                 .help("Sync F-Droid, check GitHub releases, and refresh installed apps")
             }
         }
@@ -121,14 +126,22 @@ struct UpdatesListView: View {
                         if let progress = updates.batchProgress, !progress.items.isEmpty {
                             Section("Batch Update Progress") {
                                 ForEach(progress.items) { item in
-                                    BatchUpdateRowView(item: item)
-                                        .tag(item.update.id)
+                                    BatchUpdateRowView(
+                                        item: item,
+                                        iconURL: iconURL(for: item.update.source),
+                                        iconCache: state.iconCache
+                                    )
+                                    .tag(item.update.id)
                                 }
                             }
                         } else if !updates.report.eligibleUpdates.isEmpty {
                             Section("Available Updates (\(updates.report.eligibleUpdates.count))") {
                                 ForEach(updates.report.eligibleUpdates) { update in
-                                    AvailableUpdateRowView(update: update) {
+                                    AvailableUpdateRowView(
+                                        update: update,
+                                        iconURL: iconURL(for: update.source),
+                                        iconCache: state.iconCache
+                                    ) {
                                         Task { await state.runBatchUpdates([update]) }
                                     } onIgnore: {
                                         updates.ignoreUpdates(for: update.packageName)
@@ -149,7 +162,11 @@ struct UpdatesListView: View {
                         if !updates.report.disabledAppUpdates.isEmpty {
                             Section("Disabled Apps with Updates — Excluded from Update All (\(updates.report.disabledAppUpdates.count))") {
                                 ForEach(updates.report.disabledAppUpdates) { update in
-                                    AvailableUpdateRowView(update: update) {
+                                    AvailableUpdateRowView(
+                                        update: update,
+                                        iconURL: iconURL(for: update.source),
+                                        iconCache: state.iconCache
+                                    ) {
                                         Task { await state.runBatchUpdates([update]) }
                                     } onIgnore: {
                                         updates.ignoreUpdates(for: update.packageName)
@@ -249,32 +266,50 @@ struct UpdatesListView: View {
             }
         }
     }
+
+    private func iconURL(for source: UpdateSource) -> URL? {
+        if case let .fdroid(_, app, _) = source {
+            return state.fdroid.iconURL(for: app)
+        }
+        return nil
+    }
+}
+
+private struct UpdateSourceIconView: View {
+    let source: UpdateSource
+    let iconURL: URL?
+    let iconCache: IconCache
+    var size: CGFloat = 34
+
+    var body: some View {
+        switch source {
+        case .fdroid:
+            RemoteIconView(url: iconURL, cache: iconCache, fallbackSymbol: "app.dashed", size: size)
+        case .gitRelease:
+            SourceGlyphIcon(systemImage: "shippingbox.fill", tint: .purple, size: size)
+        }
+    }
 }
 
 private struct AvailableUpdateRowView: View {
     let update: AvailableUpdate
+    let iconURL: URL?
+    let iconCache: IconCache
     let onUpdateSingle: () -> Void
     let onIgnore: () -> Void
 
     var body: some View {
         HStack(spacing: 10) {
+            UpdateSourceIconView(source: update.source, iconURL: iconURL, iconCache: iconCache, size: 34)
+
             VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 6) {
                     Text(update.displayName)
                         .font(.headline)
                         .lineLimit(1)
-                    Text(update.source.sourceLabel)
-                        .font(.caption2)
-                        .padding(.horizontal, 5)
-                        .padding(.vertical, 1)
-                        .background(Color.secondary.opacity(0.15), in: Capsule())
+                    StatusBadge.source(update.source.sourceLabel)
                     if update.isDisabled {
-                        Text("Disabled")
-                            .font(.caption2.weight(.medium))
-                            .foregroundStyle(.secondary)
-                            .padding(.horizontal, 5)
-                            .padding(.vertical, 1)
-                            .background(Color.secondary.opacity(0.18), in: Capsule())
+                        StatusBadge.disabled()
                     }
                 }
                 Text("\(update.installedVersionName) → \(update.availableVersionLabel)")
@@ -296,26 +331,32 @@ private struct AvailableUpdateRowView: View {
 
 private struct BatchUpdateRowView: View {
     let item: BatchUpdateItem
+    let iconURL: URL?
+    let iconCache: IconCache
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            HStack {
-                Text(item.update.displayName)
-                    .font(.headline)
-                Spacer()
-                stateBadge
-            }
-            Text("\(item.update.installedVersionName) → \(item.update.availableVersionLabel) • \(item.update.source.sourceLabel)")
-                .font(.caption.monospaced())
-                .foregroundStyle(.secondary)
+        HStack(alignment: .top, spacing: 10) {
+            UpdateSourceIconView(source: item.update.source, iconURL: iconURL, iconCache: iconCache, size: 34)
 
-            if case let .downloading(progress) = item.state, let fraction = progress.fractionCompleted {
-                ProgressView(value: fraction)
-            } else if case let .failed(message) = item.state {
-                Text(message)
-                    .font(.caption2)
-                    .foregroundStyle(.red)
-                    .lineLimit(2)
+            VStack(alignment: .leading, spacing: 4) {
+                HStack {
+                    Text(item.update.displayName)
+                        .font(.headline)
+                    Spacer()
+                    stateBadge
+                }
+                Text("\(item.update.installedVersionName) → \(item.update.availableVersionLabel) • \(item.update.source.sourceLabel)")
+                    .font(.caption.monospaced())
+                    .foregroundStyle(.secondary)
+
+                if case let .downloading(progress) = item.state, let fraction = progress.fractionCompleted {
+                    ProgressView(value: fraction)
+                } else if case let .failed(message) = item.state {
+                    Text(message)
+                        .font(.caption2)
+                        .foregroundStyle(.red)
+                        .lineLimit(2)
+                }
             }
         }
         .padding(.vertical, 3)
@@ -385,66 +426,76 @@ struct UpdateDetailView: View {
     @Bindable var state: AppState
     let update: AvailableUpdate
 
+    private var iconURL: URL? {
+        if case let .fdroid(_, app, _) = update.source {
+            return state.fdroid.iconURL(for: app)
+        }
+        return nil
+    }
+
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 18) {
-                HStack(alignment: .top) {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(update.displayName)
-                            .font(.title.bold())
+        DetailPageContainer {
+            HStack(alignment: .top, spacing: 14) {
+                UpdateSourceIconView(source: update.source, iconURL: iconURL, iconCache: state.iconCache, size: 60)
+
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(update.displayName)
+                        .font(.title.bold())
+                    HStack(spacing: 6) {
                         Text(update.packageName)
                             .font(.caption.monospaced())
                             .foregroundStyle(.secondary)
                             .textSelection(.enabled)
-                        HStack(spacing: 8) {
-                            Text("v\(update.installedVersionName) → \(update.availableVersionLabel)")
-                                .font(.subheadline.monospaced())
-                            Text(update.source.sourceLabel)
-                                .font(.caption)
-                                .padding(.horizontal, 6)
-                                .padding(.vertical, 2)
-                                .background(Color.accentColor.opacity(0.14), in: Capsule())
-                            if update.isDisabled {
-                                Text("Disabled on device")
-                                    .font(.caption.weight(.medium))
-                                    .foregroundStyle(.secondary)
-                                    .padding(.horizontal, 6)
-                                    .padding(.vertical, 2)
-                                    .background(Color.secondary.opacity(0.16), in: Capsule())
+                        CopyButton(text: update.packageName, label: "package ID", iconOnly: true)
+                    }
+                    HStack(spacing: 8) {
+                        Text("v\(update.installedVersionName) → \(update.availableVersionLabel)")
+                            .font(.subheadline.monospaced())
+                        StatusBadge.source(update.source.sourceLabel, tint: .accentColor, size: .regular)
+                        if update.isDisabled {
+                            StatusBadge.disabled("Disabled on device", size: .regular)
+                        }
+                    }
+                }
+
+                Spacer()
+
+                HStack(spacing: 8) {
+                    switch update.source {
+                    case let .fdroid(_, app, _):
+                        Button("View in F-Droid") {
+                            state.openInFDroidCatalog(app)
+                        }
+                    case let .gitRelease(appConfig, _, _):
+                        if let trackedApp = state.gitRepos.apps.first(where: { $0.id == appConfig.id }) {
+                            Button("View in GitHub Repos") {
+                                state.openInGitRepos(trackedApp)
                             }
                         }
                     }
 
-                    Spacer()
-
-                    HStack(spacing: 8) {
-                        Button("Ignore Updates") {
-                            state.updates.ignoreUpdates(for: update.packageName)
-                        }
-                        Button("Update Now") {
-                            Task { await state.runBatchUpdates([update]) }
-                        }
-                        .buttonStyle(.borderedProminent)
-                        .disabled(state.updates.batchProgress?.isRunning == true || state.device.selectedDevice?.state.isReady != true)
+                    Button("Ignore Updates") {
+                        state.updates.ignoreUpdates(for: update.packageName)
                     }
-                }
-
-                Divider()
-
-                GroupBox("Release Notes") {
-                    if let notes = update.releaseNotes, !notes.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                        MarkdownNotesView(markdown: notes)
-                            .padding(6)
-                    } else {
-                        Text("No release notes provided for this version.")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                            .padding(6)
-                            .frame(maxWidth: .infinity, alignment: .leading)
+                    Button("Update Now") {
+                        Task { await state.runBatchUpdates([update]) }
                     }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(state.updates.batchProgress?.isRunning == true || state.device.selectedDevice?.state.isReady != true)
                 }
             }
-            .padding(20)
+
+            Divider()
+
+            DetailSection("Release Notes") {
+                if let notes = update.releaseNotes, !notes.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    MarkdownNotesView(markdown: notes)
+                } else {
+                    Text("No release notes provided for this version.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
         }
     }
 }

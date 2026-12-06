@@ -49,7 +49,7 @@ struct AddGitRepoSheet: View {
                         .foregroundStyle(.secondary)
                 }
 
-                Text("v1 supports github.com repositories (GitLab, Gitea/Codeberg, and GitHub Enterprise are planned for a future release).")
+                Text("Enter a github.com repository (`owner/repo` or URL) to inspect release APK assets.")
                     .font(.caption2)
                     .foregroundStyle(.secondary)
             }
@@ -167,40 +167,12 @@ struct AddGitRepoSheet: View {
                         .foregroundStyle(.orange)
                 } else {
                     ForEach(eval.ranked, id: \.asset.id) { candidate in
-                        let isChosen = viewModel.selectedAsset?.id == candidate.asset.id
-                        Button {
-                            viewModel.selectedAssetId = candidate.asset.id
-                        } label: {
-                            HStack(spacing: 8) {
-                                Image(systemName: isChosen ? "checkmark.circle.fill" : "circle")
-                                    .foregroundStyle(isChosen ? Color.accentColor : .secondary)
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(candidate.asset.name)
-                                        .font(.caption.monospaced())
-                                        .foregroundStyle(.primary)
-                                    HStack(spacing: 8) {
-                                        Text(candidate.detectedABI.rawValue)
-                                            .font(.caption2.monospaced())
-                                            .foregroundStyle(.secondary)
-                                        Text(ByteCountFormatter.string(fromByteCount: candidate.asset.size, countStyle: .file))
-                                            .font(.caption2)
-                                            .foregroundStyle(.secondary)
-                                        if candidate.asset.sha256Digest != nil {
-                                            Label("SHA-256", systemImage: "checkmark.seal")
-                                                .font(.caption2)
-                                                .foregroundStyle(.green)
-                                        }
-                                    }
-                                }
-                                Spacer()
-                            }
-                            .padding(6)
-                            .background(
-                                isChosen ? Color.accentColor.opacity(0.10) : Color.secondary.opacity(0.05),
-                                in: RoundedRectangle(cornerRadius: 6)
-                            )
-                        }
-                        .buttonStyle(.plain)
+                        APKAssetRowView(
+                            candidate: candidate,
+                            isSelected: viewModel.selectedAsset?.id == candidate.asset.id,
+                            compact: true,
+                            onSelect: { viewModel.selectedAssetId = candidate.asset.id }
+                        )
                     }
 
                     if let suggested = viewModel.suggestedRegex,
