@@ -1,0 +1,33 @@
+{
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "name": "Launch Teleporter Studio (macOS)",
+      "type": "swift",
+      "request": "launch",
+      "program": "${workspaceFolder}/macos/.build/debug/Teleporter Studio.app/Contents/MacOS/TeleporterStudio",
+      "cwd": "${workspaceFolder}/macos",
+      "preLaunchTask": "macos: build debug app"
+    },
+    {
+      "type": "swift",
+      "request": "launch",
+      "args": [],
+      "cwd": "${workspaceFolder:teleportor}/macos",
+      "name": "Debug TeleporterStudio (macos)",
+      "target": "TeleporterStudio",
+      "configuration": "debug",
+      "preLaunchTask": "swift: Build Debug TeleporterStudio (macos)"
+    },
+    {
+      "type": "swift",
+      "request": "launch",
+      "args": [],
+      "cwd": "${workspaceFolder:teleportor}/macos",
+      "name": "Release TeleporterStudio (macos)",
+      "target": "TeleporterStudio",
+      "configuration": "release",
+      "preLaunchTask": "swift: Build Release TeleporterStudio (macos)"
+    }
+  ]
+}
