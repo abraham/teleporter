@@ -30,6 +30,7 @@ struct FDroidCatalogListView: View {
                     }
                 }
                 .disabled(fdroid.isSyncing)
+                .accessibilityLabel(fdroid.isSyncing ? "Syncing F-Droid" : "Sync F-Droid")
                 .help("Sync enabled F-Droid repositories")
             }
         }
@@ -102,6 +103,7 @@ struct FDroidCatalogListView: View {
 
     private var filterBar: some View {
         @Bindable var fdroid = state.fdroid
+        let hasActiveFilter = fdroid.selectedCategory != nil || fdroid.selectedRepoId != nil
 
         return HStack(spacing: 8) {
             Picker("Category", selection: $fdroid.selectedCategory) {
@@ -126,10 +128,21 @@ struct FDroidCatalogListView: View {
                 .frame(maxWidth: 150)
             }
 
+            if hasActiveFilter {
+                Button("Clear") {
+                    fdroid.selectedCategory = nil
+                    fdroid.selectedRepoId = nil
+                }
+                .buttonStyle(.borderless)
+                .font(.caption)
+                .foregroundStyle(Color.accentColor)
+                .help("Reset category and repository filters")
+            }
+
             Spacer()
 
             Text("\(fdroid.catalogApps.count) apps")
-                .font(.caption)
+                .font(.caption.monospacedDigit())
                 .foregroundStyle(.secondary)
         }
     }
@@ -165,8 +178,16 @@ private struct FDroidAppRowView: View {
 }
 
 struct FDroidAppDetailView: View {
+    private struct ScreenshotLightboxSelection: Identifiable {
+        let index: Int
+        var id: Int { index }
+    }
+
     @Bindable var state: AppState
     let app: StoredFDroidApp
+
+    @LocalState private var permissionsExpanded = false
+    @LocalState private var lightboxSelection: ScreenshotLightboxSelection?
 
     private var installed: InstalledPackageInfo? {
         state.device.installedPackages[app.packageName]
@@ -181,41 +202,51 @@ struct FDroidAppDetailView: View {
     }
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 20) {
-                headerSection
+        let screenshotURLs = state.fdroid.screenshotURLs(for: app)
 
-                Divider()
+        DetailPageContainer {
+            headerSection
 
-                if !app.summary.isEmpty {
-                    Text(app.summary)
-                        .font(.title3)
-                        .foregroundStyle(.secondary)
-                }
+            Divider()
 
-                versionPickerSection
-
-                screenshotsSection
-
-                if let whatsNew = selectedVersion?.whatsNew, !whatsNew.isEmpty {
-                    GroupBox("What's New") {
-                        MarkdownNotesView(markdown: whatsNew)
-                            .padding(6)
-                    }
-                }
-
-                if !app.description.isEmpty {
-                    GroupBox("Description") {
-                        MarkdownNotesView(markdown: app.description)
-                            .padding(6)
-                    }
-                }
-
-                permissionsSection
-
-                metadataSection
+            if !app.summary.isEmpty {
+                Text(app.summary)
+                    .font(.title3)
+                    .foregroundStyle(.secondary)
             }
-            .padding(20)
+
+            versionPickerSection
+
+            if !screenshotURLs.isEmpty {
+                screenshotsSection(urls: screenshotURLs)
+            }
+
+            if let whatsNew = selectedVersion?.whatsNew, !whatsNew.isEmpty {
+                DetailSection("What's New") {
+                    MarkdownNotesView(markdown: whatsNew)
+                }
+            }
+
+            if !app.description.isEmpty {
+                DetailSection("Description") {
+                    MarkdownNotesView(markdown: app.description)
+                }
+            }
+
+            permissionsSection
+
+            metadataSection
+        }
+        .onChange(of: app.id) { _, _ in
+            permissionsExpanded = false
+            lightboxSelection = nil
+        }
+        .sheet(item: $lightboxSelection) { selection in
+            ScreenshotLightboxSheet(
+                urls: screenshotURLs,
+                initialIndex: selection.index,
+                cache: state.screenshotCache
+            )
         }
     }
 
@@ -274,69 +305,68 @@ struct FDroidAppDetailView: View {
     private var versionPickerSection: some View {
         @Bindable var fdroid = state.fdroid
 
-        return GroupBox("APK Version") {
-            VStack(alignment: .leading, spacing: 10) {
-                InlineAsyncStateView(
-                    state: fdroid.versionsState,
-                    initialMessage: "Waiting to load APK versions…",
-                    loadingMessage: "Loading APK versions…",
-                    onRetry: { Task { await fdroid.reloadSelectedVersions() } }
-                ) { _ in
-                    if fdroid.selectedAppVersionOptions.isEmpty {
-                        Text("No compatible APK versions listed in this repository.")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    } else {
-                        Picker("Version", selection: $fdroid.selectedVersionSha256) {
-                            ForEach(fdroid.selectedAppVersionOptions) { option in
-                                let version = option.version
-                                let abiText = version.nativeCode.isEmpty ? "universal" : version.nativeCode.joined(separator: ", ")
-                                let sizeText = ByteCountFormatter.string(fromByteCount: version.size, countStyle: .file)
-                                let suffix = option.isCompatible ? "" : " [Incompatible]"
-                                Text("v\(version.versionName) (code \(version.versionCode)) • \(abiText) • \(sizeText)\(suffix)")
-                                    .tag(Optional(version.sha256))
-                            }
+        return DetailSection("APK Version", boxed: true) {
+            InlineAsyncStateView(
+                state: fdroid.versionsState,
+                initialMessage: "Waiting to load APK versions…",
+                loadingMessage: "Loading APK versions…",
+                onRetry: { Task { await fdroid.reloadSelectedVersions() } }
+            ) { _ in
+                if fdroid.selectedAppVersionOptions.isEmpty {
+                    Text("No compatible APK versions listed in this repository.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                } else {
+                    Picker("Version", selection: $fdroid.selectedVersionSha256) {
+                        ForEach(fdroid.selectedAppVersionOptions) { option in
+                            let version = option.version
+                            let abiText = version.nativeCode.isEmpty ? "universal" : version.nativeCode.joined(separator: ", ")
+                            let sizeText = ByteCountFormatter.string(fromByteCount: version.size, countStyle: .file)
+                            let suffix = option.isCompatible ? "" : " [Incompatible]"
+                            Text("v\(version.versionName) (code \(version.versionCode)) • \(abiText) • \(sizeText)\(suffix)")
+                                .tag(Optional(version.sha256))
                         }
-                        .pickerStyle(.menu)
+                    }
+                    .pickerStyle(.menu)
 
-                        if let v = selectedVersion {
-                            HStack(spacing: 12) {
-                                if let minSdk = v.minSdkVersion {
-                                    Text("minSdk \(minSdk)")
-                                        .font(.caption.monospaced())
-                                }
-                                Text("SHA-256: \(v.sha256.prefix(16))…")
+                    if let v = selectedVersion {
+                        HStack(spacing: 12) {
+                            if let minSdk = v.minSdkVersion {
+                                Text("minSdk \(minSdk)")
+                                    .font(.caption.monospaced())
+                            }
+                            Text("SHA-256: \(v.sha256.prefix(16))…")
+                                .font(.caption.monospaced())
+                                .textSelection(.enabled)
+                            if let signer = v.signerSha256s.first {
+                                Text("Signer: \(signer.prefix(12))…")
                                     .font(.caption.monospaced())
                                     .textSelection(.enabled)
-                                if let signer = v.signerSha256s.first {
-                                    Text("Signer: \(signer.prefix(12))…")
-                                        .font(.caption.monospaced())
-                                        .textSelection(.enabled)
-                                }
                             }
-                            .foregroundStyle(.secondary)
                         }
+                        .foregroundStyle(.secondary)
                     }
                 }
             }
-            .padding(6)
-            .frame(maxWidth: .infinity, alignment: .leading)
         }
     }
 
-    @ViewBuilder
-    private var screenshotsSection: some View {
-        let urls = state.fdroid.screenshotURLs(for: app)
-        if !urls.isEmpty {
-            GroupBox("Screenshots (\(urls.count))") {
-                ScrollView(.horizontal, showsIndicators: true) {
-                    HStack(spacing: 12) {
-                        ForEach(urls, id: \.self) { url in
+    private func screenshotsSection(urls: [URL]) -> some View {
+        DetailSection("Screenshots (\(urls.count))") {
+            ScrollView(.horizontal, showsIndicators: true) {
+                HStack(spacing: 12) {
+                    ForEach(Array(urls.enumerated()), id: \.element) { index, url in
+                        Button {
+                            lightboxSelection = ScreenshotLightboxSelection(index: index)
+                        } label: {
                             RemoteScreenshotView(url: url, cache: state.screenshotCache, height: 260)
                         }
+                        .buttonStyle(.plain)
+                        .help("Click to view screenshot full-size")
+                        .accessibilityLabel("View screenshot \(index + 1) of \(urls.count)")
                     }
-                    .padding(6)
                 }
+                .padding(.vertical, 2)
             }
         }
     }
@@ -344,32 +374,37 @@ struct FDroidAppDetailView: View {
     @ViewBuilder
     private var permissionsSection: some View {
         if let v = selectedVersion {
-            GroupBox("Permissions (\(v.permissions.count))") {
-                VStack(alignment: .leading, spacing: 6) {
-                    if v.permissions.isEmpty {
-                        Text("No Android permissions requested by this version.")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    } else {
-                        ForEach(v.permissions, id: \.self) { permission in
-                            HStack(spacing: 8) {
-                                Image(systemName: "lock.shield")
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                                VStack(alignment: .leading, spacing: 1) {
-                                    Text(Self.shortPermissionName(permission))
-                                        .font(.caption.weight(.medium))
-                                    Text(permission)
-                                        .font(.caption2.monospaced())
+            DetailSection("Permissions", boxed: true) {
+                if v.permissions.isEmpty {
+                    Text("No Android permissions requested by this version.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                } else {
+                    DisclosureGroup(
+                        "View \(v.permissions.count) Android permission\(v.permissions.count == 1 ? "" : "s")",
+                        isExpanded: $permissionsExpanded
+                    ) {
+                        VStack(alignment: .leading, spacing: 6) {
+                            ForEach(v.permissions, id: \.self) { permission in
+                                HStack(spacing: 8) {
+                                    Image(systemName: "lock.shield")
+                                        .font(.caption)
                                         .foregroundStyle(.secondary)
-                                        .textSelection(.enabled)
+                                    VStack(alignment: .leading, spacing: 1) {
+                                        Text(Self.shortPermissionName(permission))
+                                            .font(.caption.weight(.medium))
+                                        Text(permission)
+                                            .font(.caption2.monospaced())
+                                            .foregroundStyle(.secondary)
+                                            .textSelection(.enabled)
+                                    }
                                 }
                             }
                         }
+                        .padding(.top, 6)
+                        .frame(maxWidth: .infinity, alignment: .leading)
                     }
                 }
-                .padding(6)
-                .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
     }
@@ -380,28 +415,22 @@ struct FDroidAppDetailView: View {
     }
 
     private var metadataSection: some View {
-        GroupBox("Metadata") {
+        DetailSection("Metadata") {
             VStack(alignment: .leading, spacing: 6) {
                 if !app.categories.isEmpty {
-                    HStack {
-                        Text("Categories:")
-                            .font(.caption.weight(.semibold))
+                    LabeledContent("Categories") {
                         Text(app.categories.joined(separator: ", "))
-                            .font(.caption)
+                            .font(.callout)
                             .foregroundStyle(.secondary)
                     }
                 }
                 if let source = app.sourceCode, let url = URL(string: source) {
-                    HStack {
-                        Text("Source Code:")
-                            .font(.caption.weight(.semibold))
+                    LabeledContent("Source Code") {
                         Link(source, destination: url)
-                            .font(.caption)
+                            .font(.callout)
                     }
                 }
             }
-            .padding(6)
-            .frame(maxWidth: .infinity, alignment: .leading)
         }
     }
 }

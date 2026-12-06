@@ -24,26 +24,19 @@ struct ContentView: View {
                 DeviceToolbarStatusView(state: state)
             }
         }
-        .safeAreaInset(edge: .bottom) {
+        .overlay(alignment: .bottom) {
             if let message = alerts.errorMessage ?? alerts.statusMessage {
-                HStack(spacing: 8) {
-                    Image(systemName: alerts.errorMessage != nil ? "exclamationmark.triangle.fill" : "info.circle")
-                        .foregroundStyle(alerts.errorMessage != nil ? .orange : .secondary)
-                    Text(message)
-                        .font(.caption)
-                        .lineLimit(1)
-                    Spacer()
-                    Button("Dismiss") {
-                        alerts.dismissBanner()
-                    }
-                    .buttonStyle(.borderless)
-                    .font(.caption)
-                }
-                .padding(.horizontal, 12)
-                .padding(.vertical, 6)
-                .background(.bar)
+                FloatingToastBanner(
+                    message: message,
+                    isError: alerts.errorMessage != nil,
+                    onDismiss: { alerts.dismissBanner() }
+                )
+                .padding(.bottom, 16)
+                .padding(.horizontal, 20)
+                .transition(.move(edge: .bottom).combined(with: .opacity))
             }
         }
+        .animation(.snappy(duration: 0.22), value: alerts.errorMessage ?? alerts.statusMessage)
         .sheet(
             item: $alerts.pendingTOFURequest,
             onDismiss: { alerts.promoteNextTOFURequestIfNeeded() }

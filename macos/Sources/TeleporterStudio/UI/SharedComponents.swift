@@ -7,6 +7,206 @@ import TeleporterPresentation
 /// lookup failures when building with macOS Command Line Tools (without full Xcode).
 typealias LocalState<Value> = SwiftUI.State<Value>
 
+/// Readable, generously padded detail page wrapper that constrains content width on wide displays.
+struct DetailPageContainer<Content: View>: View {
+    var maxWidth: CGFloat = 820
+    @ViewBuilder let content: () -> Content
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 24) {
+                content()
+            }
+            .frame(maxWidth: maxWidth, alignment: .leading)
+            .padding(24)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+}
+
+/// Clean macOS detail section with a typographic header and optional subtle card surface
+/// for high-attention technical/security blocks (APK pickers, signing certificates, etc.).
+struct DetailSection<Trailing: View, Content: View>: View {
+    let title: String
+    var boxed: Bool = false
+    @ViewBuilder let trailing: () -> Trailing
+    @ViewBuilder let content: () -> Content
+
+    init(
+        _ title: String,
+        boxed: Bool = false,
+        @ViewBuilder trailing: @escaping () -> Trailing = { EmptyView() },
+        @ViewBuilder content: @escaping () -> Content
+    ) {
+        self.title = title
+        self.boxed = boxed
+        self.trailing = trailing
+        self.content = content
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .firstTextBaseline) {
+                Text(title)
+                    .font(.headline)
+                Spacer()
+                trailing()
+            }
+
+            if boxed {
+                VStack(alignment: .leading, spacing: 10) {
+                    content()
+                }
+                .padding(12)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(Color.secondary.opacity(0.06), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .strokeBorder(Color.secondary.opacity(0.14), lineWidth: 1)
+                )
+            } else {
+                content()
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
+    }
+}
+
+/// Continuous rounded-square SF Symbol icon for rows and detail headers without remote app icons.
+struct SourceGlyphIcon: View {
+    let systemImage: String
+    var tint: Color = .accentColor
+    var size: CGFloat = 34
+
+    var body: some View {
+        ZStack {
+            RoundedRectangle(cornerRadius: size * 0.22, style: .continuous)
+                .fill(tint.opacity(0.14))
+            Image(systemName: systemImage)
+                .font(.system(size: size * 0.45, weight: .medium))
+                .foregroundStyle(tint)
+        }
+        .frame(width: size, height: size)
+        .accessibilityHidden(true)
+    }
+}
+
+/// Floating translucent toast pill overlaid at the bottom of the main window.
+/// Auto-dismisses transient status messages; keeps error messages interactive and expandable.
+struct FloatingToastBanner: View {
+    let message: String
+    let isError: Bool
+    let onDismiss: () -> Void
+
+    @LocalState private var isExpanded = false
+
+    var body: some View {
+        HStack(alignment: isExpanded ? .top : .center, spacing: 10) {
+            Image(systemName: isError ? "exclamationmark.triangle.fill" : "info.circle.fill")
+                .foregroundStyle(isError ? .orange : Color.accentColor)
+                .padding(.top, isExpanded ? 2 : 0)
+
+            Text(message)
+                .font(.callout)
+                .lineLimit(isExpanded ? nil : 2)
+                .textSelection(.enabled)
+                .frame(maxWidth: 520, alignment: .leading)
+
+            if isError {
+                CopyButton(text: message, label: "error", iconOnly: true)
+            }
+
+            Button(action: onDismiss) {
+                Image(systemName: "xmark")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.secondary)
+            }
+            .buttonStyle(.borderless)
+            .help("Dismiss")
+            .accessibilityLabel("Dismiss notification")
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .strokeBorder(isError ? Color.orange.opacity(0.35) : Color.secondary.opacity(0.22), lineWidth: 1)
+        )
+        .shadow(color: Color.black.opacity(0.16), radius: 12, y: 4)
+        .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .onTapGesture {
+            if isError {
+                withAnimation(.easeInOut(duration: 0.15)) {
+                    isExpanded.toggle()
+                }
+            }
+        }
+        .task(id: "\(isError):\(message)") {
+            isExpanded = false
+            guard !isError else { return }
+            try? await Task.sleep(for: .seconds(4))
+            guard !Task.isCancelled else { return }
+            onDismiss()
+        }
+    }
+}
+
+/// Full-size lightbox sheet for inspecting F-Droid app screenshots with keyboard navigation.
+struct ScreenshotLightboxSheet: View {
+    let urls: [URL]
+    let cache: any ImageDataLoading
+    @LocalState private var currentIndex: Int
+    @Environment(\.dismiss) private var dismiss
+
+    init(urls: [URL], initialIndex: Int, cache: any ImageDataLoading) {
+        self.urls = urls
+        self.cache = cache
+        let clamped = min(max(initialIndex, 0), max(urls.count - 1, 0))
+        _currentIndex = LocalState(initialValue: clamped)
+    }
+
+    var body: some View {
+        VStack(spacing: 14) {
+            HStack {
+                Text("Screenshot \(currentIndex + 1) of \(urls.count)")
+                    .font(.headline)
+                Spacer()
+                if urls.count > 1 {
+                    HStack(spacing: 6) {
+                        Button {
+                            currentIndex = max(0, currentIndex - 1)
+                        } label: {
+                            Image(systemName: "chevron.left")
+                        }
+                        .disabled(currentIndex == 0)
+                        .keyboardShortcut(.leftArrow, modifiers: [])
+                        .accessibilityLabel("Previous screenshot")
+
+                        Button {
+                            currentIndex = min(urls.count - 1, currentIndex + 1)
+                        } label: {
+                            Image(systemName: "chevron.right")
+                        }
+                        .disabled(currentIndex >= urls.count - 1)
+                        .keyboardShortcut(.rightArrow, modifiers: [])
+                        .accessibilityLabel("Next screenshot")
+                    }
+                }
+                Button("Done") { dismiss() }
+                    .keyboardShortcut(.cancelAction)
+            }
+
+            if urls.indices.contains(currentIndex) {
+                RemoteScreenshotView(url: urls[currentIndex], cache: cache, height: 560)
+                    .id(urls[currentIndex])
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+        }
+        .padding(20)
+        .frame(minWidth: 520, idealWidth: 720, minHeight: 620)
+    }
+}
+
 /// Consistent full-pane loading view for async content panes.
 struct AsyncLoadingView: View {
     let title: String

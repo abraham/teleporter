@@ -37,6 +37,16 @@ struct TeleporterStudioApp: App {
                 .keyboardShortcut("n", modifiers: .command)
             }
 
+            CommandGroup(after: .sidebar) {
+                Divider()
+                ForEach(Array(SidebarSection.allCases.enumerated()), id: \.element.id) { index, section in
+                    Button(section.rawValue) {
+                        appState.selectedSection = section
+                    }
+                    .keyboardShortcut(KeyEquivalent(Character("\(index + 1)")), modifiers: .command)
+                }
+            }
+
             CommandMenu("Device") {
                 Button("Refresh All Sources & Device") {
                     Task { await appState.refreshAllSourcesAndDevice() }

@@ -98,16 +98,21 @@ struct InstalledAppsView: View {
                     }
                 }
                 .disabled(device.selectedDevice?.state.isReady != true || device.isLoadingDevice)
+                .accessibilityLabel(device.isLoadingDevice ? "Refreshing Installed Apps" : "Refresh Installed Apps")
+                .help("Re-read installed third-party packages from the connected Android device")
             }
         }
     }
 
     private func installedRow(for item: InstalledAppItem) -> some View {
-        InstalledPackageRowView(
+        let isIgnored = state.updates.ignoredPackages.contains(item.package.packageName)
+        return InstalledPackageRowView(
             pkg: item.package,
             displayName: item.displayName,
             source: item.source,
-            isIgnored: state.updates.ignoredPackages.contains(item.package.packageName),
+            iconURL: iconURL(for: item.source),
+            iconCache: state.iconCache,
+            isIgnored: isIgnored,
             onToggleIgnored: { ignored in
                 state.updates.setIgnored(ignored, for: item.package.packageName)
             },
@@ -116,6 +121,22 @@ struct InstalledAppsView: View {
             }
         )
         .tag(item.package.packageName)
+        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+            Button("Uninstall", role: .destructive) {
+                state.alerts.pendingUninstallPackage = item.package.packageName
+            }
+            Button(isIgnored ? "Resume" : "Ignore") {
+                state.updates.setIgnored(!isIgnored, for: item.package.packageName)
+            }
+            .tint(.orange)
+        }
+    }
+
+    private func iconURL(for source: InstalledAppSource) -> URL? {
+        if case let .fdroid(match) = source {
+            return state.fdroid.iconURL(for: match.app)
+        }
+        return nil
     }
 }
 
@@ -123,12 +144,16 @@ private struct InstalledPackageRowView: View {
     let pkg: InstalledPackageInfo
     let displayName: String
     let source: InstalledAppSource
+    let iconURL: URL?
+    let iconCache: IconCache
     let isIgnored: Bool
     let onToggleIgnored: (Bool) -> Void
     let onUninstall: () -> Void
 
     var body: some View {
-        HStack {
+        HStack(spacing: 10) {
+            InstalledSourceIconView(source: source, iconURL: iconURL, iconCache: iconCache, size: 34)
+
             VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 6) {
                     Text(displayName)
@@ -156,10 +181,6 @@ private struct InstalledPackageRowView: View {
                         .foregroundStyle(.secondary)
                 }
             }
-            Spacer()
-
-            Button("Uninstall", role: .destructive, action: onUninstall)
-                .controlSize(.small)
         }
         .padding(.vertical, 2)
         .contextMenu {
@@ -185,6 +206,28 @@ private struct InstalledPackageRowView: View {
     }
 }
 
+private struct InstalledSourceIconView: View {
+    let source: InstalledAppSource
+    let iconURL: URL?
+    let iconCache: IconCache
+    var size: CGFloat = 34
+
+    var body: some View {
+        switch source {
+        case .fdroid:
+            RemoteIconView(url: iconURL, cache: iconCache, fallbackSymbol: "app.dashed", size: size)
+        case .gitHub:
+            SourceGlyphIcon(systemImage: "shippingbox.fill", tint: .purple, size: size)
+        case .adbSideloaded:
+            SourceGlyphIcon(systemImage: "cable.connector", tint: .blue, size: size)
+        case .googlePlay:
+            SourceGlyphIcon(systemImage: "bag.fill", tint: .secondary, size: size)
+        case .sideloaded:
+            SourceGlyphIcon(systemImage: "app.dashed", tint: .secondary, size: size)
+        }
+    }
+}
+
 struct InstalledAppDetailView: View {
     @Bindable var state: AppState
     let pkg: InstalledPackageInfo
@@ -193,127 +236,127 @@ struct InstalledAppDetailView: View {
         state.resolvedSource(for: pkg)
     }
 
+    private var iconURL: URL? {
+        if case let .fdroid(match) = source {
+            return state.fdroid.iconURL(for: match.app)
+        }
+        return nil
+    }
+
     private var isIgnored: Bool {
         state.updates.ignoredPackages.contains(pkg.packageName)
     }
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 18) {
-                HStack(alignment: .top) {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(state.displayName(forPackage: pkg.packageName))
-                            .font(.title.bold())
-                        HStack(spacing: 6) {
-                            Text(pkg.packageName)
-                                .font(.caption.monospaced())
-                                .foregroundStyle(.secondary)
-                                .textSelection(.enabled)
-                            CopyButton(text: pkg.packageName, label: "package ID", iconOnly: true)
-                        }
-                        HStack(spacing: 8) {
-                            Text("v\(pkg.versionName) (code \(pkg.versionCode))")
-                                .font(.subheadline.monospaced())
-                            StatusBadge.source(source.badgeLabel, tint: .accentColor, size: .regular)
-                            if pkg.isDisabled {
-                                StatusBadge.disabled("Disabled on device", size: .regular)
-                            }
-                        }
+        DetailPageContainer {
+            HStack(alignment: .top, spacing: 14) {
+                InstalledSourceIconView(source: source, iconURL: iconURL, iconCache: state.iconCache, size: 60)
+
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(state.displayName(forPackage: pkg.packageName))
+                        .font(.title.bold())
+                    HStack(spacing: 6) {
+                        Text(pkg.packageName)
+                            .font(.caption.monospaced())
+                            .foregroundStyle(.secondary)
+                            .textSelection(.enabled)
+                        CopyButton(text: pkg.packageName, label: "package ID", iconOnly: true)
                     }
-
-                    Spacer()
-
                     HStack(spacing: 8) {
-                        switch source {
-                        case let .fdroid(match):
-                            Button("View in F-Droid") {
-                                state.openInFDroidCatalog(match.app)
-                            }
-                        case let .gitHub(gitApp):
-                            Button("View in GitHub Repos") {
-                                state.openInGitRepos(gitApp)
-                            }
-                        case .adbSideloaded, .googlePlay, .sideloaded:
-                            EmptyView()
+                        Text("v\(pkg.versionName) (code \(pkg.versionCode))")
+                            .font(.subheadline.monospaced())
+                        StatusBadge.source(source.badgeLabel, tint: .accentColor, size: .regular)
+                        if pkg.isDisabled {
+                            StatusBadge.disabled("Disabled on device", size: .regular)
                         }
-
-                        Button("Uninstall", role: .destructive) {
-                            state.alerts.pendingUninstallPackage = pkg.packageName
-                        }
-                        .disabled(state.device.selectedDevice?.state.isReady != true)
                     }
                 }
 
-                Divider()
+                Spacer()
 
-                GroupBox("Update Tracking") {
-                    Toggle(
-                        "Ignore updates for this app",
-                        isOn: Binding(
-                            get: { isIgnored },
-                            set: { state.updates.setIgnored($0, for: pkg.packageName) }
-                        )
-                    )
-                    .padding(6)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                }
-
-                GroupBox("Install Provenance & Signing Certificates") {
-                    VStack(alignment: .leading, spacing: 8) {
-                        LabeledContent("Installer Package") {
-                            Text(pkg.installerPackageName ?? "None (ADB / Direct)")
-                                .font(.caption.monospaced())
+                HStack(spacing: 8) {
+                    switch source {
+                    case let .fdroid(match):
+                        Button("View in F-Droid") {
+                            state.openInFDroidCatalog(match.app)
                         }
-                        if let initiator = pkg.initiatingPackageName {
-                            LabeledContent("Initiating Package") {
-                                Text(initiator)
-                                    .font(.caption.monospaced())
-                            }
+                    case let .gitHub(gitApp):
+                        Button("View in GitHub Repos") {
+                            state.openInGitRepos(gitApp)
                         }
-                        if let scheme = pkg.signingSchemeVersion {
-                            LabeledContent("APK Signing Scheme") {
-                                Text("v\(scheme)")
-                                    .font(.caption.monospaced())
-                            }
-                        }
-                        if !pkg.signerSha256s.isEmpty {
-                            VStack(alignment: .leading, spacing: 4) {
-                                Text("Signing Certificate SHA-256")
-                                    .font(.caption.weight(.semibold))
-                                ForEach(pkg.signerSha256s, id: \.self) { sig in
-                                    let formattedSig = CertificateFingerprint.formatColonSeparated(sig)
-                                    HStack(spacing: 6) {
-                                        Text(formattedSig)
-                                            .font(.caption2.monospaced())
-                                            .foregroundStyle(.secondary)
-                                            .textSelection(.enabled)
-                                        CopyButton(text: formattedSig, label: "fingerprint", iconOnly: true)
-                                    }
-                                }
-                            }
-                        }
-                        if !pkg.pastSignerSha256s.isEmpty {
-                            VStack(alignment: .leading, spacing: 4) {
-                                Text("Rotated Past Signers (v3 Lineage)")
-                                    .font(.caption.weight(.semibold))
-                                ForEach(pkg.pastSignerSha256s, id: \.self) { sig in
-                                    let formattedSig = CertificateFingerprint.formatColonSeparated(sig)
-                                    HStack(spacing: 6) {
-                                        Text(formattedSig)
-                                            .font(.caption2.monospaced())
-                                            .foregroundStyle(.secondary)
-                                            .textSelection(.enabled)
-                                        CopyButton(text: formattedSig, label: "fingerprint", iconOnly: true)
-                                    }
-                                }
-                            }
-                        }
+                    case .adbSideloaded, .googlePlay, .sideloaded:
+                        EmptyView()
                     }
-                    .padding(6)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+
+                    Button("Uninstall", role: .destructive) {
+                        state.alerts.pendingUninstallPackage = pkg.packageName
+                    }
+                    .disabled(state.device.selectedDevice?.state.isReady != true)
                 }
             }
-            .padding(20)
+
+            Divider()
+
+            DetailSection("Update Tracking") {
+                Toggle(
+                    "Ignore updates for this app",
+                    isOn: Binding(
+                        get: { isIgnored },
+                        set: { state.updates.setIgnored($0, for: pkg.packageName) }
+                    )
+                )
+            }
+
+            DetailSection("Install Provenance & Signing Certificates", boxed: true) {
+                LabeledContent("Installer Package") {
+                    Text(pkg.installerPackageName ?? "None (ADB / Direct)")
+                        .font(.caption.monospaced())
+                }
+                if let initiator = pkg.initiatingPackageName {
+                    LabeledContent("Initiating Package") {
+                        Text(initiator)
+                            .font(.caption.monospaced())
+                    }
+                }
+                if let scheme = pkg.signingSchemeVersion {
+                    LabeledContent("APK Signing Scheme") {
+                        Text("v\(scheme)")
+                            .font(.caption.monospaced())
+                    }
+                }
+                if !pkg.signerSha256s.isEmpty {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("Signing Certificate SHA-256")
+                            .font(.caption.weight(.semibold))
+                        ForEach(pkg.signerSha256s, id: \.self) { sig in
+                            let formattedSig = CertificateFingerprint.formatColonSeparated(sig)
+                            HStack(spacing: 6) {
+                                Text(formattedSig)
+                                    .font(.caption2.monospaced())
+                                    .foregroundStyle(.secondary)
+                                    .textSelection(.enabled)
+                                CopyButton(text: formattedSig, label: "fingerprint", iconOnly: true)
+                            }
+                        }
+                    }
+                }
+                if !pkg.pastSignerSha256s.isEmpty {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("Rotated Past Signers (v3 Lineage)")
+                            .font(.caption.weight(.semibold))
+                        ForEach(pkg.pastSignerSha256s, id: \.self) { sig in
+                            let formattedSig = CertificateFingerprint.formatColonSeparated(sig)
+                            HStack(spacing: 6) {
+                                Text(formattedSig)
+                                    .font(.caption2.monospaced())
+                                    .foregroundStyle(.secondary)
+                                    .textSelection(.enabled)
+                                CopyButton(text: formattedSig, label: "fingerprint", iconOnly: true)
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 }

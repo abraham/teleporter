@@ -80,6 +80,7 @@ struct SourcesListView: View {
                     }
                 }
                 .disabled(state.fdroid.isSyncing)
+                .accessibilityLabel(state.fdroid.isSyncing ? "Syncing F-Droid" : "Sync F-Droid")
                 .help("Sync all enabled F-Droid repositories")
 
                 Button {
@@ -167,103 +168,87 @@ private struct FDroidRepoDetailView: View {
     var body: some View {
         let formattedFingerprint = CertificateFingerprint.formatColonSeparated(repo.config.fingerprintSha256)
 
-        ScrollView {
-            VStack(alignment: .leading, spacing: 20) {
-                HStack(alignment: .top, spacing: 14) {
-                    ZStack {
-                        RoundedRectangle(cornerRadius: 14, style: .continuous)
-                            .fill(Color.green.opacity(0.14))
-                        Image(systemName: "books.vertical.fill")
-                            .font(.system(size: 26))
-                            .foregroundStyle(.green)
-                    }
-                    .frame(width: 56, height: 56)
+        DetailPageContainer {
+            HStack(alignment: .top, spacing: 14) {
+                SourceGlyphIcon(systemImage: "books.vertical.fill", tint: .green, size: 56)
 
-                    VStack(alignment: .leading, spacing: 4) {
-                        HStack(spacing: 8) {
-                            Text(repo.config.name)
-                                .font(.title.bold())
-                            if isOfficial {
-                                StatusBadge(text: "Official", tint: .green, size: .regular)
-                            }
-                            if !repo.config.enabled {
-                                StatusBadge.disabled("Disabled", size: .regular)
-                            }
-                        }
-                        if let synced = repo.lastSyncedAt {
-                            RelativeSyncDateText(isoTimestamp: synced)
-                        } else {
-                            Text("Never synced")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                        }
-                    }
-
-                    Spacer()
-
+                VStack(alignment: .leading, spacing: 4) {
                     HStack(spacing: 8) {
-                        Button("Browse Catalog") {
-                            state.fdroid.selectedRepoId = repo.id
-                            state.selectedSection = .fdroidCatalog
+                        Text(repo.config.name)
+                            .font(.title.bold())
+                        if isOfficial {
+                            StatusBadge(text: "Official", tint: .green, size: .regular)
                         }
-
-                        if !isOfficial {
-                            Button("Remove", role: .destructive) {
-                                state.fdroid.deleteRepo(id: repo.id)
-                                onRemoved()
-                            }
+                        if !repo.config.enabled {
+                            StatusBadge.disabled("Disabled", size: .regular)
                         }
-
-                        Button(state.fdroid.isSyncing ? "Syncing…" : "Sync Now") {
-                            Task { await state.fdroid.syncRepos() }
-                        }
-                        .buttonStyle(.borderedProminent)
-                        .disabled(state.fdroid.isSyncing || !repo.config.enabled)
+                    }
+                    if let synced = repo.lastSyncedAt {
+                        RelativeSyncDateText(isoTimestamp: synced)
+                    } else {
+                        Text("Never synced")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
                     }
                 }
 
-                Divider()
+                Spacer()
 
-                GroupBox("Status") {
-                    Toggle(
-                        "Enable repository during catalog sync and update checks",
-                        isOn: Binding(
-                            get: { repo.config.enabled },
-                            set: { state.fdroid.toggleRepo(id: repo.id, enabled: $0) }
-                        )
-                    )
-                    .padding(6)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                }
+                HStack(spacing: 8) {
+                    Button("Browse Catalog") {
+                        state.fdroid.selectedRepoId = repo.id
+                        state.selectedSection = .fdroidCatalog
+                    }
 
-                GroupBox("Repository Details & Cryptographic Pinning") {
-                    VStack(alignment: .leading, spacing: 10) {
-                        LabeledContent("Repository URL") {
-                            HStack(spacing: 6) {
-                                Text(repo.config.url)
-                                    .font(.caption.monospaced())
-                                    .textSelection(.enabled)
-                                CopyButton(text: repo.config.url, label: "URL", iconOnly: true)
-                            }
-                        }
-
-                        VStack(alignment: .leading, spacing: 4) {
-                            HStack(spacing: 6) {
-                                Text("Pinned Index Signing Certificate (SHA-256)")
-                                    .font(.caption.weight(.semibold))
-                                CopyButton(text: formattedFingerprint, label: "fingerprint", iconOnly: true)
-                            }
-                            Text(formattedFingerprint)
-                                .font(.caption2.monospaced())
-                                .foregroundStyle(.secondary)
-                                .textSelection(.enabled)
+                    if !isOfficial {
+                        Button("Remove", role: .destructive) {
+                            state.fdroid.deleteRepo(id: repo.id)
+                            onRemoved()
                         }
                     }
-                    .padding(6)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+
+                    Button(state.fdroid.isSyncing ? "Syncing…" : "Sync Now") {
+                        Task { await state.fdroid.syncRepos() }
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(state.fdroid.isSyncing || !repo.config.enabled)
                 }
             }
-            .padding(20)
+
+            Divider()
+
+            DetailSection("Status") {
+                Toggle(
+                    "Enable repository during catalog sync and update checks",
+                    isOn: Binding(
+                        get: { repo.config.enabled },
+                        set: { state.fdroid.toggleRepo(id: repo.id, enabled: $0) }
+                    )
+                )
+            }
+
+            DetailSection("Repository Details & Cryptographic Pinning", boxed: true) {
+                LabeledContent("Repository URL") {
+                    HStack(spacing: 6) {
+                        Text(repo.config.url)
+                            .font(.caption.monospaced())
+                            .textSelection(.enabled)
+                        CopyButton(text: repo.config.url, label: "URL", iconOnly: true)
+                    }
+                }
+
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack(spacing: 6) {
+                        Text("Pinned Index Signing Certificate (SHA-256)")
+                            .font(.caption.weight(.semibold))
+                        CopyButton(text: formattedFingerprint, label: "fingerprint", iconOnly: true)
+                    }
+                    Text(formattedFingerprint)
+                        .font(.caption2.monospaced())
+                        .foregroundStyle(.secondary)
+                        .textSelection(.enabled)
+                }
+            }
         }
     }
 }
@@ -272,53 +257,46 @@ private struct IgnoredAppsDetailView: View {
     @Bindable var state: AppState
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 18) {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("Ignored Apps")
-                        .font(.title.bold())
-                    Text("Apps listed here are excluded from update checks and Update All until resumed.")
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                }
+        DetailPageContainer {
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Ignored Apps")
+                    .font(.title.bold())
+                Text("Apps listed here are excluded from update checks and Update All until resumed.")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+            }
 
-                Divider()
+            Divider()
 
-                InlineAsyncStateView(
-                    state: state.updates.ignoredPackagesState,
-                    initialMessage: "Ignored packages have not been loaded yet.",
-                    loadingMessage: "Loading ignored packages…",
-                    onRetry: { Task { await state.updates.reloadIgnoredPackages() } }
-                ) { _ in
-                    if state.updates.ignoredPackages.isEmpty {
-                        ContentUnavailableView(
-                            "No Ignored Apps",
-                            systemImage: "checkmark.circle",
-                            description: Text("All managed apps on your connected phone are currently included in update checks.")
-                        )
-                        .frame(minHeight: 240)
-                    } else {
-                        let sortedIgnored = state.updates.ignoredPackages.sorted()
-                        GroupBox("Excluded Packages (\(sortedIgnored.count))") {
-                            VStack(alignment: .leading, spacing: 8) {
-                                ForEach(sortedIgnored, id: \.self) { pkg in
-                                    IgnoredPackageRowView(
-                                        packageName: pkg,
-                                        displayName: state.displayName(forPackage: pkg),
-                                        onResume: { state.updates.setIgnored(false, for: pkg) }
-                                    )
-                                    if pkg != sortedIgnored.last {
-                                        Divider()
-                                    }
-                                }
+            InlineAsyncStateView(
+                state: state.updates.ignoredPackagesState,
+                initialMessage: "Ignored packages have not been loaded yet.",
+                loadingMessage: "Loading ignored packages…",
+                onRetry: { Task { await state.updates.reloadIgnoredPackages() } }
+            ) { _ in
+                if state.updates.ignoredPackages.isEmpty {
+                    ContentUnavailableView(
+                        "No Ignored Apps",
+                        systemImage: "checkmark.circle",
+                        description: Text("All managed apps on your connected phone are currently included in update checks.")
+                    )
+                    .frame(minHeight: 240)
+                } else {
+                    let sortedIgnored = state.updates.ignoredPackages.sorted()
+                    DetailSection("Excluded Packages (\(sortedIgnored.count))", boxed: true) {
+                        ForEach(sortedIgnored, id: \.self) { pkg in
+                            IgnoredPackageRowView(
+                                packageName: pkg,
+                                displayName: state.displayName(forPackage: pkg),
+                                onResume: { state.updates.setIgnored(false, for: pkg) }
+                            )
+                            if pkg != sortedIgnored.last {
+                                Divider()
                             }
-                            .padding(6)
-                            .frame(maxWidth: .infinity, alignment: .leading)
                         }
                     }
                 }
             }
-            .padding(20)
         }
     }
 }

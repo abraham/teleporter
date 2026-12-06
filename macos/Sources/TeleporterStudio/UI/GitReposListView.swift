@@ -69,12 +69,15 @@ struct GitReposListView: View {
                     }
                 }
                 .disabled(gitRepos.isRefreshing || gitRepos.apps.isEmpty)
+                .accessibilityLabel(gitRepos.isRefreshing ? "Refreshing Releases" : "Refresh Releases")
+                .help("Check all tracked repositories for new releases")
 
                 Button {
                     gitRepos.showingAddSheet = true
                 } label: {
                     Label("Add Git Repo", systemImage: "plus")
                 }
+                .help("Track a new GitHub repository")
             }
         }
     }
@@ -85,27 +88,30 @@ private struct GitRepoRowView: View {
     let installed: InstalledPackageInfo?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 3) {
-            HStack(spacing: 6) {
-                Text(app.config.displayName)
-                    .font(.headline)
-                    .lineLimit(1)
-                if let tag = app.latestRelease?.tagName {
-                    StatusBadge.tag(tag)
-                }
-                if app.latestRelease?.isPrerelease == true {
-                    StatusBadge.prerelease()
-                }
-            }
+        HStack(spacing: 10) {
+            SourceGlyphIcon(systemImage: "shippingbox.fill", tint: .accentColor, size: 34)
 
-            HStack(spacing: 6) {
-                Text("\(app.config.owner)/\(app.config.repo)")
-                    .font(.caption.monospaced())
-                    .foregroundStyle(.secondary)
-                if installed != nil {
-                    Text("• Installed")
-                        .font(.caption)
-                        .foregroundStyle(.green)
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(spacing: 6) {
+                    Text(app.config.displayName)
+                        .font(.headline)
+                        .lineLimit(1)
+                    if let tag = app.latestRelease?.tagName {
+                        StatusBadge.tag(tag)
+                    }
+                    if app.latestRelease?.isPrerelease == true {
+                        StatusBadge.prerelease()
+                    }
+                }
+
+                HStack(spacing: 6) {
+                    Text("\(app.config.owner)/\(app.config.repo)")
+                        .font(.caption.monospaced())
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                    if installed != nil {
+                        StatusBadge.installed()
+                    }
                 }
             }
         }
