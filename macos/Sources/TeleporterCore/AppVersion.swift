@@ -3,7 +3,7 @@ import Foundation
 /// Single source of truth for resolving Teleporter Studio's version and HTTP User-Agent
 /// from the running `.app` bundle's `Info.plist`, with a safe fallback for CLI/test runs.
 public enum TeleporterVersion {
-    public static let fallbackVersion = "0.2.0"
+    public static let fallbackVersion = "0.3.0"
 
     public static func current(bundle: Bundle = .main) -> String {
         current(infoDictionary: bundle.infoDictionary)

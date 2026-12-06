@@ -46,7 +46,7 @@ swift build --package-path macos
 swift test --package-path macos
 
 # Package macOS DMG locally
-./scripts/package-macos-dmg.sh 0.2.0 dist/macos
+./scripts/package-macos-dmg.sh 0.3.0 dist/macos
 
 # Android build & tests (JDK 17)
 ./android/gradlew -p android :core:test testDebugUnitTest assembleDebug
