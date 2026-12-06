@@ -124,19 +124,10 @@ struct GitAppDetailView: View {
                     Text(app.config.displayName)
                         .font(.title.bold())
                     if let tag = displayedRelease?.tagName {
-                        Text(tag)
-                            .font(.subheadline.monospaced())
-                            .padding(.horizontal, 7)
-                            .padding(.vertical, 2)
-                            .background(Color.accentColor.opacity(0.14), in: Capsule())
+                        StatusBadge.tag(tag, size: .regular)
                     }
                     if displayedRelease?.isPrerelease == true {
-                        Text("Pre-release")
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(.orange)
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 2)
-                            .background(Color.orange.opacity(0.15), in: Capsule())
+                        StatusBadge.prerelease(size: .regular)
                     }
                 }
 
@@ -160,46 +151,36 @@ struct GitAppDetailView: View {
 
             Spacer()
 
-            VStack(alignment: .trailing, spacing: 6) {
-                HStack(spacing: 8) {
-                    Button {
-                        Task { await state.gitRepos.refreshRepo(id: app.id) }
-                    } label: {
-                        if releaseState.isLoading {
-                            ProgressView().controlSize(.small)
-                        } else {
-                            Text("Check Releases")
-                        }
+            AppInstallActionBar(
+                primaryTitle: installed == nil ? "Install APK" : "Update APK",
+                isDeviceReady: state.device.selectedDevice?.state.isReady == true,
+                canInstall: selectedAsset != nil,
+                canUninstall: app.config.pinnedPackageName != nil && installed != nil,
+                activeStage: state.alerts.activeInstallStages[app.id],
+                onInstall: {
+                    if let release = displayedRelease, let asset = selectedAsset {
+                        Task { await state.installGitReleaseApp(app: app, release: release, asset: asset) }
                     }
-                    .disabled(releaseState.isLoading)
-                    if let pkg = app.config.pinnedPackageName, installed != nil {
-                        Button("Uninstall", role: .destructive) {
-                            state.alerts.pendingUninstallPackage = pkg
-                        }
-                        .disabled(state.device.selectedDevice?.state.isReady != true || state.alerts.activeInstallStages[app.id] != nil)
+                },
+                onUninstall: {
+                    if let pkg = app.config.pinnedPackageName {
+                        state.alerts.pendingUninstallPackage = pkg
                     }
-                    Button(installed == nil ? "Install APK" : "Update APK") {
-                        if let release = displayedRelease, let asset = selectedAsset {
-                            Task { await state.installGitReleaseApp(app: app, release: release, asset: asset) }
-                        }
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .disabled(
-                        state.device.selectedDevice?.state.isReady != true
-                            || selectedAsset == nil
-                            || state.alerts.activeInstallStages[app.id] != nil
-                    )
+                },
+                onOpenUSBGuide: {
+                    state.alerts.showingUSBOnboarding = true
                 }
-
-                if let stage = state.alerts.activeInstallStages[app.id] {
-                    InstallStageProgressView(stage: stage)
-                } else if state.device.selectedDevice?.state.isReady != true {
-                    Button("Connect device to install…") {
-                        state.alerts.showingUSBOnboarding = true
+            ) {
+                Button {
+                    Task { await state.gitRepos.refreshRepo(id: app.id) }
+                } label: {
+                    if releaseState.isLoading {
+                        ProgressView().controlSize(.small)
+                    } else {
+                        Text("Check Releases")
                     }
-                    .buttonStyle(.link)
-                    .font(.caption2)
                 }
+                .disabled(releaseState.isLoading)
             }
         }
     }
@@ -261,48 +242,11 @@ struct GitAppDetailView: View {
                 } else {
                     VStack(alignment: .leading, spacing: 6) {
                         ForEach(evaluation.ranked, id: \.asset.id) { candidate in
-                            let isSelected = selectedAsset?.id == candidate.asset.id
-                            Button {
-                                state.gitRepos.selectedAssetIdByApp[app.id] = candidate.asset.id
-                            } label: {
-                                HStack(spacing: 10) {
-                                    Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
-                                        .foregroundStyle(isSelected ? Color.accentColor : .secondary)
-
-                                    VStack(alignment: .leading, spacing: 2) {
-                                        Text(candidate.asset.name)
-                                            .font(.callout.monospaced())
-                                            .foregroundStyle(.primary)
-                                        HStack(spacing: 8) {
-                                            Text(candidate.detectedABI.rawValue)
-                                                .font(.caption2.monospaced())
-                                                .padding(.horizontal, 5)
-                                                .padding(.vertical, 1)
-                                                .background(Color.secondary.opacity(0.15), in: RoundedRectangle(cornerRadius: 4))
-                                            Text(ByteCountFormatter.string(fromByteCount: candidate.asset.size, countStyle: .file))
-                                                .font(.caption2)
-                                                .foregroundStyle(.secondary)
-                                            if let digest = candidate.asset.sha256Digest {
-                                                Text("SHA-256: \(digest.prefix(12))…")
-                                                    .font(.caption2.monospaced())
-                                                    .foregroundStyle(.secondary)
-                                            }
-                                            if candidate.isDebugBuild {
-                                                Text("Debug")
-                                                    .font(.caption2)
-                                                    .foregroundStyle(.orange)
-                                            }
-                                        }
-                                    }
-                                    Spacer()
-                                }
-                                .padding(8)
-                                .background(
-                                    isSelected ? Color.accentColor.opacity(0.10) : Color.secondary.opacity(0.05),
-                                    in: RoundedRectangle(cornerRadius: 8)
-                                )
-                            }
-                            .buttonStyle(.plain)
+                            APKAssetRowView(
+                                candidate: candidate,
+                                isSelected: selectedAsset?.id == candidate.asset.id,
+                                onSelect: { state.gitRepos.selectedAssetIdByApp[app.id] = candidate.asset.id }
+                            )
                         }
                     }
                 }
@@ -317,14 +261,21 @@ struct GitAppDetailView: View {
             VStack(alignment: .leading, spacing: 6) {
                 if let pkg = app.config.pinnedPackageName {
                     LabeledContent("Package Name") {
-                        Text(pkg).font(.caption.monospaced()).textSelection(.enabled)
+                        HStack(spacing: 6) {
+                            Text(pkg).font(.caption.monospaced()).textSelection(.enabled)
+                            CopyButton(text: pkg, label: "package ID", iconOnly: true)
+                        }
                     }
                 }
                 if let signer = app.config.pinnedSignerSha256 {
+                    let formattedSigner = CertificateFingerprint.formatColonSeparated(signer)
                     LabeledContent("Pinned Signer SHA-256") {
-                        Text(CertificateFingerprint.formatColonSeparated(signer))
-                            .font(.caption2.monospaced())
-                            .textSelection(.enabled)
+                        HStack(spacing: 6) {
+                            Text(formattedSigner)
+                                .font(.caption2.monospaced())
+                                .textSelection(.enabled)
+                            CopyButton(text: formattedSigner, label: "fingerprint", iconOnly: true)
+                        }
                     }
                 }
                 if let tag = app.config.lastInstalledTag {

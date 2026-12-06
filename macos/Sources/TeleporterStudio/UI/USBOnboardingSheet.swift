@@ -1,4 +1,3 @@
-import AppKit
 import SwiftUI
 import TeleporterCore
 import TeleporterPresentation
@@ -8,8 +7,6 @@ import TeleporterPresentation
 struct USBOnboardingSheet: View {
     @Bindable var device: DeviceStore
     @Environment(\.dismiss) private var dismiss
-
-    @LocalState private var copiedCommand: String?
 
     var body: some View {
         let readiness = device.usbReadiness
@@ -62,12 +59,7 @@ struct USBOnboardingSheet: View {
                                         .padding(.vertical, 4)
                                         .background(Color.secondary.opacity(0.12), in: RoundedRectangle(cornerRadius: 6))
 
-                                    Button(copiedCommand == cmd ? "Copied!" : "Copy") {
-                                        NSPasteboard.general.clearContents()
-                                        NSPasteboard.general.setString(cmd, forType: .string)
-                                        copiedCommand = cmd
-                                    }
-                                    .controlSize(.small)
+                                    CopyButton(text: cmd, label: "Copy", copiedLabel: "Copied!")
                                 }
                                 .padding(.top, 2)
                             }
@@ -105,74 +97,5 @@ struct USBOnboardingSheet: View {
         }
         .padding(20)
         .frame(width: 560)
-    }
-}
-
-/// Presents structured `ErrorDiagnostic` feedback with clear recovery steps and contextual action buttons.
-struct ErrorDiagnosticSheet: View {
-    let diagnostic: ErrorDiagnostic
-    let onOpenUSBGuide: () -> Void
-    let onUninstallAndReinstall: (String) -> Void
-    let onDismiss: () -> Void
-
-    @LocalState private var copied = false
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            Label(diagnostic.title, systemImage: "exclamationmark.triangle.fill")
-                .font(.title3.bold())
-                .foregroundStyle(.orange)
-
-            Text(diagnostic.message)
-                .font(.body)
-                .textSelection(.enabled)
-
-            if !diagnostic.recoverySteps.isEmpty {
-                GroupBox("How to Resolve") {
-                    VStack(alignment: .leading, spacing: 6) {
-                        ForEach(Array(diagnostic.recoverySteps.enumerated()), id: \.offset) { _, step in
-                            HStack(alignment: .top, spacing: 6) {
-                                Text("•").foregroundStyle(.secondary)
-                                Text(step).font(.callout)
-                            }
-                        }
-                    }
-                    .padding(6)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                }
-            }
-
-            HStack {
-                if let action = diagnostic.recoveryAction {
-                    switch action {
-                    case .openUSBSetupGuide:
-                        Button("Open USB Setup Guide") {
-                            onDismiss()
-                            onOpenUSBGuide()
-                        }
-                        .buttonStyle(.borderedProminent)
-                    case let .copyCommand(label, command):
-                        Button(copied ? "Copied!" : label) {
-                            NSPasteboard.general.clearContents()
-                            NSPasteboard.general.setString(command, forType: .string)
-                            copied = true
-                        }
-                        .buttonStyle(.borderedProminent)
-                    case let .uninstallAndReinstall(packageName):
-                        Button("Uninstall & Reinstall (Erases App Data)", role: .destructive) {
-                            onDismiss()
-                            onUninstallAndReinstall(packageName)
-                        }
-                    }
-                }
-
-                Spacer()
-
-                Button("Dismiss", action: onDismiss)
-                    .keyboardShortcut(.cancelAction)
-            }
-        }
-        .padding(20)
-        .frame(width: 520)
     }
 }

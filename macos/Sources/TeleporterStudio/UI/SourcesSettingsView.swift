@@ -13,28 +13,12 @@ struct SourcesSettingsView: View {
             VStack(alignment: .leading, spacing: 20) {
                 GroupBox("F-Droid Repositories") {
                     VStack(alignment: .leading, spacing: 10) {
-                        switch state.fdroid.reposState {
-                        case .initial:
-                            Text("F-Droid repositories have not been loaded yet.")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                        case .loading(previous: nil):
-                            HStack(spacing: 8) {
-                                ProgressView().controlSize(.small)
-                                Text("Loading F-Droid repositories…")
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                            }
-                        case let .error(message, previous: nil):
-                            AsyncErrorBanner(message: message) {
-                                Task { await state.fdroid.reload() }
-                            }
-                        case .loading(previous: .some), .error(_, previous: .some), .success:
-                            if let errorMessage = state.fdroid.reposState.errorMessage {
-                                AsyncErrorBanner(message: errorMessage) {
-                                    Task { await state.fdroid.reload() }
-                                }
-                            }
+                        InlineAsyncStateView(
+                            state: state.fdroid.reposState,
+                            initialMessage: "F-Droid repositories have not been loaded yet.",
+                            loadingMessage: "Loading F-Droid repositories…",
+                            onRetry: { Task { await state.fdroid.reload() } }
+                        ) { _ in
                             ForEach(state.fdroid.repos) { repo in
                                 VStack(alignment: .leading, spacing: 4) {
                                     HStack {
@@ -50,9 +34,7 @@ struct SourcesSettingsView: View {
                                         Spacer()
 
                                         if let synced = repo.lastSyncedAt {
-                                            Text("Synced \(synced)")
-                                                .font(.caption2)
-                                                .foregroundStyle(.secondary)
+                                            RelativeSyncDateText(isoTimestamp: synced)
                                         }
 
                                         if repo.id != AppState.officialFDroidRepo.id {
@@ -65,10 +47,14 @@ struct SourcesSettingsView: View {
                                     Text(repo.config.url)
                                         .font(.caption.monospaced())
                                         .foregroundStyle(.secondary)
-                                    Text("Pinned SHA-256: \(CertificateFingerprint.formatColonSeparated(repo.config.fingerprintSha256))")
-                                        .font(.caption2.monospaced())
-                                        .foregroundStyle(.secondary)
-                                        .textSelection(.enabled)
+                                    let formattedFingerprint = CertificateFingerprint.formatColonSeparated(repo.config.fingerprintSha256)
+                                    HStack(spacing: 6) {
+                                        Text("Pinned SHA-256: \(formattedFingerprint)")
+                                            .font(.caption2.monospaced())
+                                            .foregroundStyle(.secondary)
+                                            .textSelection(.enabled)
+                                        CopyButton(text: formattedFingerprint, label: "fingerprint", iconOnly: true)
+                                    }
                                 }
                                 .padding(.vertical, 4)
                                 Divider()
@@ -95,28 +81,12 @@ struct SourcesSettingsView: View {
 
                 GroupBox("Ignored Packages (\(state.updates.ignoredPackages.count))") {
                     VStack(alignment: .leading, spacing: 8) {
-                        switch state.updates.ignoredPackagesState {
-                        case .initial:
-                            Text("Ignored packages have not been loaded yet.")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                        case .loading(previous: nil):
-                            HStack(spacing: 8) {
-                                ProgressView().controlSize(.small)
-                                Text("Loading ignored packages…")
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                            }
-                        case let .error(message, previous: nil):
-                            AsyncErrorBanner(message: message) {
-                                Task { await state.updates.reloadIgnoredPackages() }
-                            }
-                        case .loading(previous: .some), .error(_, previous: .some), .success:
-                            if let errorMessage = state.updates.ignoredPackagesState.errorMessage {
-                                AsyncErrorBanner(message: errorMessage) {
-                                    Task { await state.updates.reloadIgnoredPackages() }
-                                }
-                            }
+                        InlineAsyncStateView(
+                            state: state.updates.ignoredPackagesState,
+                            initialMessage: "Ignored packages have not been loaded yet.",
+                            loadingMessage: "Loading ignored packages…",
+                            onRetry: { Task { await state.updates.reloadIgnoredPackages() } }
+                        ) { _ in
                             if state.updates.ignoredPackages.isEmpty {
                                 Text("No apps are currently ignored from update checks.")
                                     .font(.caption)
@@ -182,92 +152,5 @@ struct SourcesSettingsView: View {
             }
             .padding(20)
         }
-    }
-}
-
-/// Native macOS Settings window (`⌘,`) for credentials, Companion release source, and ADB overrides.
-struct PreferencesSettingsView: View {
-    @Bindable var state: AppState
-
-    var body: some View {
-        @Bindable var device = state.device
-
-        Form {
-            Section("GitHub Personal Access Token") {
-                GitHubTokenSettingsContent(
-                    hasToken: state.hasGitHubToken,
-                    onSaveToken: { state.saveGitHubToken($0) }
-                )
-            }
-
-            Section("Teleporter Companion") {
-                CompanionSourceSettingsContent(companionRepoSlug: $device.companionRepoSlug)
-            }
-
-            Section("ADB Binary") {
-                ADBBinarySettingsContent(
-                    resolvedADBPath: device.resolvedADBPath,
-                    adbOverridePath: $device.adbOverridePath
-                )
-            }
-
-            Section("About") {
-                LabeledContent("Version", value: "v\(AppState.appVersion)")
-                LabeledContent("Bundle ID") {
-                    Text("studio.teleporter.app").font(.caption.monospaced())
-                }
-            }
-        }
-        .formStyle(.grouped)
-        .frame(minWidth: 480, idealWidth: 540, minHeight: 380)
-    }
-}
-
-private struct AddFDroidRepoSheet: View {
-    @Bindable var fdroid: FDroidCatalogStore
-    @Environment(\.dismiss) private var dismiss
-
-    @LocalState private var name = ""
-    @LocalState private var url = ""
-    @LocalState private var fingerprint = ""
-    @LocalState private var errorText: String?
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            Text("Add F-Droid Repository")
-                .font(.title3.bold())
-
-            Form {
-                TextField("Name (e.g. IzzyOnDroid)", text: $name)
-                TextField("HTTPS Repository URL", text: $url)
-                TextField("Pinned Signing Certificate SHA-256 (64 hex chars)", text: $fingerprint)
-            }
-            .formStyle(.grouped)
-
-            if let errorText {
-                Text(errorText)
-                    .font(.caption)
-                    .foregroundStyle(.red)
-            }
-
-            HStack {
-                Spacer()
-                Button("Cancel") { dismiss() }
-                    .keyboardShortcut(.cancelAction)
-                Button("Add Repository") {
-                    do {
-                        try fdroid.addRepo(name: name, url: url, fingerprint: fingerprint)
-                        dismiss()
-                    } catch {
-                        errorText = "\(error)"
-                    }
-                }
-                .buttonStyle(.borderedProminent)
-                .keyboardShortcut(.defaultAction)
-                .disabled(url.trimmingCharacters(in: .whitespaces).isEmpty || fingerprint.trimmingCharacters(in: .whitespaces).isEmpty)
-            }
-        }
-        .padding(20)
-        .frame(width: 500)
     }
 }

@@ -263,18 +263,9 @@ private struct AvailableUpdateRowView: View {
                     Text(update.displayName)
                         .font(.headline)
                         .lineLimit(1)
-                    Text(update.source.sourceLabel)
-                        .font(.caption2)
-                        .padding(.horizontal, 5)
-                        .padding(.vertical, 1)
-                        .background(Color.secondary.opacity(0.15), in: Capsule())
+                    StatusBadge.source(update.source.sourceLabel)
                     if update.isDisabled {
-                        Text("Disabled")
-                            .font(.caption2.weight(.medium))
-                            .foregroundStyle(.secondary)
-                            .padding(.horizontal, 5)
-                            .padding(.vertical, 1)
-                            .background(Color.secondary.opacity(0.18), in: Capsule())
+                        StatusBadge.disabled()
                     }
                 }
                 Text("\(update.installedVersionName) → \(update.availableVersionLabel)")
@@ -392,25 +383,19 @@ struct UpdateDetailView: View {
                     VStack(alignment: .leading, spacing: 4) {
                         Text(update.displayName)
                             .font(.title.bold())
-                        Text(update.packageName)
-                            .font(.caption.monospaced())
-                            .foregroundStyle(.secondary)
-                            .textSelection(.enabled)
+                        HStack(spacing: 6) {
+                            Text(update.packageName)
+                                .font(.caption.monospaced())
+                                .foregroundStyle(.secondary)
+                                .textSelection(.enabled)
+                            CopyButton(text: update.packageName, label: "package ID", iconOnly: true)
+                        }
                         HStack(spacing: 8) {
                             Text("v\(update.installedVersionName) → \(update.availableVersionLabel)")
                                 .font(.subheadline.monospaced())
-                            Text(update.source.sourceLabel)
-                                .font(.caption)
-                                .padding(.horizontal, 6)
-                                .padding(.vertical, 2)
-                                .background(Color.accentColor.opacity(0.14), in: Capsule())
+                            StatusBadge.source(update.source.sourceLabel, tint: .accentColor, size: .regular)
                             if update.isDisabled {
-                                Text("Disabled on device")
-                                    .font(.caption.weight(.medium))
-                                    .foregroundStyle(.secondary)
-                                    .padding(.horizontal, 6)
-                                    .padding(.vertical, 2)
-                                    .background(Color.secondary.opacity(0.16), in: Capsule())
+                                StatusBadge.disabled("Disabled on device", size: .regular)
                             }
                         }
                     }

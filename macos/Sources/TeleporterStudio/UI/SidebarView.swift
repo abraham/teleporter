@@ -63,11 +63,7 @@ struct SidebarView: View {
                             .font(.caption2)
                             .foregroundStyle(.secondary)
                         if props.is64BitOnly {
-                            Text("arm64")
-                                .font(.caption2.monospaced())
-                                .padding(.horizontal, 4)
-                                .padding(.vertical, 1)
-                                .background(Color.secondary.opacity(0.15), in: RoundedRectangle(cornerRadius: 4))
+                            StatusBadge.abi("arm64")
                         }
                         if props.isAdvancedProtectionEnabled == true {
                             Label("AAPM", systemImage: "checkmark.shield.fill")

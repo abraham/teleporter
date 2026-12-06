@@ -19,91 +19,68 @@ struct InstalledAppsView: View {
                     description: Text("Connect an unlocked Android phone via USB to inspect installed apps and signing certificates.")
                 )
             } else {
-                switch device.deviceInspectionState {
-                case .initial:
-                    ContentUnavailableView {
-                        Label("Ready to Inspect Device", systemImage: "iphone")
-                    } description: {
-                        Text("Inspect the connected Android phone to list installed third-party apps and signing certificates.")
-                    } actions: {
-                        Button("Inspect Device") {
-                            Task { await device.refreshSelectedDeviceDetails() }
-                        }
-                        .buttonStyle(.borderedProminent)
-                    }
-
-                case .loading(previous: nil):
-                    AsyncLoadingView(
-                        title: "Loading Installed Apps…",
-                        subtitle: "Reading installed packages and signing certificates over USB."
-                    )
-
-                case let .error(message, previous: nil):
-                    ContentUnavailableView {
-                        Label("Could Not Inspect Device", systemImage: "exclamationmark.triangle")
-                    } description: {
-                        Text(message)
-                    } actions: {
-                        Button("Retry") {
-                            Task { await device.refreshSelectedDeviceDetails() }
-                        }
-                        .buttonStyle(.borderedProminent)
-                    }
-
-                case .loading(previous: .some), .error(_, previous: .some), .success:
-                    VStack(spacing: 0) {
-                        if let errorMessage = device.deviceInspectionState.errorMessage {
-                            AsyncErrorBanner(message: errorMessage) {
+                AsyncStateView(
+                    state: device.deviceInspectionState,
+                    loadingTitle: "Loading Installed Apps…",
+                    loadingSubtitle: "Reading installed packages and signing certificates over USB.",
+                    errorTitle: "Could Not Inspect Device",
+                    onRetry: { Task { await device.refreshSelectedDeviceDetails() } },
+                    initialContent: {
+                        ContentUnavailableView {
+                            Label("Ready to Inspect Device", systemImage: "iphone")
+                        } description: {
+                            Text("Inspect the connected Android phone to list installed third-party apps and signing certificates.")
+                        } actions: {
+                            Button("Inspect Device") {
                                 Task { await device.refreshSelectedDeviceDetails() }
                             }
-                            .padding(.horizontal, 12)
-                            .padding(.top, 8)
+                            .buttonStyle(.borderedProminent)
                         }
-
-                        if grouped.isEmpty {
-                            let isFiltered = !installedApps.filterText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                            ContentUnavailableView(
-                                isFiltered ? "No Matching Apps" : "No Third-Party Apps Found",
-                                systemImage: isFiltered ? "magnifyingglass" : "app.dashed",
-                                description: Text(
-                                    isFiltered
-                                        ? "No installed apps matched \"\(installedApps.filterText)\"."
-                                        : "No third-party packages were returned by the connected device."
-                                )
+                    }
+                ) { _ in
+                    if grouped.isEmpty {
+                        let isFiltered = !installedApps.filterText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                        ContentUnavailableView(
+                            isFiltered ? "No Matching Apps" : "No Third-Party Apps Found",
+                            systemImage: isFiltered ? "magnifyingglass" : "app.dashed",
+                            description: Text(
+                                isFiltered
+                                    ? "No installed apps matched \"\(installedApps.filterText)\"."
+                                    : "No third-party packages were returned by the connected device."
                             )
-                        } else {
-                            List(selection: $device.selectedInstalledPackageName) {
-                                if !grouped.managed.isEmpty {
-                                    Section("Managed Apps (\(grouped.managed.count))") {
-                                        ForEach(grouped.managed) { item in
-                                            installedRow(for: item)
-                                        }
+                        )
+                    } else {
+                        List(selection: $device.selectedInstalledPackageName) {
+                            if !grouped.managed.isEmpty {
+                                Section("Managed Apps (\(grouped.managed.count))") {
+                                    ForEach(grouped.managed) { item in
+                                        installedRow(for: item)
                                     }
                                 }
+                            }
 
-                                if !grouped.unmanagedSideloaded.isEmpty {
-                                    Section("Unmanaged Sideloaded (\(grouped.unmanagedSideloaded.count))") {
-                                        ForEach(grouped.unmanagedSideloaded) { item in
-                                            installedRow(for: item)
-                                        }
+                            if !grouped.unmanagedSideloaded.isEmpty {
+                                Section("Unmanaged Sideloaded (\(grouped.unmanagedSideloaded.count))") {
+                                    ForEach(grouped.unmanagedSideloaded) { item in
+                                        installedRow(for: item)
                                     }
                                 }
+                            }
 
-                                if !grouped.playStore.isEmpty {
-                                    Section {
-                                        DisclosureGroup(
-                                            "Google Play Apps (\(grouped.playStore.count))",
-                                            isExpanded: $showPlayStoreApps
-                                        ) {
-                                            ForEach(grouped.playStore) { item in
-                                                installedRow(for: item)
-                                            }
+                            if !grouped.playStore.isEmpty {
+                                Section {
+                                    DisclosureGroup(
+                                        "Google Play Apps (\(grouped.playStore.count))",
+                                        isExpanded: $showPlayStoreApps
+                                    ) {
+                                        ForEach(grouped.playStore) { item in
+                                            installedRow(for: item)
                                         }
                                     }
                                 }
                             }
-                            .listStyle(.inset)
                         }
+                        .listStyle(.inset)
                     }
                 }
             }
@@ -161,20 +138,10 @@ private struct InstalledPackageRowView: View {
                     sourceBadge
 
                     if isIgnored {
-                        Text("Ignored")
-                            .font(.caption2.weight(.medium))
-                            .foregroundStyle(.orange)
-                            .padding(.horizontal, 5)
-                            .padding(.vertical, 1)
-                            .background(Color.orange.opacity(0.14), in: Capsule())
+                        StatusBadge.ignored()
                     }
                     if pkg.isDisabled {
-                        Text("Disabled")
-                            .font(.caption2.weight(.medium))
-                            .foregroundStyle(.secondary)
-                            .padding(.horizontal, 5)
-                            .padding(.vertical, 1)
-                            .background(Color.secondary.opacity(0.18), in: Capsule())
+                        StatusBadge.disabled()
                     }
                 }
                 HStack(spacing: 10) {
@@ -214,13 +181,7 @@ private struct InstalledPackageRowView: View {
             case .googlePlay, .sideloaded: return .secondary
             }
         }()
-        Text(source.badgeLabel)
-            .font(.caption2.weight(.semibold))
-            .foregroundStyle(color)
-            .padding(.horizontal, 5)
-            .padding(.vertical, 1)
-            .background(color.opacity(0.14), in: Capsule())
-            .lineLimit(1)
+        StatusBadge.source(source.badgeLabel, tint: color)
     }
 }
 
@@ -243,25 +204,19 @@ struct InstalledAppDetailView: View {
                     VStack(alignment: .leading, spacing: 4) {
                         Text(state.displayName(forPackage: pkg.packageName))
                             .font(.title.bold())
-                        Text(pkg.packageName)
-                            .font(.caption.monospaced())
-                            .foregroundStyle(.secondary)
-                            .textSelection(.enabled)
+                        HStack(spacing: 6) {
+                            Text(pkg.packageName)
+                                .font(.caption.monospaced())
+                                .foregroundStyle(.secondary)
+                                .textSelection(.enabled)
+                            CopyButton(text: pkg.packageName, label: "package ID", iconOnly: true)
+                        }
                         HStack(spacing: 8) {
                             Text("v\(pkg.versionName) (code \(pkg.versionCode))")
                                 .font(.subheadline.monospaced())
-                            Text(source.badgeLabel)
-                                .font(.caption.weight(.semibold))
-                                .padding(.horizontal, 6)
-                                .padding(.vertical, 2)
-                                .background(Color.accentColor.opacity(0.14), in: Capsule())
+                            StatusBadge.source(source.badgeLabel, tint: .accentColor, size: .regular)
                             if pkg.isDisabled {
-                                Text("Disabled on device")
-                                    .font(.caption.weight(.medium))
-                                    .foregroundStyle(.secondary)
-                                    .padding(.horizontal, 6)
-                                    .padding(.vertical, 2)
-                                    .background(Color.secondary.opacity(0.16), in: Capsule())
+                                StatusBadge.disabled("Disabled on device", size: .regular)
                             }
                         }
                     }
@@ -326,10 +281,14 @@ struct InstalledAppDetailView: View {
                                 Text("Signing Certificate SHA-256")
                                     .font(.caption.weight(.semibold))
                                 ForEach(pkg.signerSha256s, id: \.self) { sig in
-                                    Text(CertificateFingerprint.formatColonSeparated(sig))
-                                        .font(.caption2.monospaced())
-                                        .foregroundStyle(.secondary)
-                                        .textSelection(.enabled)
+                                    let formattedSig = CertificateFingerprint.formatColonSeparated(sig)
+                                    HStack(spacing: 6) {
+                                        Text(formattedSig)
+                                            .font(.caption2.monospaced())
+                                            .foregroundStyle(.secondary)
+                                            .textSelection(.enabled)
+                                        CopyButton(text: formattedSig, label: "fingerprint", iconOnly: true)
+                                    }
                                 }
                             }
                         }
@@ -338,10 +297,14 @@ struct InstalledAppDetailView: View {
                                 Text("Rotated Past Signers (v3 Lineage)")
                                     .font(.caption.weight(.semibold))
                                 ForEach(pkg.pastSignerSha256s, id: \.self) { sig in
-                                    Text(CertificateFingerprint.formatColonSeparated(sig))
-                                        .font(.caption2.monospaced())
-                                        .foregroundStyle(.secondary)
-                                        .textSelection(.enabled)
+                                    let formattedSig = CertificateFingerprint.formatColonSeparated(sig)
+                                    HStack(spacing: 6) {
+                                        Text(formattedSig)
+                                            .font(.caption2.monospaced())
+                                            .foregroundStyle(.secondary)
+                                            .textSelection(.enabled)
+                                        CopyButton(text: formattedSig, label: "fingerprint", iconOnly: true)
+                                    }
                                 }
                             }
                         }
