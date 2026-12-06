@@ -32,6 +32,21 @@ class UpdateWorkScheduler(context: Context) {
     fun observeManualCheckRunning(): Flow<Boolean> =
         observeUpdateCheckStatus().map { it.isActive }
 
+    fun syncPeriodicCheck(
+        settings: CompanionSettings,
+        replaceExisting: Boolean = false,
+    ) {
+        if (settings.dailyChecksEnabled) {
+            schedulePeriodicCheck(settings, replaceExisting = replaceExisting)
+        } else {
+            cancelPeriodicCheck()
+        }
+    }
+
+    fun cancelPeriodicCheck() {
+        workManager.cancelUniqueWork(PERIODIC_WORK_NAME)
+    }
+
     fun schedulePeriodicCheck(
         settings: CompanionSettings,
         replaceExisting: Boolean = false,

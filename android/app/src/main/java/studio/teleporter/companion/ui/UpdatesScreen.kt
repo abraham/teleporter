@@ -1,13 +1,16 @@
 package studio.teleporter.companion.ui
 
+import android.text.format.DateUtils
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
@@ -19,13 +22,14 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -48,299 +52,359 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
-import java.text.DateFormat
-import java.util.Date
 import studio.teleporter.companion.R
+import studio.teleporter.companion.data.db.CompanionSettings
 import studio.teleporter.companion.domain.model.AvailableUpdate
 import studio.teleporter.companion.ui.theme.TeleporterTheme
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun UpdatesScreen(
     updatesState: AsyncState<List<AvailableUpdate>>,
-    lastCheckEpochMillis: Long?,
-    lastCheckIssues: List<String>,
+    settings: CompanionSettings,
     updateCheckStatus: UpdateCheckStatus,
     notificationsGranted: Boolean,
-    onRequestNotifications: () -> Unit,
+    onEnableNotifications: () -> Unit,
     onCheckNow: () -> Unit,
     onDismissIssues: () -> Unit,
-    onIgnorePackage: (String) -> Unit,
     onDismissCheckError: () -> Unit = {},
-    inFlightActions: Set<String> = emptySet(),
 ) {
-    val dateFormat = remember { DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT) }
     val updates = updatesState.dataOrNull.orEmpty()
     val isInitialLoad = updatesState is AsyncState.Initial ||
         (updatesState is AsyncState.Loading && updatesState.previousData == null)
+    val notificationsActive = settings.notificationsEnabled && notificationsGranted
 
-    LazyColumn(
+    PullToRefreshBox(
+        isRefreshing = updateCheckStatus == UpdateCheckStatus.Running,
+        onRefresh = onCheckNow,
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        if (!notificationsGranted) {
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
             item {
-                Card(
-                    modifier = Modifier.fillMaxWidth(),
-                    colors = CardDefaults.cardColors(
-                        containerColor = MaterialTheme.colorScheme.secondaryContainer,
-                    ),
-                ) {
-                    Row(
-                        modifier = Modifier.padding(14.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        Icon(
-                            painter = painterResource(R.drawable.ic_notifications_off),
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                UpdatesStatusHeader(
+                    updatesCount = updates.size,
+                    isInitialLoad = isInitialLoad,
+                    hasLoadError = updatesState is AsyncState.Error && updates.isEmpty(),
+                    settings = settings,
+                    updateCheckStatus = updateCheckStatus,
+                    onCheckNow = onCheckNow,
+                )
+            }
+
+            // Show at most one prioritized alert banner so the screen stays calm and scannable.
+            when {
+                updatesState is AsyncState.Error -> {
+                    item {
+                        ErrorBannerCard(
+                            message = updatesState.message,
+                            onRetry = onCheckNow,
+                            retryEnabled = !updateCheckStatus.isActive,
                         )
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "Notifications Disabled",
-                                style = MaterialTheme.typography.titleSmall,
-                                color = MaterialTheme.colorScheme.onSecondaryContainer,
-                            )
-                            Text(
-                                text = "Allow notifications so Teleporter Companion can alert you when daily checks find updates.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSecondaryContainer,
-                            )
-                        }
-                        OutlinedButton(onClick = onRequestNotifications) {
-                            Text("Enable")
-                        }
+                    }
+                }
+                updateCheckStatus is UpdateCheckStatus.Failed -> {
+                    item {
+                        ErrorBannerCard(
+                            message = updateCheckStatus.message,
+                            onRetry = onCheckNow,
+                            onDismiss = onDismissCheckError,
+                        )
+                    }
+                }
+                settings.lastCheckIssues.isNotEmpty() -> {
+                    item {
+                        SourceIssuesBannerCard(
+                            issues = settings.lastCheckIssues,
+                            onRetry = onCheckNow,
+                            retryEnabled = !updateCheckStatus.isActive,
+                            onDismiss = onDismissIssues,
+                        )
+                    }
+                }
+                !notificationsActive -> {
+                    item {
+                        NotificationsPromptCard(onEnable = onEnableNotifications)
                     }
                 }
             }
-        }
 
-        item {
-            Card(modifier = Modifier.fillMaxWidth()) {
-                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    val headline = when {
-                        isInitialLoad -> "Loading updates…"
-                        updatesState is AsyncState.Error && updates.isEmpty() ->
-                            "Couldn't load saved updates"
-                        updates.isNotEmpty() ->
-                            "${updates.size} update(s) ready — Connect to Teleporter Studio and click Update All"
-                        lastCheckEpochMillis == null && !updateCheckStatus.isActive ->
-                            "No update check run yet — Tap Check Now to scan your sources"
-                        updateCheckStatus == UpdateCheckStatus.Queued ->
-                            "Update check queued — waiting for network"
-                        updateCheckStatus == UpdateCheckStatus.Running ->
-                            "Checking repositories for updates…"
-                        else ->
-                            "All monitored apps are up to date"
-                    }
-                    Text(
-                        text = headline,
-                        style = MaterialTheme.typography.titleMedium,
-                        modifier = Modifier.semantics {
-                            heading()
-                            liveRegion = LiveRegionMode.Polite
-                        },
-                    )
-                    val lastCheckText = remember(lastCheckEpochMillis, dateFormat) {
-                        lastCheckEpochMillis?.let {
-                            "Last checked: ${dateFormat.format(Date(it))}"
-                        } ?: "Not checked yet"
-                    }
-                    Text(
-                        text = lastCheckText,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    Button(onClick = onCheckNow, enabled = !updateCheckStatus.isActive) {
-                        when (updateCheckStatus) {
-                            UpdateCheckStatus.Queued -> {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(16.dp),
-                                    strokeWidth = 2.dp,
-                                )
-                                Text("Waiting for network…", modifier = Modifier.padding(start = 8.dp))
-                            }
-                            UpdateCheckStatus.Running -> {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(16.dp),
-                                    strokeWidth = 2.dp,
-                                )
-                                Text("Checking…", modifier = Modifier.padding(start = 8.dp))
-                            }
-                            UpdateCheckStatus.Idle, is UpdateCheckStatus.Failed -> {
-                                Text("Check Now")
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        if (updatesState is AsyncState.Error) {
-            item {
-                Card(
-                    modifier = Modifier.fillMaxWidth(),
-                    colors = CardDefaults.cardColors(
-                        containerColor = MaterialTheme.colorScheme.errorContainer,
-                    ),
-                ) {
-                    Row(
+            if (isInitialLoad) {
+                item {
+                    Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(14.dp)
-                            .semantics { liveRegion = LiveRegionMode.Polite },
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
+                            .padding(vertical = 32.dp),
+                        contentAlignment = Alignment.Center,
                     ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            modifier = Modifier.weight(1f),
-                        ) {
-                            Icon(
-                                Icons.Filled.Warning,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onErrorContainer,
-                            )
-                            Text(
-                                text = updatesState.message,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onErrorContainer,
-                            )
-                        }
-                        TextButton(onClick = onCheckNow, enabled = !updateCheckStatus.isActive) {
-                            Text("Retry", color = MaterialTheme.colorScheme.onErrorContainer)
-                        }
+                        CircularProgressIndicator(
+                            modifier = Modifier.semantics {
+                                contentDescription = "Loading updates"
+                            },
+                        )
+                    }
+                }
+            } else {
+                items(updates, key = { it.packageName }) { item ->
+                    UpdateItemCard(item = item)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun UpdatesStatusHeader(
+    updatesCount: Int,
+    isInitialLoad: Boolean,
+    hasLoadError: Boolean,
+    settings: CompanionSettings,
+    updateCheckStatus: UpdateCheckStatus,
+    onCheckNow: () -> Unit,
+) {
+    val headline = when {
+        isInitialLoad -> "Loading updates…"
+        hasLoadError -> "Couldn't load saved updates"
+        updatesCount == 1 -> "1 update ready"
+        updatesCount > 1 -> "$updatesCount updates ready"
+        updateCheckStatus == UpdateCheckStatus.Queued -> "Waiting for network…"
+        updateCheckStatus == UpdateCheckStatus.Running -> "Checking for updates…"
+        settings.lastCheckEpochMillis == null -> "Ready to check for updates"
+        else -> "All apps up to date"
+    }
+
+    val subtitle = when {
+        updatesCount > 0 -> "Connect to Teleporter Studio on your Mac to install."
+        settings.lastMacSyncEpochMillis == null && settings.lastCheckEpochMillis == null ->
+            "Connect via USB to Teleporter Studio on your Mac to sync sources."
+        else -> null
+    }
+
+    val metaLine = buildStatusMetaLine(
+        lastCheckEpochMillis = settings.lastCheckEpochMillis,
+        lastMacSyncEpochMillis = settings.lastMacSyncEpochMillis,
+        dailyChecksEnabled = settings.dailyChecksEnabled,
+    )
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 4.dp, vertical = 4.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Text(
+            text = headline,
+            style = MaterialTheme.typography.headlineSmall,
+            modifier = Modifier.semantics {
+                heading()
+                liveRegion = LiveRegionMode.Polite
+            },
+        )
+        if (subtitle != null) {
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        Text(
+            text = metaLine,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        if (settings.lastCheckEpochMillis == null && updatesCount == 0 && !isInitialLoad) {
+            Spacer(modifier = Modifier.height(6.dp))
+            Button(
+                onClick = onCheckNow,
+                enabled = !updateCheckStatus.isActive,
+            ) {
+                Text(if (updateCheckStatus.isActive) "Checking…" else "Check Now")
+            }
+        }
+    }
+}
+
+private fun buildStatusMetaLine(
+    lastCheckEpochMillis: Long?,
+    lastMacSyncEpochMillis: Long?,
+    dailyChecksEnabled: Boolean,
+): String {
+    val now = System.currentTimeMillis()
+    val parts = buildList {
+        add(
+            lastCheckEpochMillis?.let {
+                val rel = DateUtils.getRelativeTimeSpanString(
+                    it,
+                    now,
+                    DateUtils.MINUTE_IN_MILLIS,
+                    DateUtils.FORMAT_ABBREV_RELATIVE,
+                )
+                "Checked $rel"
+            } ?: "Not checked yet",
+        )
+        if (lastMacSyncEpochMillis != null) {
+            val rel = DateUtils.getRelativeTimeSpanString(
+                lastMacSyncEpochMillis,
+                now,
+                DateUtils.MINUTE_IN_MILLIS,
+                DateUtils.FORMAT_ABBREV_RELATIVE,
+            )
+            add("Synced $rel")
+        }
+        if (!dailyChecksEnabled) {
+            add("Daily checks off")
+        }
+    }
+    return parts.joinToString(" • ")
+}
+
+@Composable
+private fun NotificationsPromptCard(onEnable: () -> Unit) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.secondaryContainer,
+        ),
+    ) {
+        Row(
+            modifier = Modifier.padding(14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Icon(
+                painter = painterResource(R.drawable.ic_notifications_off),
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSecondaryContainer,
+            )
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "Notifications off",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                )
+                Text(
+                    text = "Get notified when daily checks find updates.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                )
+            }
+            OutlinedButton(onClick = onEnable) {
+                Text("Enable")
+            }
+        }
+    }
+}
+
+@Composable
+private fun ErrorBannerCard(
+    message: String,
+    onRetry: () -> Unit,
+    retryEnabled: Boolean = true,
+    onDismiss: (() -> Unit)? = null,
+) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.errorContainer,
+        ),
+    ) {
+        Column(
+            modifier = Modifier
+                .padding(14.dp)
+                .semantics { liveRegion = LiveRegionMode.Polite },
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Icon(
+                    Icons.Filled.Warning,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onErrorContainer,
+                )
+                Text(
+                    text = message,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onErrorContainer,
+                    modifier = Modifier.weight(1f),
+                )
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                TextButton(onClick = onRetry, enabled = retryEnabled) {
+                    Text("Retry", color = MaterialTheme.colorScheme.onErrorContainer)
+                }
+                if (onDismiss != null) {
+                    TextButton(onClick = onDismiss) {
+                        Text("Dismiss", color = MaterialTheme.colorScheme.onErrorContainer)
                     }
                 }
             }
         }
+    }
+}
 
-        if (updateCheckStatus is UpdateCheckStatus.Failed) {
-            item {
-                Card(
-                    modifier = Modifier.fillMaxWidth(),
-                    colors = CardDefaults.cardColors(
-                        containerColor = MaterialTheme.colorScheme.errorContainer,
-                    ),
+@Composable
+private fun SourceIssuesBannerCard(
+    issues: List<String>,
+    onRetry: () -> Unit,
+    retryEnabled: Boolean,
+    onDismiss: () -> Unit,
+) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.errorContainer,
+        ),
+    ) {
+        Column(
+            modifier = Modifier
+                .padding(14.dp)
+                .semantics { liveRegion = LiveRegionMode.Polite },
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.weight(1f),
                 ) {
-                    Column(
-                        modifier = Modifier
-                            .padding(14.dp)
-                            .semantics { liveRegion = LiveRegionMode.Polite },
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            Icon(
-                                Icons.Filled.Warning,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onErrorContainer,
-                            )
-                            Text(
-                                text = updateCheckStatus.message,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onErrorContainer,
-                                modifier = Modifier.weight(1f),
-                            )
-                        }
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            TextButton(onClick = onCheckNow) {
-                                Text("Retry", color = MaterialTheme.colorScheme.onErrorContainer)
-                            }
-                            TextButton(onClick = onDismissCheckError) {
-                                Text("Dismiss", color = MaterialTheme.colorScheme.onErrorContainer)
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        if (lastCheckIssues.isNotEmpty()) {
-            item {
-                Card(
-                    modifier = Modifier.fillMaxWidth(),
-                    colors = CardDefaults.cardColors(
-                        containerColor = MaterialTheme.colorScheme.errorContainer,
-                    ),
-                ) {
-                    Column(
-                        modifier = Modifier
-                            .padding(14.dp)
-                            .semantics { liveRegion = LiveRegionMode.Polite },
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                modifier = Modifier.weight(1f),
-                            ) {
-                                Icon(
-                                    Icons.Filled.Warning,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.onErrorContainer,
-                                )
-                                Text(
-                                    text = if (lastCheckIssues.size == 1) {
-                                        "1 source issue during last check"
-                                    } else {
-                                        "${lastCheckIssues.size} source issues during last check"
-                                    },
-                                    style = MaterialTheme.typography.titleSmall,
-                                    color = MaterialTheme.colorScheme.onErrorContainer,
-                                )
-                            }
-                            Row {
-                                TextButton(onClick = onCheckNow, enabled = !updateCheckStatus.isActive) {
-                                    Text("Retry", color = MaterialTheme.colorScheme.onErrorContainer)
-                                }
-                                TextButton(onClick = onDismissIssues) {
-                                    Text("Dismiss", color = MaterialTheme.colorScheme.onErrorContainer)
-                                }
-                            }
-                        }
-                        lastCheckIssues.forEach { issue ->
-                            Text(
-                                text = "• $issue",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onErrorContainer,
-                            )
-                        }
-                    }
-                }
-            }
-        }
-
-        if (isInitialLoad) {
-            item {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(vertical = 24.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    CircularProgressIndicator(
-                        modifier = Modifier.semantics {
-                            contentDescription = "Loading updates"
+                    Icon(
+                        Icons.Filled.Warning,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onErrorContainer,
+                    )
+                    Text(
+                        text = if (issues.size == 1) {
+                            "1 source issue"
+                        } else {
+                            "${issues.size} source issues"
                         },
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.onErrorContainer,
                     )
                 }
+                Row {
+                    TextButton(onClick = onRetry, enabled = retryEnabled) {
+                        Text("Retry", color = MaterialTheme.colorScheme.onErrorContainer)
+                    }
+                    TextButton(onClick = onDismiss) {
+                        Text("Dismiss", color = MaterialTheme.colorScheme.onErrorContainer)
+                    }
+                }
             }
-        } else {
-            items(updates, key = { it.packageName }) { item ->
-                UpdateItemCard(
-                    item = item,
-                    isIgnoring = CompanionActionKeys.ignorePackage(item.packageName) in inFlightActions,
-                    onIgnore = { onIgnorePackage(item.packageName) },
+            issues.forEach { issue ->
+                Text(
+                    text = "• $issue",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onErrorContainer,
                 )
             }
         }
@@ -348,15 +412,11 @@ fun UpdatesScreen(
 }
 
 @Composable
-private fun UpdateItemCard(
-    item: AvailableUpdate,
-    isIgnoring: Boolean,
-    onIgnore: () -> Unit,
-) {
+private fun UpdateItemCard(item: AvailableUpdate) {
     var expanded by rememberSaveable(item.packageName) { mutableStateOf(false) }
 
     Card(modifier = Modifier.fillMaxWidth()) {
-        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -365,11 +425,12 @@ private fun UpdateItemCard(
                 InstalledAppLauncherIcon(packageName = item.packageName)
 
                 Column(modifier = Modifier.weight(1f)) {
-                    Text(item.appName, style = MaterialTheme.typography.titleSmall)
+                    Text(item.appName, style = MaterialTheme.typography.titleMedium)
                     Text(
                         text = "${item.installedVersionName} → ${item.availableVersionLabel}",
                         style = MaterialTheme.typography.bodySmall,
                         fontFamily = FontFamily.Monospace,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.clearAndSetSemantics {
                             contentDescription = "Update from ${item.installedVersionName} to ${item.availableVersionLabel}"
                         },
@@ -388,19 +449,6 @@ private fun UpdateItemCard(
                         style = MaterialTheme.typography.labelSmall,
                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
                     )
-                }
-                IconButton(onClick = onIgnore, enabled = !isIgnoring) {
-                    if (isIgnoring) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(18.dp),
-                            strokeWidth = 2.dp,
-                        )
-                    } else {
-                        Icon(
-                            painter = painterResource(R.drawable.ic_visibility_off),
-                            contentDescription = "Ignore updates for ${item.appName}",
-                        )
-                    }
                 }
             }
 
@@ -526,14 +574,15 @@ private fun UpdatesScreenPreview() {
                     ),
                 ),
             ),
-            lastCheckEpochMillis = 1_700_000_000_000L,
-            lastCheckIssues = emptyList(),
+            settings = CompanionSettings(
+                lastCheckEpochMillis = System.currentTimeMillis() - 600_000L,
+                lastMacSyncEpochMillis = System.currentTimeMillis() - 3_600_000L,
+            ),
             updateCheckStatus = UpdateCheckStatus.Idle,
             notificationsGranted = true,
-            onRequestNotifications = {},
+            onEnableNotifications = {},
             onCheckNow = {},
             onDismissIssues = {},
-            onIgnorePackage = {},
         )
     }
 }

@@ -40,8 +40,12 @@ class UpdateNotificationManager(
         updates: List<AvailableUpdate>,
         nowEpochMillis: Long = System.currentTimeMillis(),
     ) {
-        ensureChannel()
         val settings = preferences.settings.value
+        if (!settings.notificationsEnabled) {
+            cancel()
+            return
+        }
+        ensureChannel()
         val decision = NotificationDeduplicator.decide(
             updates = updates,
             history = preferences.readNotificationHistory(),
@@ -65,7 +69,7 @@ class UpdateNotificationManager(
      * cancels the notification immediately when 0 updates remain, or silently updates the count.
      */
     fun refreshAfterPackageChange(remainingUpdates: List<AvailableUpdate>) {
-        if (remainingUpdates.isEmpty()) {
+        if (!preferences.settings.value.notificationsEnabled || remainingUpdates.isEmpty()) {
             cancel()
             return
         }
