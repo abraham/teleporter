@@ -36,7 +36,7 @@ printf 'APPL????' > "$APP_BUNDLE/Contents/PkgInfo"
 python3 - \
   "$INFO_PLIST_TEMPLATE" \
   "$APP_BUNDLE/Contents/Info.plist" \
-  "0.2.0-dev" \
+  "0.3.0-dev" \
   "dev" \
   "$COPYRIGHT_YEAR" <<'PY'
 import sys

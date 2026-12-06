@@ -10,7 +10,7 @@ set -euo pipefail
 #   BUILD_NUMBER             CFBundleVersion (defaults to version)
 #   MACOS_UNIVERSAL          Set to "1" to build arm64 + x86_64 universal binary
 
-VERSION="${1:-0.2.0}"
+VERSION="${1:-0.3.0}"
 VERSION="${VERSION#v}"
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 OUT_DIR="${2:-$ROOT_DIR/dist/macos}"
