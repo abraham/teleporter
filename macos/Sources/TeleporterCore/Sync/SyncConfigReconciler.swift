@@ -58,6 +58,9 @@ public enum SyncConfigReconciler {
         mergeDetailed(local: local, remote: remote, base: base, now: now).merged
     }
 
+    /// Maximum allowed forward clock skew accepted from a remote device's `updatedAt` timestamp.
+    private static let maxRemoteClockSkewSeconds: TimeInterval = 300
+
     public static func mergeDetailed(
         local: SyncConfig,
         remote: SyncConfig,
@@ -65,22 +68,45 @@ public enum SyncConfigReconciler {
         now: Date = Date()
     ) -> SyncMergeResult {
         let localDate = SyncTimestampParser.parse(local.updatedAt) ?? .distantPast
-        let remoteDate = SyncTimestampParser.parse(remote.updatedAt) ?? .distantPast
+        let rawRemoteDate = SyncTimestampParser.parse(remote.updatedAt) ?? .distantPast
+        // Clamp remote timestamps to prevent a far-future `updatedAt` from overriding local state
+        // or poisoning `config_updated_at`.
+        let remoteDate = min(rawRemoteDate, now.addingTimeInterval(maxRemoteClockSkewSeconds))
         let localWinsOnConflict = localDate >= remoteDate
         let winnerLabel = localWinsOnConflict ? "local" : "remote"
         var conflicts: [SyncConflict] = []
 
-        // 1. F-Droid repositories (keyed by id)
-        let mergedFDroidMap = mergeKeyed(
-            base: base.map { Dictionary(uniqueKeysWithValues: $0.fdroidRepos.map { ($0.id, $0.normalizedForComparison()) }) },
-            local: Dictionary(uniqueKeysWithValues: local.fdroidRepos.map { ($0.id, $0.normalizedForComparison()) }),
-            remote: Dictionary(uniqueKeysWithValues: remote.fdroidRepos.map { ($0.id, $0.normalizedForComparison()) }),
+        let localFDroidMap = Dictionary(
+            local.fdroidRepos.map { ($0.id, $0.normalizedForComparison()) },
+            uniquingKeysWith: { _, latest in latest }
+        )
+        let remoteFDroidMap = Dictionary(
+            remote.fdroidRepos.map { ($0.id, $0.normalizedForComparison()) },
+            uniquingKeysWith: { _, latest in latest }
+        )
+
+        // 1. F-Droid repositories (keyed by id). Never allow remote sync to silently alter the URL
+        // or pinned signing fingerprint of an already-configured local repository.
+        var mergedFDroidMap = mergeKeyed(
+            base: base.map {
+                Dictionary($0.fdroidRepos.map { ($0.id, $0.normalizedForComparison()) }, uniquingKeysWith: { _, latest in latest })
+            },
+            local: localFDroidMap,
+            remote: remoteFDroidMap,
             localWinsOnConflict: localWinsOnConflict,
             domain: "fdroidRepos",
             winnerLabel: winnerLabel,
             conflicts: &conflicts,
             combineBothPresent: { preferred, _ in preferred }
         )
+        for (id, localRepo) in localFDroidMap {
+            if var mergedRepo = mergedFDroidMap[id],
+               (mergedRepo.url != localRepo.url || mergedRepo.fingerprintSha256 != localRepo.fingerprintSha256) {
+                mergedRepo.url = localRepo.url
+                mergedRepo.fingerprintSha256 = localRepo.fingerprintSha256
+                mergedFDroidMap[id] = mergedRepo
+            }
+        }
         let mergedFDroid = mergedFDroidMap.values.sorted {
             if $0.priority != $1.priority { return $0.priority < $1.priority }
             return $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending
@@ -88,9 +114,17 @@ public enum SyncConfigReconciler {
 
         // 2. Tracked Git release apps (keyed by id)
         let mergedGitMap = mergeKeyed(
-            base: base.map { Dictionary(uniqueKeysWithValues: $0.gitReleaseApps.map { ($0.id, $0.normalizedForComparison()) }) },
-            local: Dictionary(uniqueKeysWithValues: local.gitReleaseApps.map { ($0.id, $0.normalizedForComparison()) }),
-            remote: Dictionary(uniqueKeysWithValues: remote.gitReleaseApps.map { ($0.id, $0.normalizedForComparison()) }),
+            base: base.map {
+                Dictionary($0.gitReleaseApps.map { ($0.id, $0.normalizedForComparison()) }, uniquingKeysWith: { _, latest in latest })
+            },
+            local: Dictionary(
+                local.gitReleaseApps.map { ($0.id, $0.normalizedForComparison()) },
+                uniquingKeysWith: { _, latest in latest }
+            ),
+            remote: Dictionary(
+                remote.gitReleaseApps.map { ($0.id, $0.normalizedForComparison()) },
+                uniquingKeysWith: { _, latest in latest }
+            ),
             localWinsOnConflict: localWinsOnConflict,
             domain: "gitReleaseApps",
             winnerLabel: winnerLabel,

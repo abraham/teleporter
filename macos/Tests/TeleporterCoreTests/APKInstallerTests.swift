@@ -388,11 +388,13 @@ struct APKInstallerTests {
         #expect(adbExec.commands.count == 2)
     }
 
-    @Test("TeleporterURLSession, APKDownloadManager, and URLSessionHTTPTransport reject insecure non-loopback HTTP URLs")
+    @Test("TeleporterURLSession, APKDownloadManager, and URLSessionHTTPTransport reject insecure HTTP URLs by default")
     func enforceHTTPSForDownloadsAndHTTPTransport() async throws {
         #expect(TeleporterURLSession.isAllowedURL(URL(string: "https://example.com/app.apk")!))
-        #expect(TeleporterURLSession.isAllowedURL(URL(string: "http://localhost:8080/app.apk")!))
-        #expect(TeleporterURLSession.isAllowedURL(URL(string: "http://127.0.0.1:9000/app.apk")!))
+        #expect(!TeleporterURLSession.isAllowedURL(URL(string: "http://localhost:8080/app.apk")!))
+        #expect(!TeleporterURLSession.isAllowedURL(URL(string: "http://127.0.0.1:9000/app.apk")!))
+        #expect(TeleporterURLSession.isAllowedURL(URL(string: "http://localhost:8080/app.apk")!, allowInsecureLoopback: true))
+        #expect(TeleporterURLSession.isAllowedURL(URL(string: "http://127.0.0.1:9000/app.apk")!, allowInsecureLoopback: true))
         #expect(!TeleporterURLSession.isAllowedURL(URL(string: "http://example.com/app.apk")!))
         #expect(!TeleporterURLSession.isAllowedURL(URL(string: "ftp://example.com/app.apk")!))
         #expect(!TeleporterURLSession.isAllowedURL(URL(string: "file:///tmp/app.apk")!))

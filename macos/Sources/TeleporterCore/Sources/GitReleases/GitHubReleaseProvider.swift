@@ -34,7 +34,8 @@ public struct GitHubReleaseProvider: GitReleaseProvider {
     ) async throws -> GitReleaseFetchResult {
         let cleanOwner = owner.trimmingCharacters(in: .whitespacesAndNewlines)
         let cleanRepo = repo.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !cleanOwner.isEmpty, !cleanRepo.isEmpty else {
+        guard SyncConfigValidator.isValidRepoSlug(cleanOwner),
+              SyncConfigValidator.isValidRepoSlug(cleanRepo) else {
             throw GitReleaseError.invalidRepositoryReference("\(owner)/\(repo)")
         }
 
@@ -92,7 +93,8 @@ public struct GitHubReleaseProvider: GitReleaseProvider {
     ) async throws -> GitReleaseFetchResult {
         let cleanOwner = owner.trimmingCharacters(in: .whitespacesAndNewlines)
         let cleanRepo = repo.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !cleanOwner.isEmpty, !cleanRepo.isEmpty else {
+        guard SyncConfigValidator.isValidRepoSlug(cleanOwner),
+              SyncConfigValidator.isValidRepoSlug(cleanRepo) else {
             throw GitReleaseError.invalidRepositoryReference("\(owner)/\(repo)")
         }
         return try await fetchReleaseList(

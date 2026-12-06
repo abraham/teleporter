@@ -5,6 +5,7 @@ import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
 import java.nio.charset.StandardCharsets
+import java.security.MessageDigest
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
@@ -13,6 +14,7 @@ import kotlinx.serialization.json.Json
 data class SyncSocketRequest(
     val method: String,
     val arg: String? = null,
+    val sessionToken: String? = null,
 )
 
 @Serializable
@@ -25,15 +27,24 @@ data class SyncSocketResponse(
     val configBase64: String? = null,
     val appliedUpdatedAt: String? = null,
     val packagesBase64: String? = null,
+    val sessionToken: String? = null,
 )
 
 /**
- * 4-byte big-endian length-prefixed UTF-8 framing for `localabstract:teleporter_sync`.
+ * 4-byte big-endian length-prefixed UTF-8 framing for ephemeral `localabstract:teleporter_sync_<nonce>` sockets.
  */
 object SyncSocketFraming {
     private val json = Json {
         ignoreUnknownKeys = true
         encodeDefaults = false
+    }
+
+    fun tokensMatch(expected: String, actual: String?): Boolean {
+        if (actual.isNullOrEmpty() || expected.isEmpty()) return false
+        return MessageDigest.isEqual(
+            expected.toByteArray(StandardCharsets.UTF_8),
+            actual.toByteArray(StandardCharsets.UTF_8),
+        )
     }
 
     fun writeFrame(output: OutputStream, payload: ByteArray) {

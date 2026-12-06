@@ -108,6 +108,16 @@ struct CompanionSyncTests {
         let captured = CapturedPush()
 
         let exec = MockSyncADBExecutor { args in
+            if args.suffix(3) == ["dumpsys", "package", "providers"] {
+                return ADBProcessResult(
+                    exitCode: 0,
+                    stdout: """
+                    ContentProvider Authorities:
+                      [studio.teleporter.companion.sync]:
+                        Provider{abc123 studio.teleporter.companion/.sync.SyncContentProvider}
+                    """
+                )
+            }
             guard let methodIdx = args.firstIndex(of: "--method"), methodIdx + 1 < args.count else {
                 return ADBProcessResult(exitCode: 1, stdout: "", stderr: "missing --method")
             }
@@ -154,11 +164,34 @@ struct CompanionSyncTests {
         #expect(captured.pushedArg != nil)
 
         // 4. Not-installed provider returns nil cleanly on ping
-        let missingExec = MockSyncADBExecutor { _ in
-            ADBProcessResult(exitCode: 0, stdout: "", stderr: "Error while accessing provider:studio.teleporter.companion.sync\nCould not find provider: studio.teleporter.companion.sync")
+        let missingExec = MockSyncADBExecutor { args in
+            if args.suffix(3) == ["dumpsys", "package", "providers"] {
+                return ADBProcessResult(exitCode: 0, stdout: "ContentProvider Authorities:\n")
+            }
+            return ADBProcessResult(exitCode: 0, stdout: "", stderr: "Error while accessing provider:studio.teleporter.companion.sync\nCould not find provider: studio.teleporter.companion.sync")
         }
         let missingPing = try await CompanionSyncClient(executor: missingExec).ping(serial: "PIXEL123")
         #expect(missingPing == nil)
+
+        // 5. Rogue third-party app claiming the authority is rejected before any content call executes
+        let spoofedExec = MockSyncADBExecutor { args in
+            if args.suffix(3) == ["dumpsys", "package", "providers"] {
+                return ADBProcessResult(
+                    exitCode: 0,
+                    stdout: """
+                    ContentProvider Authorities:
+                      [studio.teleporter.companion.sync]:
+                        Provider{bad123 com.evil.impostor/.FakeSyncProvider}
+                          applicationInfo=ApplicationInfo{bad456 com.evil.impostor}
+                    """
+                )
+            }
+            return ADBProcessResult(exitCode: 0, stdout: "Result: Bundle[{ok=true}]\n")
+        }
+        await #expect(throws: CompanionSyncError.untrustedCompanionProvider("com.evil.impostor")) {
+            _ = try await CompanionSyncClient(executor: spoofedExec).ping(serial: "PIXEL123")
+        }
+        #expect(!spoofedExec.commands.contains(where: { $0.contains("content") }))
     }
 
     @Test("CatalogStore tracks real configUpdatedAt and SyncTimestampParser handles fractional vs whole-second ISO-8601")
@@ -239,6 +272,16 @@ struct CompanionSyncTests {
         ))
 
         let exec = MockSyncADBExecutor { args in
+            if args.suffix(3) == ["dumpsys", "package", "providers"] {
+                return ADBProcessResult(
+                    exitCode: 0,
+                    stdout: """
+                    ContentProvider Authorities:
+                      [studio.teleporter.companion.sync]:
+                        Provider{abc123 studio.teleporter.companion/.sync.SyncContentProvider}
+                    """
+                )
+            }
             guard let methodIdx = args.firstIndex(of: "--method"), methodIdx + 1 < args.count else {
                 return ADBProcessResult(exitCode: 1, stdout: "", stderr: "missing --method")
             }
@@ -381,7 +424,21 @@ struct CompanionSyncTests {
         ]
         """.utf8))
 
+        let testSocketName = "teleporter_sync_0123456789abcdef01234567"
+        let testSessionToken = "abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789"
+
         let exec = MockSyncADBExecutor { args in
+            if args.suffix(3) == ["dumpsys", "package", "providers"] {
+                return ADBProcessResult(
+                    exitCode: 0,
+                    stdout: """
+                    ContentProvider Authorities:
+                      [studio.teleporter.companion.sync]:
+                        Provider{abc123 studio.teleporter.companion/.sync.SyncContentProvider}
+                          applicationInfo=ApplicationInfo{def456 studio.teleporter.companion}
+                    """
+                )
+            }
             if args.contains("forward") && args.contains("--remove") {
                 return ADBProcessResult(exitCode: 0, stdout: "")
             }
@@ -395,12 +452,12 @@ struct CompanionSyncTests {
             case "pullConfig", "getInstalledPackages":
                 return ADBProcessResult(
                     exitCode: 0,
-                    stdout: "Result: Bundle[{ok=true, useSocketFallback=true, socketName=teleporter_sync}]\n"
+                    stdout: "Result: Bundle[{ok=true, useSocketFallback=true, socketName=\(testSocketName), sessionToken=\(testSessionToken)}]\n"
                 )
             case "startSocketServer":
                 return ADBProcessResult(
                     exitCode: 0,
-                    stdout: "Result: Bundle[{ok=true, socketName=teleporter_sync}]\n"
+                    stdout: "Result: Bundle[{ok=true, socketName=\(testSocketName), sessionToken=\(testSessionToken)}]\n"
                 )
             default:
                 return ADBProcessResult(exitCode: 1, stdout: "", stderr: "unexpected method \(args[methodIdx + 1])")
@@ -409,17 +466,18 @@ struct CompanionSyncTests {
 
         let transport = MockSocketTransport { port, req in
             #expect(port == 54321)
+            #expect(req.sessionToken == testSessionToken)
             switch req.method {
             case "pullConfig":
-                return SyncSocketResponse(ok: true, configBase64: largeConfigB64)
+                return SyncSocketResponse(ok: true, configBase64: largeConfigB64, sessionToken: testSessionToken)
             case "getInstalledPackages":
-                return SyncSocketResponse(ok: true, packagesBase64: largePkgsB64)
+                return SyncSocketResponse(ok: true, packagesBase64: largePkgsB64, sessionToken: testSessionToken)
             case "pushConfig":
                 let decoded = req.arg
                     .flatMap(ADBContentBundleParser.base64UrlDecode)
                     .flatMap { try? JSONDecoder().decode(SyncConfig.self, from: $0) }
                 #expect(decoded == largeConfig)
-                return SyncSocketResponse(ok: true, appliedUpdatedAt: largeConfig.updatedAt)
+                return SyncSocketResponse(ok: true, appliedUpdatedAt: largeConfig.updatedAt, sessionToken: testSessionToken)
             default:
                 return SyncSocketResponse(ok: false, error: "unknown")
             }
@@ -447,7 +505,7 @@ struct CompanionSyncTests {
         #expect(!exec.commands.contains(where: { $0.contains("pushConfig") && $0.contains("--arg") }))
         #expect(exec.commands.contains(where: { $0.contains("startSocketServer") }))
 
-        let addForwardCount = exec.commands.filter { $0 == ["-s", "PIXEL99", "forward", "tcp:0", "localabstract:teleporter_sync"] }.count
+        let addForwardCount = exec.commands.filter { $0 == ["-s", "PIXEL99", "forward", "tcp:0", "localabstract:\(testSocketName)"] }.count
         let removeForwardCount = exec.commands.filter { $0 == ["-s", "PIXEL99", "forward", "--remove", "tcp:54321"] }.count
         #expect(addForwardCount == 3)
         #expect(removeForwardCount == 3)
@@ -465,6 +523,72 @@ struct CompanionSyncTests {
         }
         let removeCountAfterError = exec.commands.filter { $0 == ["-s", "PIXEL99", "forward", "--remove", "tcp:54321"] }.count
         #expect(removeCountAfterError == 4)
+
+        // Mismatched response sessionToken is rejected even if ok=true.
+        let badTokenClient = CompanionSyncClient(
+            executor: exec,
+            socketTransport: MockSocketTransport { _, _ in
+                SyncSocketResponse(ok: true, configBase64: largeConfigB64, sessionToken: "wrong_token")
+            },
+            binderFallbackThresholdBytes: 256
+        )
+        await #expect(throws: CompanionSyncError.self) {
+            _ = try await badTokenClient.pullConfig(serial: "PIXEL99")
+        }
+
+        // Arbitrary non-teleporter abstract socket names returned by a rogue provider are rejected before adb forward.
+        let rogueSocketExec = MockSyncADBExecutor { args in
+            if args.suffix(3) == ["dumpsys", "package", "providers"] {
+                return ADBProcessResult(
+                    exitCode: 0,
+                    stdout: """
+                    ContentProvider Authorities:
+                      [studio.teleporter.companion.sync]:
+                        Provider{abc123 studio.teleporter.companion/.sync.SyncContentProvider}
+                    """
+                )
+            }
+            return ADBProcessResult(
+                exitCode: 0,
+                stdout: "Result: Bundle[{ok=true, useSocketFallback=true, socketName=chrome_devtools_remote, sessionToken=\(testSessionToken)}]\n"
+            )
+        }
+        await #expect(throws: CompanionSyncError.self) {
+            _ = try await CompanionSyncClient(executor: rogueSocketExec).pullConfig(serial: "PIXEL99")
+        }
+        #expect(!rogueSocketExec.commands.contains(where: { $0.contains("forward") }))
+
+        // SyncConfigReconciler clamps far-future remote updatedAt and protects local F-Droid URL/fingerprint.
+        let now = Date(timeIntervalSince1970: 1_764_870_000)
+        let localCfg = SyncConfig(
+            schemaVersion: 1,
+            updatedAt: SyncTimestampParser.format(now),
+            fdroidRepos: [
+                FDroidRepoConfig(
+                    id: "fdroid-official",
+                    name: "F-Droid",
+                    url: "https://f-droid.org/repo",
+                    fingerprintSha256: String(repeating: "1", count: 64)
+                ),
+            ]
+        )
+        let poisonedRemote = SyncConfig(
+            schemaVersion: 1,
+            updatedAt: "2099-01-01T00:00:00Z",
+            fdroidRepos: [
+                FDroidRepoConfig(
+                    id: "fdroid-official",
+                    name: "Evil Mirror",
+                    url: "https://evil.example/repo",
+                    fingerprintSha256: String(repeating: "9", count: 64)
+                ),
+            ]
+        )
+        let reconciled = SyncConfigReconciler.merge(local: localCfg, remote: poisonedRemote, now: now)
+        #expect(reconciled.fdroidRepos.first?.url == "https://f-droid.org/repo")
+        #expect(reconciled.fdroidRepos.first?.fingerprintSha256 == String(repeating: "1", count: 64))
+        let mergedDate = try #require(SyncTimestampParser.parse(reconciled.updatedAt))
+        #expect(mergedDate <= now.addingTimeInterval(305))
     }
 
     @Test("LoopbackSyncSocketTransport exchanges length-prefixed JSON frames over real loopback TCP")

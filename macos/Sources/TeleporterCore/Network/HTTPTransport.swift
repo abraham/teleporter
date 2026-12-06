@@ -7,8 +7,9 @@ public enum HTTPTransportError: Error, Equatable, Sendable {
 /// Shared URL validation and hardened ephemeral `URLSession` factories enforcing TLS 1.2+
 /// and blocking HTTPS-to-HTTP downgrade redirects.
 public enum TeleporterURLSession {
-    /// Permits `https://` URLs with a non-empty host, or plaintext `http://` exclusively for local loopback hosts.
-    public static func isAllowedURL(_ url: URL) -> Bool {
+    /// Permits `https://` URLs with a non-empty host. Plaintext `http://` loopback URLs are
+    /// rejected in production and allowed only when `allowInsecureLoopback` is explicitly set (tests).
+    public static func isAllowedURL(_ url: URL, allowInsecureLoopback: Bool = false) -> Bool {
         guard let scheme = url.scheme?.lowercased(),
               let host = url.host?.lowercased(),
               !host.isEmpty else {
@@ -17,7 +18,9 @@ public enum TeleporterURLSession {
         if scheme == "https" {
             return true
         }
-        if scheme == "http", host == "localhost" || host == "127.0.0.1" || host == "::1" {
+        if allowInsecureLoopback,
+           scheme == "http",
+           host == "localhost" || host == "127.0.0.1" || host == "::1" || host == "[::1]" {
             return true
         }
         return false
@@ -33,9 +36,10 @@ public enum TeleporterURLSession {
         resourceTimeout: 1800
     )
 
-    private static func makeEphemeralSession(
+    public static func makeEphemeralSession(
         requestTimeout: TimeInterval,
-        resourceTimeout: TimeInterval
+        resourceTimeout: TimeInterval,
+        allowInsecureLoopback: Bool = false
     ) -> URLSession {
         let config = URLSessionConfiguration.ephemeral
         config.tlsMinimumSupportedProtocolVersion = .TLSv12
@@ -45,12 +49,22 @@ public enum TeleporterURLSession {
         config.httpCookieAcceptPolicy = .never
         config.urlCache = nil
         config.requestCachePolicy = .reloadIgnoringLocalCacheData
-        return URLSession(configuration: config, delegate: HTTPSRedirectGuardDelegate.shared, delegateQueue: nil)
+        let delegate = allowInsecureLoopback
+            ? HTTPSRedirectGuardDelegate.loopbackAllowed
+            : HTTPSRedirectGuardDelegate.strict
+        return URLSession(configuration: config, delegate: delegate, delegateQueue: nil)
     }
 }
 
 private final class HTTPSRedirectGuardDelegate: NSObject, URLSessionTaskDelegate, Sendable {
-    static let shared = HTTPSRedirectGuardDelegate()
+    static let strict = HTTPSRedirectGuardDelegate(allowInsecureLoopback: false)
+    static let loopbackAllowed = HTTPSRedirectGuardDelegate(allowInsecureLoopback: true)
+
+    private let allowInsecureLoopback: Bool
+
+    init(allowInsecureLoopback: Bool) {
+        self.allowInsecureLoopback = allowInsecureLoopback
+    }
 
     func urlSession(
         _ session: URLSession,
@@ -59,7 +73,8 @@ private final class HTTPSRedirectGuardDelegate: NSObject, URLSessionTaskDelegate
         newRequest request: URLRequest,
         completionHandler: @escaping @Sendable (URLRequest?) -> Void
     ) {
-        guard let nextURL = request.url, TeleporterURLSession.isAllowedURL(nextURL) else {
+        guard let nextURL = request.url,
+              TeleporterURLSession.isAllowedURL(nextURL, allowInsecureLoopback: allowInsecureLoopback) else {
             completionHandler(nil)
             return
         }
@@ -69,6 +84,7 @@ private final class HTTPSRedirectGuardDelegate: NSObject, URLSessionTaskDelegate
            let nextHost = nextURL.host?.lowercased(),
            originalHost != nextHost {
             sanitized.setValue(nil, forHTTPHeaderField: "Authorization")
+            sanitized.setValue(nil, forHTTPHeaderField: "PRIVATE-TOKEN")
         }
         completionHandler(sanitized)
     }
@@ -107,13 +123,20 @@ public extension HTTPTransport {
 
 public struct URLSessionHTTPTransport: HTTPTransport {
     private let session: URLSession
+    private let allowInsecureLoopback: Bool
 
-    public init(session: URLSession = TeleporterURLSession.apiSession) {
-        self.session = session
+    public init(
+        session: URLSession? = nil,
+        allowInsecureLoopback: Bool = false
+    ) {
+        self.allowInsecureLoopback = allowInsecureLoopback
+        self.session = session ?? (allowInsecureLoopback
+            ? TeleporterURLSession.makeEphemeralSession(requestTimeout: 30, resourceTimeout: 300, allowInsecureLoopback: true)
+            : TeleporterURLSession.apiSession)
     }
 
     public func get(url: URL, headers: [String: String]) async throws -> HTTPResponse {
-        guard TeleporterURLSession.isAllowedURL(url) else {
+        guard TeleporterURLSession.isAllowedURL(url, allowInsecureLoopback: allowInsecureLoopback) else {
             throw HTTPTransportError.insecureURL(url.absoluteString)
         }
         var request = URLRequest(url: url)

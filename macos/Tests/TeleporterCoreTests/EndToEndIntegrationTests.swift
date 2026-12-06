@@ -236,6 +236,18 @@ private final class SimulatedAndroidDeviceADB: ADBExecuting, @unchecked Sendable
             }
         }
 
+        // Handle `adb -s <serial> shell dumpsys package providers`
+        if arguments.suffix(3) == ["dumpsys", "package", "providers"] {
+            return ADBProcessResult(
+                exitCode: 0,
+                stdout: """
+                ContentProvider Authorities:
+                  [studio.teleporter.companion.sync]:
+                    Provider{abc123 studio.teleporter.companion/.sync.SyncContentProvider}
+                """
+            )
+        }
+
         // Handle `adb -s <serial> shell content call ...`
         if let methodIdx = arguments.firstIndex(of: "--method"), methodIdx + 1 < arguments.count {
             let method = arguments[methodIdx + 1]
@@ -388,11 +400,11 @@ struct EndToEndIntegrationTests {
         defer { try? FileManager.default.removeItem(at: cacheDir) }
 
         let db = try AppDatabase.inMemory()
-        let store = CatalogStore(database: db)
-        let downloadManager = APKDownloadManager(cacheDirectory: cacheDir)
+        let store = CatalogStore(database: db, allowInsecureLoopback: true)
+        let downloadManager = APKDownloadManager(cacheDirectory: cacheDir, allowInsecureLoopback: true)
         let adbExec = SimulatedAndroidDeviceADB()
         let adbClient = ADBClient(executor: adbExec)
-        let syncClient = CompanionSyncClient(executor: adbExec)
+        let syncClient = CompanionSyncClient(executor: adbExec, allowInsecureLoopback: true)
         let coordinator = APKInstallCoordinator(
             downloadManager: downloadManager,
             adbClient: adbClient,
@@ -417,7 +429,10 @@ struct EndToEndIntegrationTests {
             fingerprintSha256: manifest.repoCertSha256
         )
         try store.upsertFDroidRepo(fdroidRepo)
-        let fdroidSync = try await FDroidRepoClient().sync(repo: fdroidRepo)
+        let fdroidSync = try await FDroidRepoClient(
+            transport: URLSessionHTTPTransport(allowInsecureLoopback: true),
+            allowInsecureLoopback: true
+        ).sync(repo: fdroidRepo)
         guard case let .updated(fdroidIndex, rawV2, _) = fdroidSync else {
             Issue.record("Expected F-Droid index update from local server")
             return
@@ -437,7 +452,10 @@ struct EndToEndIntegrationTests {
         #expect(adbExec.snapshotInstalled()[manifest.packageName]?.versionCode == 1)
 
         // Add GitHub repo pointing at our live local server, install v1.0.0 with TOFU pin, and sync to Companion.
-        let ghProvider = GitHubReleaseProvider(apiBaseURL: server.baseURL)
+        let ghProvider = GitHubReleaseProvider(
+            apiBaseURL: server.baseURL,
+            transport: URLSessionHTTPTransport(allowInsecureLoopback: true)
+        )
         let firstFetch = try await ghProvider.fetchReleases(
             owner: "teleporter-studio",
             repo: "fixture-app",

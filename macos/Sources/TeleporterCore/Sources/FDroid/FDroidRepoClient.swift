@@ -24,9 +24,14 @@ public enum FDroidSyncResult: Equatable, Sendable {
 ///   and strict timestamp rollback protection.
 public struct FDroidRepoClient: Sendable {
     private let transport: any HTTPTransport
+    private let allowInsecureLoopback: Bool
 
-    public init(transport: any HTTPTransport = URLSessionHTTPTransport()) {
+    public init(
+        transport: any HTTPTransport = URLSessionHTTPTransport(),
+        allowInsecureLoopback: Bool = false
+    ) {
         self.transport = transport
+        self.allowInsecureLoopback = allowInsecureLoopback
     }
 
     public func sync(
@@ -194,7 +199,8 @@ public struct FDroidRepoClient: Sendable {
 
     private func normalizedBaseURL(_ raw: String) -> URL? {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let url = URL(string: trimmed), TeleporterURLSession.isAllowedURL(url) else {
+        guard let url = URL(string: trimmed),
+              TeleporterURLSession.isAllowedURL(url, allowInsecureLoopback: allowInsecureLoopback) else {
             return nil
         }
         return url

@@ -1,13 +1,16 @@
 import Darwin
 import Foundation
+import os
 
 public struct SyncSocketRequest: Codable, Equatable, Sendable {
     public let method: String
     public let arg: String?
+    public let sessionToken: String?
 
-    public init(method: String, arg: String? = nil) {
+    public init(method: String, arg: String? = nil, sessionToken: String? = nil) {
         self.method = method
         self.arg = arg
+        self.sessionToken = sessionToken
     }
 }
 
@@ -20,6 +23,7 @@ public struct SyncSocketResponse: Codable, Equatable, Sendable {
     public let configBase64: String?
     public let appliedUpdatedAt: String?
     public let packagesBase64: String?
+    public let sessionToken: String?
 
     public init(
         ok: Bool,
@@ -29,7 +33,8 @@ public struct SyncSocketResponse: Codable, Equatable, Sendable {
         advancedProtectionEnabled: Bool? = nil,
         configBase64: String? = nil,
         appliedUpdatedAt: String? = nil,
-        packagesBase64: String? = nil
+        packagesBase64: String? = nil,
+        sessionToken: String? = nil
     ) {
         self.ok = ok
         self.error = error
@@ -39,12 +44,25 @@ public struct SyncSocketResponse: Codable, Equatable, Sendable {
         self.configBase64 = configBase64
         self.appliedUpdatedAt = appliedUpdatedAt
         self.packagesBase64 = packagesBase64
+        self.sessionToken = sessionToken
     }
 }
 
 /// 4-byte big-endian length-prefixed framing matching Android's `SyncSocketFraming`.
 public enum SyncSocketFraming {
     public static let maxFrameBytes = 32 * 1024 * 1024
+
+    public static func tokensMatch(_ expected: String, _ actual: String?) -> Bool {
+        guard let actual, !expected.isEmpty else { return false }
+        let lhs = Array(expected.utf8)
+        let rhs = Array(actual.utf8)
+        guard lhs.count == rhs.count else { return false }
+        var diff: UInt8 = 0
+        for i in 0..<lhs.count {
+            diff |= lhs[i] ^ rhs[i]
+        }
+        return diff == 0
+    }
 
     public static func encodeFrame(_ payload: Data) throws -> Data {
         guard payload.count <= maxFrameBytes else {
@@ -88,7 +106,43 @@ public struct LoopbackSyncSocketTransport: SyncSocketTransport {
         self.timeoutSeconds = max(1, timeoutSeconds)
     }
 
+    private final class SocketLifecycleBox: Sendable {
+        private struct State {
+            var fd: Int32?
+            var cancelled = false
+        }
+
+        private let state = OSAllocatedUnfairLock(initialState: State())
+
+        func attach(_ fd: Int32) -> Bool {
+            state.withLock { s in
+                if s.cancelled {
+                    return false
+                }
+                s.fd = fd
+                return true
+            }
+        }
+
+        func detach() {
+            state.withLock { s in
+                s.fd = nil
+            }
+        }
+
+        func cancel() {
+            let fdToShutdown = state.withLock { s -> Int32? in
+                s.cancelled = true
+                return s.fd
+            }
+            if let fdToShutdown {
+                _ = Darwin.shutdown(fdToShutdown, SHUT_RDWR)
+            }
+        }
+    }
+
     public func exchange(port: UInt16, request: SyncSocketRequest) async throws -> SyncSocketResponse {
+        try Task.checkCancellation()
         let requestData: Data
         do {
             requestData = try JSONEncoder().encode(request)
@@ -97,20 +151,26 @@ public struct LoopbackSyncSocketTransport: SyncSocketTransport {
         }
         let framedRequest = try SyncSocketFraming.encodeFrame(requestData)
         let timeout = timeoutSeconds
+        let lifecycle = SocketLifecycleBox()
 
-        let responseData: Data = try await withCheckedThrowingContinuation { continuation in
-            DispatchQueue.global(qos: .userInitiated).async {
-                do {
-                    let payload = try Self.performExchange(
-                        port: port,
-                        framedRequest: framedRequest,
-                        timeoutSeconds: timeout
-                    )
-                    continuation.resume(returning: payload)
-                } catch {
-                    continuation.resume(throwing: error)
+        let responseData: Data = try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                DispatchQueue.global(qos: .userInitiated).async {
+                    do {
+                        let payload = try Self.performExchange(
+                            port: port,
+                            framedRequest: framedRequest,
+                            timeoutSeconds: timeout,
+                            lifecycle: lifecycle
+                        )
+                        continuation.resume(returning: payload)
+                    } catch {
+                        continuation.resume(throwing: error)
+                    }
                 }
             }
+        } onCancel: {
+            lifecycle.cancel()
         }
 
         do {
@@ -123,13 +183,20 @@ public struct LoopbackSyncSocketTransport: SyncSocketTransport {
     private static func performExchange(
         port: UInt16,
         framedRequest: Data,
-        timeoutSeconds: Int
+        timeoutSeconds: Int,
+        lifecycle: SocketLifecycleBox
     ) throws -> Data {
         let fd = Darwin.socket(AF_INET, SOCK_STREAM, 0)
         guard fd >= 0 else {
             throw CompanionSyncError.socketFallbackFailed("socket() failed: \(String(cString: strerror(errno)))")
         }
-        defer { _ = Darwin.close(fd) }
+        defer {
+            lifecycle.detach()
+            _ = Darwin.close(fd)
+        }
+        guard lifecycle.attach(fd) else {
+            throw CancellationError()
+        }
 
         var noSigPipe: Int32 = 1
         _ = setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &noSigPipe, socklen_t(MemoryLayout<Int32>.size))

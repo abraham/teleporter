@@ -55,10 +55,21 @@ class GitReleaseChecker(
     suspend fun fetchReleases(
         app: GitReleaseApp,
         etag: String? = null,
-    ): GitReleaseCheckResult = when (app.provider) {
-        GitProvider.GITHUB -> fetchGitHub(app, etag)
-        GitProvider.GITLAB -> fetchGitLab(app, etag)
-        GitProvider.GITEA -> fetchGitea(app, etag)
+    ): GitReleaseCheckResult {
+        validateOwnerAndRepo(app.owner, app.repo)
+        return when (app.provider) {
+            GitProvider.GITHUB -> fetchGitHub(app, etag)
+            GitProvider.GITLAB -> fetchGitLab(app, etag)
+            GitProvider.GITEA -> fetchGitea(app, etag)
+        }
+    }
+
+    private fun validateOwnerAndRepo(owner: String, repo: String) {
+        if (!studio.teleporter.companion.sync.SyncProtocolCodec.isValidRepoSlug(owner) ||
+            !studio.teleporter.companion.sync.SyncProtocolCodec.isValidRepoSlug(repo)
+        ) {
+            throw GitReleaseException.ParseError("Invalid repository owner/repo slug: $owner/$repo")
+        }
     }
 
     private suspend fun fetchGitHub(
@@ -124,8 +135,11 @@ class GitReleaseChecker(
         val headers = LinkedHashMap<String, String>()
         headers["User-Agent"] = userAgent
         if (!etag.isNullOrBlank()) headers["If-None-Match"] = etag
-        tokenStore?.readToken(TokenStore.ACCOUNT_GITLAB)?.takeIf { it.isNotBlank() }?.let {
-            headers["PRIVATE-TOKEN"] = it
+        // Scope stored GitLab PAT strictly to gitlab.com so synced custom hosts cannot exfiltrate it.
+        if (host.equals("gitlab.com", ignoreCase = true)) {
+            tokenStore?.readToken(TokenStore.ACCOUNT_GITLAB)?.takeIf { it.isNotBlank() }?.let {
+                headers["PRIVATE-TOKEN"] = it
+            }
         }
 
         val resp = httpClient.get(url, headers)
@@ -154,8 +168,11 @@ class GitReleaseChecker(
         val headers = LinkedHashMap<String, String>()
         headers["User-Agent"] = userAgent
         if (!etag.isNullOrBlank()) headers["If-None-Match"] = etag
-        tokenStore?.readToken(TokenStore.ACCOUNT_GITEA)?.takeIf { it.isNotBlank() }?.let {
-            headers["Authorization"] = "token $it"
+        // Scope stored Gitea/Codeberg PAT strictly to codeberg.org so synced custom hosts cannot exfiltrate it.
+        if (host.equals("codeberg.org", ignoreCase = true)) {
+            tokenStore?.readToken(TokenStore.ACCOUNT_GITEA)?.takeIf { it.isNotBlank() }?.let {
+                headers["Authorization"] = "token $it"
+            }
         }
 
         val resp = httpClient.get(url, headers)
@@ -282,6 +299,16 @@ class GitReleaseChecker(
         json.parseToJsonElement(body).jsonObject["message"]?.jsonPrimitive?.contentOrNull
     }.getOrNull()
 
-    private fun extractHost(repoUrl: String, defaultHost: String): String =
-        runCatching { URI(repoUrl).host?.lowercase() }.getOrNull()?.takeIf { it.isNotBlank() } ?: defaultHost
+    private fun extractHost(repoUrl: String, defaultHost: String): String {
+        val uri = runCatching { URI(repoUrl.trim()) }.getOrNull()
+            ?: throw GitReleaseException.ParseError("Invalid repository URL: $repoUrl")
+        if (uri.scheme?.lowercase() != "https") {
+            throw GitReleaseException.ParseError("Repository URL must use https://: $repoUrl")
+        }
+        val host = uri.host?.lowercase()?.takeIf { it.isNotBlank() } ?: defaultHost
+        if (host == "localhost" || host == "127.0.0.1" || host == "::1" || host == "[::1]") {
+            throw GitReleaseException.ParseError("Loopback host not permitted: $host")
+        }
+        return host
+    }
 }

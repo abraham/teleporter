@@ -19,17 +19,20 @@ public struct SyncStateRepository: SyncStateRepositoryProtocol {
     private let fdroid: FDroidCatalogRepository
     private let gitReleases: GitReleaseRepository
     private let packagePreferences: PackagePreferencesRepository
+    private let allowInsecureLoopback: Bool
 
     public init(
         database: AppDatabase,
         fdroid: FDroidCatalogRepository? = nil,
         gitReleases: GitReleaseRepository? = nil,
-        packagePreferences: PackagePreferencesRepository? = nil
+        packagePreferences: PackagePreferencesRepository? = nil,
+        allowInsecureLoopback: Bool = false
     ) {
         self.database = database
         self.fdroid = fdroid ?? FDroidCatalogRepository(database: database)
         self.gitReleases = gitReleases ?? GitReleaseRepository(database: database)
         self.packagePreferences = packagePreferences ?? PackagePreferencesRepository(database: database)
+        self.allowInsecureLoopback = allowInsecureLoopback
     }
 
     public func configUpdatedAt() throws -> String? {
@@ -110,12 +113,14 @@ public struct SyncStateRepository: SyncStateRepositoryProtocol {
     /// Reconciles local configuration from a `SyncConfig` while preserving cached indexes and ETags
     /// for sources whose IDs remain present.
     public func importSyncConfig(_ config: SyncConfig) throws {
+        try SyncConfigValidator.validate(config, allowInsecureLoopback: allowInsecureLoopback)
         try database.writer.write { db in
             try Self.writeImportSyncConfig(config, in: db)
         }
     }
 
     public func importSyncConfigAsync(_ config: SyncConfig) async throws {
+        try SyncConfigValidator.validate(config, allowInsecureLoopback: allowInsecureLoopback)
         try await database.writer.write { db in
             try Self.writeImportSyncConfig(config, in: db)
         }

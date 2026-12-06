@@ -15,7 +15,7 @@ public struct CatalogStore:
     public let packagePreferences: PackagePreferencesRepository
     public let syncState: SyncStateRepository
 
-    public init(database: AppDatabase) {
+    public init(database: AppDatabase, allowInsecureLoopback: Bool = false) {
         let fdroidRepo = FDroidCatalogRepository(database: database)
         let gitRepo = GitReleaseRepository(database: database)
         let prefsRepo = PackagePreferencesRepository(database: database)
@@ -26,7 +26,8 @@ public struct CatalogStore:
             database: database,
             fdroid: fdroidRepo,
             gitReleases: gitRepo,
-            packagePreferences: prefsRepo
+            packagePreferences: prefsRepo,
+            allowInsecureLoopback: allowInsecureLoopback
         )
     }
 

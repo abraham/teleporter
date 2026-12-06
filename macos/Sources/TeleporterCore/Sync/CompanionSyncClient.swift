@@ -2,6 +2,7 @@ import Foundation
 
 public enum CompanionSyncError: Error, Equatable, Sendable {
     case companionNotInstalled
+    case untrustedCompanionProvider(String)
     case malformedBundle(String)
     case remoteError(String)
     case invalidBase64Payload
@@ -36,10 +37,11 @@ public protocol CompanionSyncTransport: Sendable {
 
 /// Mac-side client for local USB ADB synchronization with Teleporter Companion
 /// via `adb shell content call --uri content://studio.teleporter.companion.sync/config`,
-/// with automatic fallback to `adb forward tcp:<ephemeral> localabstract:teleporter_sync`
-/// for payloads exceeding 256 KB.
+/// with automatic fallback to an authenticated single-use `adb forward tcp:<ephemeral> localabstract:teleporter_sync_<nonce>`
+/// tunnel for payloads exceeding 256 KB.
 public struct CompanionSyncClient: CompanionSyncTransport {
     public static let companionPackageName = "studio.teleporter.companion"
+    public static let contentAuthority = "studio.teleporter.companion.sync"
     public static let contentURI = "content://studio.teleporter.companion.sync/config"
     public static let socketName = "teleporter_sync"
     public static let binderFallbackThresholdBytes = 256 * 1024
@@ -47,15 +49,21 @@ public struct CompanionSyncClient: CompanionSyncTransport {
     private let executor: any ADBExecuting
     private let socketTransport: any SyncSocketTransport
     private let binderFallbackThresholdBytes: Int
+    private let verifyProviderOwnership: Bool
+    private let allowInsecureLoopback: Bool
 
     public init(
         executor: any ADBExecuting = ADBProcessRunner(),
         socketTransport: any SyncSocketTransport = LoopbackSyncSocketTransport(),
-        binderFallbackThresholdBytes: Int = CompanionSyncClient.binderFallbackThresholdBytes
+        binderFallbackThresholdBytes: Int = CompanionSyncClient.binderFallbackThresholdBytes,
+        verifyProviderOwnership: Bool = true,
+        allowInsecureLoopback: Bool = false
     ) {
         self.executor = executor
         self.socketTransport = socketTransport
         self.binderFallbackThresholdBytes = max(1, binderFallbackThresholdBytes)
+        self.verifyProviderOwnership = verifyProviderOwnership
+        self.allowInsecureLoopback = allowInsecureLoopback
     }
 
     /// Pings Teleporter Companion over USB ADB. Returns `nil` if Companion is not installed.
@@ -85,7 +93,8 @@ public struct CompanionSyncClient: CompanionSyncTransport {
             if bundle["useSocketFallback"]?.lowercased() == "true" {
                 let response = try await callViaForwardedSocket(
                     serial: serial,
-                    socketName: bundle["socketName"] ?? Self.socketName,
+                    socketName: bundle["socketName"],
+                    sessionToken: bundle["sessionToken"],
                     method: "pullConfig",
                     arg: nil,
                     alreadyStarted: true
@@ -102,7 +111,8 @@ public struct CompanionSyncClient: CompanionSyncTransport {
         } catch let err where isBinderSizeFailure(err) {
             let response = try await callViaForwardedSocket(
                 serial: serial,
-                socketName: Self.socketName,
+                socketName: nil,
+                sessionToken: nil,
                 method: "pullConfig",
                 arg: nil,
                 alreadyStarted: false
@@ -117,13 +127,21 @@ public struct CompanionSyncClient: CompanionSyncTransport {
             throw CompanionSyncError.invalidBase64Payload
         }
         do {
-            return try JSONDecoder().decode(SyncConfig.self, from: rawData)
+            return try SyncConfigValidator.decodeAndValidate(
+                from: rawData,
+                allowInsecureLoopback: allowInsecureLoopback
+            )
         } catch {
             throw CompanionSyncError.decodingFailed(error.localizedDescription)
         }
     }
 
     public func pushConfig(serial: String, config: SyncConfig) async throws -> String {
+        do {
+            try SyncConfigValidator.validate(config, allowInsecureLoopback: allowInsecureLoopback)
+        } catch {
+            throw CompanionSyncError.decodingFailed(error.localizedDescription)
+        }
         let data: Data
         do {
             data = try JSONEncoder().encode(config)
@@ -135,7 +153,8 @@ public struct CompanionSyncClient: CompanionSyncTransport {
         if encoded.utf8.count > binderFallbackThresholdBytes {
             let response = try await callViaForwardedSocket(
                 serial: serial,
-                socketName: Self.socketName,
+                socketName: nil,
+                sessionToken: nil,
                 method: "pushConfig",
                 arg: encoded,
                 alreadyStarted: false
@@ -149,7 +168,8 @@ public struct CompanionSyncClient: CompanionSyncTransport {
         } catch let err where isBinderSizeFailure(err) {
             let response = try await callViaForwardedSocket(
                 serial: serial,
-                socketName: Self.socketName,
+                socketName: nil,
+                sessionToken: nil,
                 method: "pushConfig",
                 arg: encoded,
                 alreadyStarted: false
@@ -167,7 +187,8 @@ public struct CompanionSyncClient: CompanionSyncTransport {
             if bundle["useSocketFallback"]?.lowercased() == "true" {
                 let response = try await callViaForwardedSocket(
                     serial: serial,
-                    socketName: bundle["socketName"] ?? Self.socketName,
+                    socketName: bundle["socketName"],
+                    sessionToken: bundle["sessionToken"],
                     method: "getInstalledPackages",
                     arg: nil,
                     alreadyStarted: true
@@ -184,7 +205,8 @@ public struct CompanionSyncClient: CompanionSyncTransport {
         } catch let err where isBinderSizeFailure(err) {
             let response = try await callViaForwardedSocket(
                 serial: serial,
-                socketName: Self.socketName,
+                socketName: nil,
+                sessionToken: nil,
                 method: "getInstalledPackages",
                 arg: nil,
                 alreadyStarted: false
@@ -233,7 +255,81 @@ public struct CompanionSyncClient: CompanionSyncTransport {
         }
     }
 
+    /// Confirms via Android's PackageManager (`dumpsys package providers`) that
+    /// `studio.teleporter.companion.sync` is actually owned by `studio.teleporter.companion`
+    /// rather than a rogue third-party provider.
+    private func verifyProviderOwner(serial: String) async throws {
+        guard verifyProviderOwnership else { return }
+        let args = [
+            "-s", serial, "shell", "dumpsys", "package", "providers",
+        ]
+        let result: ADBProcessResult
+        do {
+            result = try await executor.run(arguments: args)
+        } catch let adbErr as ADBError {
+            throw CompanionSyncError.adbError(adbErr)
+        }
+
+        let combined = [result.stdout, result.stderr].joined(separator: "\n")
+        guard result.exitCode == 0 else {
+            throw CompanionSyncError.adbError(.commandFailed(arguments: args, exitCode: result.exitCode, stderr: combined))
+        }
+
+        guard let ownerPackage = Self.parseResolvedProviderPackage(
+            from: result.stdout,
+            authority: Self.contentAuthority
+        ) else {
+            throw CompanionSyncError.companionNotInstalled
+        }
+        guard ownerPackage == Self.companionPackageName else {
+            throw CompanionSyncError.untrustedCompanionProvider(ownerPackage)
+        }
+    }
+
+    static func parseResolvedProviderPackage(
+        from output: String,
+        authority: String = CompanionSyncClient.contentAuthority
+    ) -> String? {
+        let lines = output.split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+        let targetHeader = "[\(authority)]:"
+        var foundAuthority = false
+
+        for line in lines {
+            if !foundAuthority {
+                if line == targetHeader {
+                    foundAuthority = true
+                }
+                continue
+            }
+            if line.hasPrefix("[") && line.hasSuffix("]:") {
+                break
+            }
+            // Format: Provider{dac9de9 studio.teleporter.companion/.sync.SyncContentProvider}
+            if line.hasPrefix("Provider{"), let closeIdx = line.firstIndex(of: "}") {
+                let inner = line[line.index(line.startIndex, offsetBy: "Provider{".count)..<closeIdx]
+                let parts = inner.split(whereSeparator: \.isWhitespace)
+                if parts.count >= 2 {
+                    let component = String(parts[1])
+                    if let slashIdx = component.firstIndex(of: "/") {
+                        return String(component[..<slashIdx])
+                    }
+                }
+            }
+            // Format: applicationInfo=ApplicationInfo{be98f65 studio.teleporter.companion}
+            if line.hasPrefix("applicationInfo=ApplicationInfo{"), let closeIdx = line.firstIndex(of: "}") {
+                let inner = line[line.index(line.startIndex, offsetBy: "applicationInfo=ApplicationInfo{".count)..<closeIdx]
+                let parts = inner.split(whereSeparator: \.isWhitespace)
+                if parts.count >= 2 {
+                    return String(parts[1])
+                }
+            }
+        }
+        return nil
+    }
+
     private func call(serial: String, method: String, arg: String?) async throws -> [String: String] {
+        try await verifyProviderOwner(serial: serial)
+
         var args = [
             "-s", serial, "shell", "content", "call",
             "--uri", Self.contentURI,
@@ -267,24 +363,29 @@ public struct CompanionSyncClient: CompanionSyncTransport {
 
     private func callViaForwardedSocket(
         serial: String,
-        socketName: String,
+        socketName: String?,
+        sessionToken: String?,
         method: String,
         arg: String?,
         alreadyStarted: Bool
     ) async throws -> SyncSocketResponse {
         var resolvedSocketName = socketName
+        var resolvedToken = sessionToken
         if !alreadyStarted {
             let startBundle = try await call(serial: serial, method: "startSocketServer", arg: nil)
-            if let returnedName = startBundle["socketName"], !returnedName.isEmpty {
-                resolvedSocketName = returnedName
-            }
+            resolvedSocketName = startBundle["socketName"]
+            resolvedToken = startBundle["sessionToken"]
         }
 
-        guard resolvedSocketName.range(of: #"^[A-Za-z0-9._-]+$"#, options: .regularExpression) != nil else {
-            throw CompanionSyncError.socketFallbackFailed("Invalid socket name: \(resolvedSocketName)")
+        guard let finalSocketName = resolvedSocketName,
+              SyncConfigValidator.isValidSocketName(finalSocketName) else {
+            throw CompanionSyncError.socketFallbackFailed("Invalid or untrusted socket name: \(resolvedSocketName ?? "nil")")
+        }
+        guard let finalToken = resolvedToken, !finalToken.isEmpty else {
+            throw CompanionSyncError.socketFallbackFailed("Missing sync socket sessionToken")
         }
 
-        let forwardArgs = ["-s", serial, "forward", "tcp:0", "localabstract:\(resolvedSocketName)"]
+        let forwardArgs = ["-s", serial, "forward", "tcp:0", "localabstract:\(finalSocketName)"]
         let forwardResult: ADBProcessResult
         do {
             forwardResult = try await executor.run(arguments: forwardArgs)
@@ -310,21 +411,29 @@ public struct CompanionSyncClient: CompanionSyncTransport {
         do {
             let response = try await socketTransport.exchange(
                 port: port,
-                request: SyncSocketRequest(method: method, arg: arg)
+                request: SyncSocketRequest(method: method, arg: arg, sessionToken: finalToken)
             )
-            await removeForward(serial: serial, port: port)
+            await removeForwardDetached(serial: serial, port: port)
             guard response.ok else {
                 throw CompanionSyncError.remoteError(response.error ?? "Companion socket returned ok=false")
             }
+            guard SyncSocketFraming.tokensMatch(finalToken, response.sessionToken) else {
+                throw CompanionSyncError.socketFallbackFailed("Sync socket response failed mutual sessionToken verification")
+            }
             return response
         } catch {
-            await removeForward(serial: serial, port: port)
+            await removeForwardDetached(serial: serial, port: port)
             throw error
         }
     }
 
-    private func removeForward(serial: String, port: UInt16) async {
-        _ = try? await executor.run(arguments: ["-s", serial, "forward", "--remove", "tcp:\(port)"])
+    /// Runs `adb forward --remove` in a detached non-cancelled task so task cancellation
+    /// never leaks a forwarded loopback port in the local `adb` daemon.
+    private func removeForwardDetached(serial: String, port: UInt16) async {
+        let exec = executor
+        await Task.detached(priority: .utility) {
+            _ = try? await exec.run(arguments: ["-s", serial, "forward", "--remove", "tcp:\(port)"])
+        }.value
     }
 
     private func isBinderSizeFailure(_ error: Error) -> Bool {

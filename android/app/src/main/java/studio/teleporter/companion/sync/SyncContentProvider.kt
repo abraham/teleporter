@@ -31,10 +31,11 @@ class SyncContentProvider : ContentProvider() {
 
         if (method == SyncProtocolCodec.METHOD_START_SOCKET_SERVER) {
             return runCatching {
-                val socketName = container.syncSocketServer.ensureStarted()
+                val session = container.syncSocketServer.startSession()
                 Bundle().apply {
                     putBoolean("ok", true)
-                    putString("socketName", socketName)
+                    putString("socketName", session.socketName)
+                    putString("sessionToken", session.sessionToken)
                 }
             }.getOrElse { errorBundle(it.message ?: "Failed to start sync socket server") }
         }
@@ -89,11 +90,12 @@ class SyncContentProvider : ContentProvider() {
 
     private fun socketFallbackBundle(container: studio.teleporter.companion.AppContainer): Bundle =
         runCatching {
-            val socketName = container.syncSocketServer.ensureStarted()
+            val session = container.syncSocketServer.startSession()
             Bundle().apply {
                 putBoolean("ok", true)
                 putBoolean("useSocketFallback", true)
-                putString("socketName", socketName)
+                putString("socketName", session.socketName)
+                putString("sessionToken", session.sessionToken)
             }
         }.getOrElse { errorBundle(it.message ?: "Failed to start sync socket fallback") }
 

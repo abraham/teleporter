@@ -123,6 +123,27 @@ struct DeviceStoreTests {
             if args.suffix(2) == ["shell", "getprop"] {
                 return ADBProcessResult(exitCode: 0, stdout: "[ro.build.version.sdk]: [37]\n[ro.product.cpu.abilist]: [arm64-v8a]\n")
             }
+            if args.suffix(3) == ["dumpsys", "package", "providers"] {
+                return ADBProcessResult(
+                    exitCode: 0,
+                    stdout: """
+                    ContentProvider Authorities:
+                      [studio.teleporter.companion.sync]:
+                        Provider{abc123 studio.teleporter.companion/.sync.SyncContentProvider}
+                    """
+                )
+            }
+            if args.suffix(3) == ["dumpsys", "package", "studio.teleporter.companion"] {
+                return ADBProcessResult(
+                    exitCode: 0,
+                    stdout: """
+                    Package [studio.teleporter.companion] (abc):
+                      versionCode=1 minSdk=29 targetSdk=36
+                      versionName=0.1.0
+                      initiatingPackageName=com.android.shell
+                    """
+                )
+            }
             if args.contains("ping") {
                 return ADBProcessResult(exitCode: 0, stdout: "Result: Bundle[{ok=true, protocolVersion=1, companionVersionCode=1, advancedProtectionEnabled=true}]\n")
             }
