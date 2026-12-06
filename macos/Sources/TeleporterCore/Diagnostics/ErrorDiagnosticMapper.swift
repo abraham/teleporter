@@ -193,14 +193,14 @@ public enum ErrorDiagnosticMapper {
                 title: "GitHub API Rate Limit Reached",
                 message: "Unauthenticated GitHub requests are limited to 60/hour.\(resetNote)",
                 recoverySteps: [
-                    "Add an optional GitHub Personal Access Token in Sources & Settings to increase the limit to 5,000 requests/hour.",
+                    "Add an optional GitHub Personal Access Token in Settings (⌘,) to increase the limit to 5,000 requests/hour.",
                 ]
             )
         case .unauthorized:
             return ErrorDiagnostic(
                 title: "GitHub Token Rejected",
                 message: "Your saved GitHub Personal Access Token returned HTTP 401 Unauthorized.",
-                recoverySteps: ["Update or remove the token in Sources & Settings."]
+                recoverySteps: ["Update or remove the token in Settings (⌘,)."]
             )
         default:
             return ErrorDiagnostic(title: "Git Repository Error", message: "\(error)")

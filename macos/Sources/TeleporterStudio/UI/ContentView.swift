@@ -4,6 +4,7 @@ import TeleporterPresentation
 
 struct ContentView: View {
     @Bindable var state: AppState
+    @LocalState private var selectedSourceItem: SourceSelection? = .fdroidRepo(AppState.officialFDroidRepo.id)
 
     var body: some View {
         @Bindable var alerts = state.alerts
@@ -11,12 +12,17 @@ struct ContentView: View {
 
         NavigationSplitView {
             SidebarView(state: state)
-                .navigationSplitViewColumnWidth(min: 210, ideal: 235, max: 280)
+                .navigationSplitViewColumnWidth(min: 195, ideal: 220, max: 260)
         } content: {
             contentColumn
                 .navigationSplitViewColumnWidth(min: 300, ideal: 360)
         } detail: {
             detailColumn
+        }
+        .toolbar {
+            ToolbarItem(placement: .status) {
+                DeviceToolbarStatusView(state: state)
+            }
         }
         .safeAreaInset(edge: .bottom) {
             if let message = alerts.errorMessage ?? alerts.statusMessage {
@@ -112,8 +118,8 @@ struct ContentView: View {
             InstalledAppsView(state: state)
                 .navigationTitle("Installed Apps")
         case .sourcesSettings:
-            SourcesSettingsView(state: state)
-                .navigationTitle("Sources & Settings")
+            SourcesListView(state: state, selection: $selectedSourceItem)
+                .navigationTitle("Sources")
         }
     }
 
@@ -161,11 +167,7 @@ struct ContentView: View {
                 )
             }
         case .sourcesSettings:
-            ContentUnavailableView(
-                state.selectedSection.rawValue,
-                systemImage: state.selectedSection.systemImage,
-                description: Text("Manage F-Droid repositories, ignored packages, GitHub credentials, and ADB settings.")
-            )
+            SourceDetailView(state: state, selection: $selectedSourceItem)
         }
     }
 }

@@ -24,14 +24,24 @@ struct PreferencesSettingsView: View {
             Section("ADB Binary") {
                 ADBBinarySettingsContent(
                     resolvedADBPath: device.resolvedADBPath,
-                    adbOverridePath: $device.adbOverridePath
+                    adbOverridePath: $device.adbOverridePath,
+                    onRecheckADB: {
+                        device.refreshADBPath()
+                        device.startMonitoringDevices()
+                    },
+                    onRestartADB: {
+                        Task { await device.restartADBServer() }
+                    }
                 )
             }
 
             Section("About") {
                 LabeledContent("Version", value: "v\(AppState.appVersion)")
                 LabeledContent("Bundle ID") {
-                    Text("studio.teleporter.app").font(.caption.monospaced())
+                    HStack(spacing: 6) {
+                        Text("studio.teleporter.app").font(.caption.monospaced()).textSelection(.enabled)
+                        CopyButton(text: "studio.teleporter.app", label: "bundle ID", iconOnly: true)
+                    }
                 }
             }
         }

@@ -2,11 +2,10 @@ import SwiftUI
 import TeleporterCore
 import TeleporterPresentation
 
-/// Reusable GitHub PAT form controls shared between `SourcesSettingsView` and `PreferencesSettingsView`.
+/// GitHub PAT form controls for the native macOS Settings window.
 struct GitHubTokenSettingsContent: View {
     let hasToken: Bool
     let onSaveToken: (String) -> Void
-    var roundedBorder: Bool = false
 
     @LocalState private var tokenInput = ""
 
@@ -15,11 +14,10 @@ struct GitHubTokenSettingsContent: View {
             .font(.caption)
             .foregroundStyle(.secondary)
         HStack {
-            if roundedBorder {
-                tokenField.textFieldStyle(.roundedBorder)
-            } else {
-                tokenField
-            }
+            SecureField(
+                hasToken ? "Token saved in Keychain (enter new to replace)" : "ghp_…",
+                text: $tokenInput
+            )
             Button("Save") {
                 onSaveToken(tokenInput)
                 tokenInput = ""
@@ -32,43 +30,27 @@ struct GitHubTokenSettingsContent: View {
             }
         }
     }
-
-    private var tokenField: some View {
-        SecureField(
-            hasToken ? "Token saved in Keychain (enter new to replace)" : "ghp_…",
-            text: $tokenInput
-        )
-    }
 }
 
-/// Reusable Teleporter Companion release source field shared between Settings views.
+/// Teleporter Companion release source field for the native macOS Settings window.
 struct CompanionSourceSettingsContent: View {
     @Binding var companionRepoSlug: String
-    var roundedBorder: Bool = false
 
     var body: some View {
-        if roundedBorder {
-            Text("Teleporter Studio fetches and updates Teleporter Companion APKs directly from GitHub Releases.")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-            TextField("owner/repo (e.g. abraham/teleporter)", text: $companionRepoSlug)
-                .textFieldStyle(.roundedBorder)
-                .font(.caption.monospaced())
-        } else {
-            TextField("GitHub Repo (owner/repo)", text: $companionRepoSlug)
-                .font(.body.monospaced())
-            Text("Teleporter Studio fetches and updates Teleporter Companion APKs directly from GitHub Releases.")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-        }
+        TextField("GitHub Repo (owner/repo)", text: $companionRepoSlug)
+            .font(.body.monospaced())
+        Text("Teleporter Studio fetches and updates Teleporter Companion APKs directly from GitHub Releases.")
+            .font(.caption)
+            .foregroundStyle(.secondary)
     }
 }
 
-/// Reusable ADB binary path display & override field shared between Settings views.
+/// ADB binary path display & override field for the native macOS Settings window.
 struct ADBBinarySettingsContent: View {
     let resolvedADBPath: String?
     @Binding var adbOverridePath: String
-    var roundedBorder: Bool = false
+    var onRecheckADB: (() -> Void)? = nil
+    var onRestartADB: (() -> Void)? = nil
 
     var body: some View {
         LabeledContent("Resolved Path") {
@@ -76,18 +58,23 @@ struct ADBBinarySettingsContent: View {
                 .font(.caption.monospaced())
                 .foregroundStyle(resolvedADBPath == nil ? .orange : .secondary)
         }
-        if roundedBorder {
-            TextField("Optional custom adb path override", text: $adbOverridePath)
-                .textFieldStyle(.roundedBorder)
-                .font(.caption.monospaced())
-        } else {
-            TextField("Custom adb path override", text: $adbOverridePath)
-                .font(.body.monospaced())
+        TextField("Custom adb path override", text: $adbOverridePath)
+            .font(.body.monospaced())
+        if onRecheckADB != nil || onRestartADB != nil {
+            HStack {
+                if let onRecheckADB {
+                    Button("Re-check ADB", action: onRecheckADB)
+                }
+                if let onRestartADB {
+                    Button("Restart ADB Server", action: onRestartADB)
+                        .disabled(resolvedADBPath == nil)
+                }
+            }
         }
     }
 }
 
-/// Reusable ignored-package row shared between `SourcesSettingsView` and `UpdatesView`.
+/// Reusable ignored-package row shared between `SourcesListView`/`SourceDetailView` and `UpdatesView`.
 struct IgnoredPackageRowView: View {
     let packageName: String
     let displayName: String

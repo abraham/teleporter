@@ -8,7 +8,7 @@ public enum SidebarSection: String, CaseIterable, Identifiable, Hashable, Sendab
     case fdroidCatalog = "F-Droid Catalog"
     case gitRepos = "GitHub / Git Repos"
     case installed = "Installed"
-    case sourcesSettings = "Sources & Settings"
+    case sourcesSettings = "Sources"
 
     public var id: String { rawValue }
 
@@ -18,7 +18,7 @@ public enum SidebarSection: String, CaseIterable, Identifiable, Hashable, Sendab
         case .fdroidCatalog: return "square.grid.2x2"
         case .gitRepos: return "shippingbox"
         case .installed: return "iphone"
-        case .sourcesSettings: return "gearshape"
+        case .sourcesSettings: return "books.vertical"
         }
     }
 }
