@@ -2,6 +2,16 @@
   "version": "0.2.0",
   "configurations": [
     {
+      "name": "Launch Teleporter Companion (Android Emulator)",
+      "type": "kotlin",
+      "request": "attach",
+      "projectRoot": "${workspaceFolder}/android",
+      "hostName": "127.0.0.1",
+      "port": 8700,
+      "timeout": 10000,
+      "preLaunchTask": "android: launch debug emulator"
+    },
+    {
       "name": "Launch Teleporter Studio (macOS)",
       "type": "swift",
       "request": "launch",

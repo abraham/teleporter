@@ -29,6 +29,41 @@
         "panel": "shared"
       },
       "problemMatcher": []
+    },
+    {
+      "label": "android: launch debug emulator",
+      "type": "shell",
+      "command": "${workspaceFolder}/scripts/launch-android-emulator.sh --debug",
+      "group": "build",
+      "presentation": {
+        "reveal": "always",
+        "panel": "shared",
+        "clear": true
+      },
+      "problemMatcher": []
+    },
+    {
+      "label": "android: run on emulator",
+      "type": "shell",
+      "command": "${workspaceFolder}/scripts/launch-android-emulator.sh",
+      "group": "build",
+      "presentation": {
+        "reveal": "always",
+        "panel": "shared",
+        "clear": true
+      },
+      "problemMatcher": []
+    },
+    {
+      "label": "android: test",
+      "type": "shell",
+      "command": "JAVA_HOME=\"$( [ -d /opt/homebrew/opt/openjdk@17 ] && echo /opt/homebrew/opt/openjdk@17 || echo \"${JAVA_HOME:-}\" )\" ANDROID_HOME=\"${ANDROID_HOME:-$HOME/Library/Android/sdk}\" \"${workspaceFolder}/android/gradlew\" -p \"${workspaceFolder}/android\" :core:test testDebugUnitTest",
+      "group": "test",
+      "presentation": {
+        "reveal": "always",
+        "panel": "shared"
+      },
+      "problemMatcher": []
     }
   ]
 }
