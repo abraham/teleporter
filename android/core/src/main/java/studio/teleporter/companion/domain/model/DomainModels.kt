@@ -63,7 +63,20 @@ data class AvailableUpdate(
     val availableVersionCode: Long? = null,
     val releaseNotes: String? = null,
     val detectedAt: Long,
-)
+) {
+    val displayInstalledVersion: String get() = displayVersion(installedVersionName)
+    val displayAvailableVersion: String get() = displayVersion(availableVersionLabel)
+
+    /** "installed → available" for display; drops a leading "v" so APK names and release tags match. */
+    val versionChangeLabel: String get() = "$displayInstalledVersion → $displayAvailableVersion"
+
+    private companion object {
+        fun displayVersion(raw: String): String {
+            val t = raw.trim()
+            return if (t.length > 1 && (t[0] == 'v' || t[0] == 'V') && t[1].isDigit()) t.substring(1) else t
+        }
+    }
+}
 
 data class InstalledApp(
     val packageName: String,

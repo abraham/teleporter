@@ -70,7 +70,13 @@ class UpdateCheckAndNotificationTest {
         val p5 = d5 as NotificationDecision.Post
         assertEquals("2 app updates available", p5.content.title)
         assertEquals(2, p5.content.inboxLines.size)
+        assertEquals("App B 1.0 → 1.1", p5.content.inboxLines[1])
         assertNull(p5.content.summaryText)
+
+        val single = NotificationDeduplicator.formatContent(listOf(u2.copy(installedVersionName = "0.3.0", availableVersionLabel = "v0.4.0")))
+        assertEquals("App B 0.3.0 → 0.4.0", single.inboxLines.single())
+        assertTrue(single.text.startsWith("0.3.0 → 0.4.0 • "))
+        assertEquals("version-2 → 2.0-rc1", u1.copy(installedVersionName = "version-2", availableVersionLabel = "V2.0-rc1").versionChangeLabel)
 
         val seven = (1..7).map { i -> u1.copy(packageName = "org.app$i", appName = "App $i") }
         val formatted7 = NotificationDeduplicator.formatContent(seven)
