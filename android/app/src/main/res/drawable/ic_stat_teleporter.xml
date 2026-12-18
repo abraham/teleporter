@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Status bar version of the launcher mark (ic_launcher_monochrome), cropped to its bounds. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="46.5"
+    android:viewportHeight="46.5">
+    <group
+        android:translateX="-29.35"
+        android:translateY="-32.15">
+        <path
+            android:pathData="M68,56A16,16 0,1 1,52 40"
+            android:strokeWidth="5.5"
+            android:strokeColor="#FFFFFFFF"
+            android:strokeLineCap="round"
+            android:strokeLineJoin="round" />
+        <path
+            android:pathData="M46,62L69,39M61,39L69,39L69,47"
+            android:strokeWidth="6"
+            android:strokeColor="#FFFFFFFF"
+            android:strokeLineCap="round"
+            android:strokeLineJoin="round" />
+    </group>
+</vector>

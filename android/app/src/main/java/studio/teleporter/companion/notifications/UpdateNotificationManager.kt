@@ -12,6 +12,7 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import studio.teleporter.companion.MainActivity
+import studio.teleporter.companion.R
 import studio.teleporter.companion.data.db.CompanionPreferences
 import studio.teleporter.companion.domain.engine.NotificationContent
 import studio.teleporter.companion.domain.engine.NotificationDecision
@@ -135,7 +136,7 @@ class UpdateNotificationManager(
         content.summaryText?.let { style.setSummaryText(it) }
 
         val notification = NotificationCompat.Builder(appContext, CHANNEL_ID)
-            .setSmallIcon(android.R.drawable.stat_sys_download_done)
+            .setSmallIcon(R.drawable.ic_stat_teleporter)
             .setContentTitle(content.title)
             .setContentText(content.text)
             .setStyle(style)

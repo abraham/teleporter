@@ -45,6 +45,9 @@ See [PLAN.md](./PLAN.md) for the full architecture, security model, and roadmap.
 swift build --package-path macos
 swift test --package-path macos
 
+# Regenerate macos/Packaging/AppIcon.icns (keep in sync with the Android launcher vectors)
+swift scripts/generate-macos-icon.swift
+
 # Package macOS DMG locally
 ./scripts/package-macos-dmg.sh 0.3.0 dist/macos
 
