@@ -16,8 +16,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -30,17 +28,21 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
+import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -52,6 +54,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.launch
 import studio.teleporter.companion.R
 import studio.teleporter.companion.data.db.CompanionSettings
 import studio.teleporter.companion.domain.model.AvailableUpdate
@@ -74,10 +77,36 @@ fun UpdatesScreen(
         (updatesState is AsyncState.Loading && updatesState.previousData == null)
     val notificationsActive = settings.notificationsEnabled && notificationsGranted
 
+    val pullState = rememberPullToRefreshState()
+    val scope = rememberCoroutineScope()
+
+    // The app bar action is the only animated progress. The pull indicator is a static refresh icon
+    // that follows the gesture and is dismissed on release.
     PullToRefreshBox(
-        isRefreshing = updateCheckStatus == UpdateCheckStatus.Running,
-        onRefresh = onCheckNow,
+        isRefreshing = false,
+        onRefresh = {
+            if (!updateCheckStatus.isActive) onCheckNow()
+            scope.launch { pullState.animateToHidden() }
+        },
+        state = pullState,
         modifier = Modifier.fillMaxSize(),
+        indicator = {
+            PullToRefreshDefaults.IndicatorBox(
+                state = pullState,
+                isRefreshing = false,
+                modifier = Modifier.align(Alignment.TopCenter),
+                containerColor = PullToRefreshDefaults.indicatorContainerColor,
+            ) {
+                Icon(
+                    painter = painterResource(R.drawable.ic_refresh),
+                    contentDescription = null,
+                    tint = PullToRefreshDefaults.indicatorColor,
+                    modifier = Modifier
+                        .size(18.dp)
+                        .graphicsLayer { alpha = pullState.distanceFraction.coerceIn(0f, 1f) },
+                )
+            }
+        },
     ) {
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
@@ -322,7 +351,7 @@ private fun ErrorBannerCard(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Icon(
-                    Icons.Filled.Warning,
+                    painter = painterResource(R.drawable.ic_warning),
                     contentDescription = null,
                     tint = MaterialTheme.colorScheme.onErrorContainer,
                 )
@@ -377,7 +406,7 @@ private fun SourceIssuesBannerCard(
                     modifier = Modifier.weight(1f),
                 ) {
                     Icon(
-                        Icons.Filled.Warning,
+                        painter = painterResource(R.drawable.ic_warning),
                         contentDescription = null,
                         tint = MaterialTheme.colorScheme.onErrorContainer,
                     )

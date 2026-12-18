@@ -12,20 +12,20 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SheetValue
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
-import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -61,7 +61,7 @@ private fun openAppNotificationSettings(context: Context) {
     runCatching { context.startActivity(intent) }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun CompanionApp(viewModel: CompanionViewModel) {
     val context = LocalContext.current
@@ -137,15 +137,14 @@ fun CompanionApp(viewModel: CompanionViewModel) {
                         enabled = !checkStatus.isActive,
                     ) {
                         if (checkStatus.isActive) {
-                            CircularProgressIndicator(
+                            LoadingIndicator(
                                 modifier = Modifier
-                                    .size(20.dp)
+                                    .size(32.dp)
                                     .clearAndSetSemantics { contentDescription = actionDescription },
-                                strokeWidth = 2.dp,
                             )
                         } else {
                             Icon(
-                                Icons.Filled.Refresh,
+                                painter = painterResource(R.drawable.ic_refresh),
                                 contentDescription = actionDescription,
                             )
                         }
@@ -182,7 +181,10 @@ fun CompanionApp(viewModel: CompanionViewModel) {
     if (showSettingsSheet) {
         ModalBottomSheet(
             onDismissRequest = { showSettingsSheet = false },
-            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+            sheetState = rememberBottomSheetState(
+                initialValue = SheetValue.Hidden,
+                enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded),
+            ),
         ) {
             SettingsSheetContent(
                 settings = uiState.settings,
