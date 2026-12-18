@@ -171,6 +171,24 @@ public struct InstalledPackageInfo: Equatable, Identifiable, Sendable {
         initiatingPackageName == "com.android.shell"
     }
 
+    public var isInstalledByGooglePlay: Bool {
+        installerPackageName == "com.android.vending"
+    }
+
+    /// Installers that place an APK once without managing its updates (ADB and the system package installer).
+    private static let nonStoreInstallers: Set<String> = [
+        "com.android.shell",
+        "com.android.packageinstaller",
+        "com.google.android.packageinstaller",
+    ]
+
+    /// True when an app store (Google Play, an F-Droid client, Galaxy Store, Aurora, Obtainium, …) installed
+    /// the package and keeps updating it, as opposed to ADB/Teleporter or a manual APK install.
+    public var isInstalledByAppStore: Bool {
+        guard let installer = installerPackageName, !installer.isEmpty else { return false }
+        return !Self.nonStoreInstallers.contains(installer)
+    }
+
     public func matchesSigner(_ expectedSha256: String) -> Bool {
         let normalized = CertificateFingerprint.normalize(expectedSha256)
         return signerSha256s.contains(normalized) || pastSignerSha256s.contains(normalized)

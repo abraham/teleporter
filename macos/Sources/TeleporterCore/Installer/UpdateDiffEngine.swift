@@ -273,7 +273,10 @@ public struct UpdateDiffEngine: Sendable {
                 installed: installed,
                 allowedRepoIds: allowedRepoIds,
                 repoById: fdroidRepoById,
-                deviceProperties: deviceProperties
+                deviceProperties: deviceProperties,
+                // Store-installed apps stay on that store's signing key, so an F-Droid build with a different
+                // signer isn't an update for them unless the user explicitly pinned this package to F-Droid.
+                reportSignerMismatch: pinnedSourceId != nil || !installed.isInstalledByAppStore
             )
             switch fdroidOutcome {
             case let .updateAvailable(update):
@@ -396,7 +399,8 @@ public struct UpdateDiffEngine: Sendable {
         installed: InstalledPackageInfo,
         allowedRepoIds: [String],
         repoById: [String: FDroidRepoConfig],
-        deviceProperties: AndroidDeviceProperties?
+        deviceProperties: AndroidDeviceProperties?,
+        reportSignerMismatch: Bool
     ) throws -> FDroidEvaluationOutcome {
         var bestMatchingUpdate: AvailableUpdate?
         var bestMismatchWarning: SignatureMismatchWarning?
@@ -450,7 +454,8 @@ public struct UpdateDiffEngine: Sendable {
             }
 
             // 2. No signer-matched version in this repo: check if a newer compatible version exists with a *different* signer.
-            if !installed.signerSha256s.isEmpty,
+            if reportSignerMismatch,
+               !installed.signerSha256s.isEmpty,
                let anyCompatible = FDroidVersionSelector.bestCompatible(from: versions, for: deviceProperties),
                anyCompatible.versionCode > installed.versionCode,
                !anyCompatible.signerSha256s.isEmpty {
