@@ -65,7 +65,7 @@ if [ ! -x "$EMULATOR_BIN" ]; then
   exit 1
 fi
 
-# Resolve JDK 17 for Gradle (Android Gradle Plugin 8.10 requires JDK 17-21; default Homebrew java may be newer).
+# Resolve JDK 17 for Gradle (CI builds with JDK 17; AGP 9.5 requires 17+, and the default Homebrew java may be newer).
 resolve_java_home() {
   if [ -n "${JAVA_HOME:-}" ] && [ -x "$JAVA_HOME/bin/java" ]; then
     local ver
