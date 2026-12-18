@@ -48,7 +48,7 @@ public enum InstalledAppSourceResolver {
         if pkg.isADBSideloaded {
             return .adbSideloaded
         }
-        if pkg.installerPackageName == "com.android.vending" {
+        if pkg.isInstalledByGooglePlay {
             return .googlePlay
         }
         return .sideloaded

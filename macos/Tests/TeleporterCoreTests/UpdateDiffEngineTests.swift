@@ -43,7 +43,7 @@ struct UpdateDiffEngineTests {
 
         // 1. Seed F-Droid repo with:
         //    - org.fdroid.eligible: installed v1 (signerFDroid) -> v2 arm64 (signerFDroid) => ELIGIBLE UPDATE
-        //    - org.fdroid.playcollision: installed v1 (signerPlay) -> v2 (signerFDroid) => SIGNATURE MISMATCH WARNING (NOT eligible!)
+        //    - org.fdroid.playcollision: installed v4 via Google Play (signerPlay) -> v5 (signerFDroid) => SKIPPED (the store keeps updating it), warns only if not store-installed or pinned to F-Droid
         //    - org.fdroid.only32bit: installed v1 (signerFDroid) -> v2 armeabi-v7a only => NOT eligible on 64-bit-only Pixel!
         //    - org.fdroid.ignored: installed v1 -> v2 => IGNORED
         let repo = FDroidRepoConfig(
@@ -209,11 +209,35 @@ struct UpdateDiffEngineTests {
             Issue.record("Expected Git release source for org.git.eligible")
         }
 
-        // Exactly 2 signature mismatch warnings (excluded from eligibleUpdates!)
-        #expect(report.signatureMismatches.map(\.packageName) == ["org.git.mismatch", "org.fdroid.playcollision"])
+        // Only the tracked Git app warns; the store-installed F-Droid collision is skipped (and neither is eligible).
+        #expect(report.signatureMismatches.map(\.packageName) == ["org.git.mismatch"])
         #expect(report.disabledAppUpdates.isEmpty)
         #expect(report.ignoredCount == 1)
         #expect(report.upToDateCount == 2) // org.fdroid.uptodate + org.git.uptodate
+
+        func reportWithCollision(installer: String?, initiator: String? = nil) throws -> UpdateDiffReport {
+            var variant = installed
+            variant["org.fdroid.playcollision"] = InstalledPackageInfo(
+                packageName: "org.fdroid.playcollision", versionCode: 4, versionName: "4.0",
+                installerPackageName: installer, initiatingPackageName: initiator, signerSha256s: [signerPlay]
+            )
+            return try engine.computeReport(installedPackages: variant, deviceProperties: pixel17)
+        }
+
+        // Any other app store is treated like Play...
+        #expect(try reportWithCollision(installer: "com.sec.android.app.samsungapps").signatureMismatches.map(\.packageName) == ["org.git.mismatch"])
+        #expect(try reportWithCollision(installer: "org.fdroid.fdroid").signatureMismatches.map(\.packageName) == ["org.git.mismatch"])
+
+        // ...but ADB and manual APK installs still warn...
+        #expect(try reportWithCollision(installer: nil, initiator: "com.android.shell").signatureMismatches.map(\.packageName) == ["org.git.mismatch", "org.fdroid.playcollision"])
+        #expect(try reportWithCollision(installer: "com.google.android.packageinstaller").signatureMismatches.map(\.packageName) == ["org.git.mismatch", "org.fdroid.playcollision"])
+
+        // ...or when the user explicitly pinned the Play-installed app to the F-Droid repo.
+        try store.pinSource(repo.id, forPackage: "org.fdroid.playcollision")
+        let pinnedReport = try engine.computeReport(installedPackages: installed, deviceProperties: pixel17)
+        #expect(pinnedReport.signatureMismatches.map(\.packageName) == ["org.git.mismatch", "org.fdroid.playcollision"])
+        #expect(pinnedReport.eligibleUpdates.map(\.packageName) == ["org.fdroid.eligible", "org.git.eligible"])
+        try store.pinSource(nil, forPackage: "org.fdroid.playcollision")
 
         // Disabled apps with updates are separated into disabledAppUpdates (excluded from Update All, available for manual update).
         var installedWithDisabled = installed
