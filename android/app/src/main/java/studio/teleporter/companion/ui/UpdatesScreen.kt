@@ -427,12 +427,12 @@ private fun UpdateItemCard(item: AvailableUpdate) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(item.appName, style = MaterialTheme.typography.titleMedium)
                     Text(
-                        text = "${item.installedVersionName} → ${item.availableVersionLabel}",
+                        text = item.versionChangeLabel,
                         style = MaterialTheme.typography.bodySmall,
                         fontFamily = FontFamily.Monospace,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.clearAndSetSemantics {
-                            contentDescription = "Update from ${item.installedVersionName} to ${item.availableVersionLabel}"
+                            contentDescription = "Update from ${item.displayInstalledVersion} to ${item.displayAvailableVersion}"
                         },
                     )
                 }

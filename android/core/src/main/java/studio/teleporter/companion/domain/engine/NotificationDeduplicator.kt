@@ -41,13 +41,13 @@ object NotificationDeduplicator {
             val u = sorted.first()
             return NotificationContent(
                 title = "Update available for ${u.appName}",
-                text = "${u.installedVersionName} → ${u.availableVersionLabel} • Connect to Teleporter Studio on your Mac to update",
-                inboxLines = listOf("${u.appName} ${u.installedVersionName} → ${u.availableVersionLabel}"),
+                text = "${u.versionChangeLabel} • Connect to Teleporter Studio on your Mac to update",
+                inboxLines = listOf("${u.appName} ${u.versionChangeLabel}"),
                 summaryText = null,
             )
         }
         val visible = sorted.take(MAX_INBOX_LINES)
-            .map { "${it.appName} ${it.installedVersionName} → ${it.availableVersionLabel}" }
+            .map { "${it.appName} ${it.versionChangeLabel}" }
         val overflow = sorted.size - visible.size
         val summary = if (overflow > 0) "+ $overflow more" else null
         return NotificationContent(
