@@ -53,7 +53,7 @@ class UpdateCheckAndNotificationTest {
         val d1 = NotificationDeduplicator.decide(listOf(u1), NotificationHistory(), day0, weeklyReminderEnabled = true)
         assertTrue(d1 is NotificationDecision.Post)
         val p1 = d1 as NotificationDecision.Post
-        assertEquals("Update available for App A", p1.content.title)
+        assertEquals(listOf(u1), p1.content.updates)
 
         val history1 = NotificationHistory(p1.digest, day0)
         val d2 = NotificationDeduplicator.decide(listOf(u1), history1, day0 + TimeUnit.DAYS.toMillis(1), weeklyReminderEnabled = true)
@@ -68,21 +68,16 @@ class UpdateCheckAndNotificationTest {
         val d5 = NotificationDeduplicator.decide(listOf(u1, u2), history1, day0 + TimeUnit.HOURS.toMillis(2), weeklyReminderEnabled = true)
         assertTrue(d5 is NotificationDecision.Post)
         val p5 = d5 as NotificationDecision.Post
-        assertEquals("2 app updates available", p5.content.title)
-        assertEquals(2, p5.content.inboxLines.size)
-        assertEquals("App B 1.0 → 1.1", p5.content.inboxLines[1])
-        assertNull(p5.content.summaryText)
+        assertEquals(listOf(u1, u2), p5.content.listedUpdates)
+        assertEquals(0, p5.content.unlistedCount)
+        assertEquals("1.0 → 1.1", u2.versionChangeLabel)
 
-        val single = NotificationDeduplicator.formatContent(listOf(u2.copy(installedVersionName = "0.3.0", availableVersionLabel = "v0.4.0")))
-        assertEquals("App B 0.3.0 → 0.4.0", single.inboxLines.single())
-        assertTrue(single.text.startsWith("0.3.0 → 0.4.0 • "))
         assertEquals("version-2 → 2.0-rc1", u1.copy(installedVersionName = "version-2", availableVersionLabel = "V2.0-rc1").versionChangeLabel)
 
         val seven = (1..7).map { i -> u1.copy(packageName = "org.app$i", appName = "App $i") }
-        val formatted7 = NotificationDeduplicator.formatContent(seven)
-        assertEquals("7 app updates available", formatted7.title)
-        assertEquals(5, formatted7.inboxLines.size)
-        assertEquals("+ 2 more", formatted7.summaryText)
+        val content7 = NotificationDeduplicator.contentFor(seven.reversed())
+        assertEquals(seven.take(5), content7.listedUpdates)
+        assertEquals(2, content7.unlistedCount)
 
         assertEquals(NotificationDecision.Cancel, NotificationDeduplicator.decide(emptyList(), history1, day0, true))
     }

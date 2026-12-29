@@ -28,6 +28,7 @@ import studio.teleporter.companion.ui.AsyncState
 import studio.teleporter.companion.ui.CompanionUiEvent
 import studio.teleporter.companion.ui.CompanionViewModel
 import studio.teleporter.companion.ui.SyncedSourcesSummary
+import studio.teleporter.companion.ui.UpdateCheckFailure
 import studio.teleporter.companion.ui.UpdateCheckStatus
 
 class SourceManagementAndViewModelTest {
@@ -270,7 +271,7 @@ class SourceManagementAndViewModelTest {
         val vmScope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
         try {
             val statusFlow = MutableStateFlow<UpdateCheckStatus>(
-                UpdateCheckStatus.Failed("Network unreachable"),
+                UpdateCheckStatus.Failed(UpdateCheckFailure.FAILED),
             )
             val viewModel = CompanionViewModel(
                 availableUpdates = flow { throw IllegalStateException("DB corrupt") },
@@ -299,8 +300,7 @@ class SourceManagementAndViewModelTest {
 
             viewModel.checkForUpdatesNow()
             val event = viewModel.events.first()
-            assertTrue(event is CompanionUiEvent.ShowMessage)
-            assertTrue((event as CompanionUiEvent.ShowMessage).message.contains("WorkManager offline"))
+            assertEquals(CompanionUiEvent.ShowError(R.string.error_start_check, "WorkManager offline"), event)
 
             collector.cancel()
         } finally {

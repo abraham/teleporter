@@ -32,8 +32,10 @@ sealed interface UpdateCheckStatus {
     data object Idle : UpdateCheckStatus
     data object Queued : UpdateCheckStatus
     data object Running : UpdateCheckStatus
-    data class Failed(val message: String) : UpdateCheckStatus
+    data class Failed(val reason: UpdateCheckFailure) : UpdateCheckStatus
 
     val isActive: Boolean
         get() = this is Queued || this is Running
 }
+
+enum class UpdateCheckFailure { FAILED, CANCELLED }

@@ -14,6 +14,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.map
 import studio.teleporter.companion.data.db.CompanionSettings
+import studio.teleporter.companion.ui.UpdateCheckFailure
 import studio.teleporter.companion.ui.UpdateCheckStatus
 
 class UpdateWorkScheduler(context: Context) {
@@ -98,9 +99,9 @@ class UpdateWorkScheduler(context: Context) {
             immediateStates.any { it == WorkInfo.State.ENQUEUED || it == WorkInfo.State.BLOCKED } ->
                 UpdateCheckStatus.Queued
             immediateStates.lastOrNull() == WorkInfo.State.FAILED ->
-                UpdateCheckStatus.Failed("Update check failed. Check your connection and try again.")
+                UpdateCheckStatus.Failed(UpdateCheckFailure.FAILED)
             immediateStates.lastOrNull() == WorkInfo.State.CANCELLED ->
-                UpdateCheckStatus.Failed("Update check was cancelled.")
+                UpdateCheckStatus.Failed(UpdateCheckFailure.CANCELLED)
             else -> UpdateCheckStatus.Idle
         }
     }

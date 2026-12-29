@@ -309,7 +309,7 @@ class UpdateCheckEngine(
 
     private fun describeSourceError(e: Exception): String = when (e) {
         is GitReleaseException.RateLimited ->
-            "API rate limit exceeded — add a GitHub token in Settings or try again later"
+            "API rate limit exceeded. Try again later."
         is GitReleaseException.Unauthorized ->
             "Authentication token rejected (HTTP 401)"
         is GitReleaseException.RepositoryNotFound ->
