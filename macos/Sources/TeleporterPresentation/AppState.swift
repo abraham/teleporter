@@ -26,8 +26,8 @@ public final class AppState {
     private var initialLoadTask: Task<Void, Never>?
     private var seedTask: Task<Void, Never>?
 
-    public var iconCache: IconCache { container.iconCache }
-    public var screenshotCache: IconCache { container.screenshotCache }
+    public var iconLoader: ImageLoader { container.iconLoader }
+    public var screenshotLoader: ImageLoader { container.screenshotLoader }
 
     public init(
         container: AppContainer = .live(),

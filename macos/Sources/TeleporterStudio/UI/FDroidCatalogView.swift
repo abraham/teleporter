@@ -91,7 +91,7 @@ struct FDroidCatalogListView: View {
                     FDroidAppRowView(
                         app: app,
                         iconURL: fdroid.iconURL(for: app),
-                        iconCache: state.iconCache,
+                        iconLoader: state.iconLoader,
                         installed: state.device.installedPackages[app.packageName]
                     )
                     .tag(app.id)
@@ -151,12 +151,12 @@ struct FDroidCatalogListView: View {
 private struct FDroidAppRowView: View {
     let app: StoredFDroidApp
     let iconURL: URL?
-    let iconCache: IconCache
+    let iconLoader: ImageLoader
     let installed: InstalledPackageInfo?
 
     var body: some View {
         HStack(spacing: 10) {
-            RemoteIconView(url: iconURL, cache: iconCache, fallbackSymbol: "app.dashed", size: 34)
+            RemoteIconView(url: iconURL, loader: iconLoader, fallbackSymbol: "app.dashed", size: 34)
 
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 6) {
@@ -245,14 +245,14 @@ struct FDroidAppDetailView: View {
             ScreenshotLightboxSheet(
                 urls: screenshotURLs,
                 initialIndex: selection.index,
-                cache: state.screenshotCache
+                loader: state.screenshotLoader
             )
         }
     }
 
     private var headerSection: some View {
         HStack(alignment: .top, spacing: 14) {
-            RemoteIconView(url: state.fdroid.iconURL(for: app), cache: state.iconCache, fallbackSymbol: "app.dashed", size: 64)
+            RemoteIconView(url: state.fdroid.iconURL(for: app), loader: state.iconLoader, fallbackSymbol: "app.dashed", size: 64)
 
             VStack(alignment: .leading, spacing: 4) {
                 Text(app.name)
@@ -359,7 +359,7 @@ struct FDroidAppDetailView: View {
                         Button {
                             lightboxSelection = ScreenshotLightboxSelection(index: index)
                         } label: {
-                            RemoteScreenshotView(url: url, cache: state.screenshotCache, height: 260)
+                            RemoteScreenshotView(url: url, loader: state.screenshotLoader, height: 260)
                         }
                         .buttonStyle(.plain)
                         .help("Click to view screenshot full-size")

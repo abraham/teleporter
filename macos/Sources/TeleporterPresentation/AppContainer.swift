@@ -10,8 +10,8 @@ public struct AppContainer: Sendable {
 
     public let store: CatalogStore
     public let mutations = StoreMutationQueue()
-    public let iconCache: IconCache
-    public let screenshotCache: IconCache
+    public let iconLoader: ImageLoader
+    public let screenshotLoader: ImageLoader
     public let downloadManager: APKDownloadManager
     public let tokenStore: any TokenStore
     public let preferences: AppPreferences
@@ -48,8 +48,8 @@ public struct AppContainer: Sendable {
     ) {
         let resolvedGitProvider = gitReleaseProvider ?? GitHubReleaseProvider(tokenStore: tokenStore)
         self.store = store
-        self.iconCache = iconCache
-        self.screenshotCache = screenshotCache
+        self.iconLoader = ImageLoader(source: iconCache, maxDecodedBytes: 32 * 1024 * 1024)
+        self.screenshotLoader = ImageLoader(source: screenshotCache, maxDecodedBytes: 64 * 1024 * 1024)
         self.downloadManager = downloadManager
         self.tokenStore = tokenStore
         self.preferences = preferences

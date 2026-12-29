@@ -129,7 +129,7 @@ struct UpdatesListView: View {
                                     BatchUpdateRowView(
                                         item: item,
                                         iconURL: iconURL(for: item.update.source),
-                                        iconCache: state.iconCache
+                                        iconLoader: state.iconLoader
                                     )
                                     .tag(item.update.id)
                                 }
@@ -140,7 +140,7 @@ struct UpdatesListView: View {
                                     AvailableUpdateRowView(
                                         update: update,
                                         iconURL: iconURL(for: update.source),
-                                        iconCache: state.iconCache
+                                        iconLoader: state.iconLoader
                                     ) {
                                         Task { await state.runBatchUpdates([update]) }
                                     } onIgnore: {
@@ -165,7 +165,7 @@ struct UpdatesListView: View {
                                     AvailableUpdateRowView(
                                         update: update,
                                         iconURL: iconURL(for: update.source),
-                                        iconCache: state.iconCache
+                                        iconLoader: state.iconLoader
                                     ) {
                                         Task { await state.runBatchUpdates([update]) }
                                     } onIgnore: {
@@ -278,13 +278,13 @@ struct UpdatesListView: View {
 private struct UpdateSourceIconView: View {
     let source: UpdateSource
     let iconURL: URL?
-    let iconCache: IconCache
+    let iconLoader: ImageLoader
     var size: CGFloat = 34
 
     var body: some View {
         switch source {
         case .fdroid:
-            RemoteIconView(url: iconURL, cache: iconCache, fallbackSymbol: "app.dashed", size: size)
+            RemoteIconView(url: iconURL, loader: iconLoader, fallbackSymbol: "app.dashed", size: size)
         case .gitRelease:
             SourceGlyphIcon(systemImage: "shippingbox.fill", tint: .purple, size: size)
         }
@@ -294,13 +294,13 @@ private struct UpdateSourceIconView: View {
 private struct AvailableUpdateRowView: View {
     let update: AvailableUpdate
     let iconURL: URL?
-    let iconCache: IconCache
+    let iconLoader: ImageLoader
     let onUpdateSingle: () -> Void
     let onIgnore: () -> Void
 
     var body: some View {
         HStack(spacing: 10) {
-            UpdateSourceIconView(source: update.source, iconURL: iconURL, iconCache: iconCache, size: 34)
+            UpdateSourceIconView(source: update.source, iconURL: iconURL, iconLoader: iconLoader, size: 34)
 
             VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 6) {
@@ -332,11 +332,11 @@ private struct AvailableUpdateRowView: View {
 private struct BatchUpdateRowView: View {
     let item: BatchUpdateItem
     let iconURL: URL?
-    let iconCache: IconCache
+    let iconLoader: ImageLoader
 
     var body: some View {
         HStack(alignment: .top, spacing: 10) {
-            UpdateSourceIconView(source: item.update.source, iconURL: iconURL, iconCache: iconCache, size: 34)
+            UpdateSourceIconView(source: item.update.source, iconURL: iconURL, iconLoader: iconLoader, size: 34)
 
             VStack(alignment: .leading, spacing: 4) {
                 HStack {
@@ -436,7 +436,7 @@ struct UpdateDetailView: View {
     var body: some View {
         DetailPageContainer {
             HStack(alignment: .top, spacing: 14) {
-                UpdateSourceIconView(source: update.source, iconURL: iconURL, iconCache: state.iconCache, size: 60)
+                UpdateSourceIconView(source: update.source, iconURL: iconURL, iconLoader: state.iconLoader, size: 60)
 
                 VStack(alignment: .leading, spacing: 4) {
                     Text(update.displayName)
