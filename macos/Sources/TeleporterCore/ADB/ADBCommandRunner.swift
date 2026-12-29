@@ -1,6 +1,6 @@
 import Darwin
 import Foundation
-import os
+import Synchronization
 
 public struct ADBProcessResult: Equatable, Sendable {
     public let exitCode: Int32
@@ -25,7 +25,7 @@ private final class ProcessLifecycleBox: Sendable {
         var isTimedOut = false
     }
 
-    private let state = OSAllocatedUnfairLock(initialState: State())
+    private let state = Mutex(State())
 
     func attach(_ process: Process) -> Bool {
         state.withLock { s in
@@ -125,8 +125,8 @@ public struct ADBProcessRunner: ADBExecuting {
                     )
 
                     // Drain stdout and stderr concurrently so large dumpsys outputs never fill the 64 KB pipe buffer.
-                    final class DataBox: @unchecked Sendable {
-                        var data = Data()
+                    final class DataBox: Sendable {
+                        let data = Mutex(Data())
                     }
                     let outBox = DataBox()
                     let errBox = DataBox()
@@ -134,14 +134,16 @@ public struct ADBProcessRunner: ADBExecuting {
 
                     group.enter()
                     DispatchQueue.global(qos: .userInitiated).async {
-                        outBox.data = (try? stdoutPipe.fileHandleForReading.readToEnd()) ?? Data()
+                        let output = (try? stdoutPipe.fileHandleForReading.readToEnd()) ?? Data()
+                        outBox.data.withLock { $0 = output }
                         try? stdoutPipe.fileHandleForReading.close()
                         group.leave()
                     }
 
                     group.enter()
                     DispatchQueue.global(qos: .userInitiated).async {
-                        errBox.data = (try? stderrPipe.fileHandleForReading.readToEnd()) ?? Data()
+                        let output = (try? stderrPipe.fileHandleForReading.readToEnd()) ?? Data()
+                        errBox.data.withLock { $0 = output }
                         try? stderrPipe.fileHandleForReading.close()
                         group.leave()
                     }
@@ -159,8 +161,8 @@ public struct ADBProcessRunner: ADBExecuting {
                         return
                     }
 
-                    let stdout = String(data: outBox.data, encoding: .utf8) ?? ""
-                    let stderr = String(data: errBox.data, encoding: .utf8) ?? ""
+                    let stdout = String(data: outBox.data.withLock { $0 }, encoding: .utf8) ?? ""
+                    let stderr = String(data: errBox.data.withLock { $0 }, encoding: .utf8) ?? ""
                     continuation.resume(returning: ADBProcessResult(
                         exitCode: process.terminationStatus,
                         stdout: stdout,

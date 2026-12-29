@@ -1,6 +1,6 @@
 import Darwin
 import Foundation
-import os
+import Synchronization
 
 public struct SyncSocketRequest: Codable, Equatable, Sendable {
     public let method: String
@@ -125,7 +125,7 @@ public struct LoopbackSyncSocketTransport: SyncSocketTransport {
             var cancelled = false
         }
 
-        private let state = OSAllocatedUnfairLock(initialState: State())
+        private let state = Mutex(State())
 
         func attach(_ fd: Int32) -> Bool {
             state.withLock { s in

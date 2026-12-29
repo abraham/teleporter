@@ -1,6 +1,6 @@
 import CryptoKit
 import Foundation
-import os
+import Synchronization
 
 public struct APKDownloadProgress: Equatable, Sendable {
     public let bytesWritten: Int64
@@ -235,7 +235,7 @@ public struct URLSessionAPKDownloader: APKStreamingDownloader {
             request.setValue(ifNoneMatch, forHTTPHeaderField: "If-None-Match")
         }
 
-        let taskBox = OSAllocatedUnfairLock<URLSessionDataTask?>(initialState: nil)
+        let taskBox = Mutex<URLSessionDataTask?>(nil)
 
         return try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { continuation in
@@ -270,26 +270,28 @@ private enum InternalResumeRetryError: Error {
     case contentRangeMismatch
 }
 
-private final class StreamingAPKTaskDelegate: NSObject, URLSessionDataDelegate, @unchecked Sendable {
+private final class StreamingAPKTaskDelegate: NSObject, URLSessionDataDelegate {
+    private struct State {
+        var continuation: CheckedContinuation<APKDownloadOutcome, Error>?
+        var fileHandle: FileHandle?
+        var hasher = SHA256()
+        var expectedLength: Int64?
+        var totalWritten: Int64 = 0
+        var progressThrottle = ProgressThrottle()
+        var resumedFromBytes: Int64 = 0
+        var responseMetadata = APKDownloadMetadata()
+        var isNotModified = false
+        var shouldDeletePartOnError = false
+        var recordedError: Error?
+    }
+
     private let url: URL
     private let destinationURL: URL
     private let requestedRangeOffset: Int64
     private let allowInsecureLoopback: Bool
     private let onMetadata: @Sendable (APKDownloadMetadata) -> Void
     private let onProgress: @Sendable (APKDownloadProgress) -> Void
-    private let lock = NSLock()
-
-    private var continuation: CheckedContinuation<APKDownloadOutcome, Error>?
-    private var fileHandle: FileHandle?
-    private var hasher = SHA256()
-    private var expectedLength: Int64?
-    private var totalWritten: Int64 = 0
-    private var progressThrottle = ProgressThrottle()
-    private var resumedFromBytes: Int64 = 0
-    private var responseMetadata = APKDownloadMetadata()
-    private var isNotModified = false
-    private var shouldDeletePartOnError = false
-    private var recordedError: Error?
+    private let state: Mutex<State>
 
     init(
         url: URL,
@@ -306,7 +308,7 @@ private final class StreamingAPKTaskDelegate: NSObject, URLSessionDataDelegate, 
         self.allowInsecureLoopback = allowInsecureLoopback
         self.onMetadata = onMetadata
         self.onProgress = onProgress
-        self.continuation = continuation
+        self.state = Mutex(State(continuation: continuation))
     }
 
     func urlSession(
@@ -318,9 +320,7 @@ private final class StreamingAPKTaskDelegate: NSObject, URLSessionDataDelegate, 
     ) {
         guard let nextURL = request.url,
               TeleporterURLSession.isAllowedURL(nextURL, allowInsecureLoopback: allowInsecureLoopback) else {
-            lock.lock()
-            recordedError = APKDownloadError.insecureURL(request.url?.absoluteString ?? "")
-            lock.unlock()
+            state.withLock { $0.recordedError = APKDownloadError.insecureURL(request.url?.absoluteString ?? "") }
             completionHandler(nil)
             task.cancel()
             return
@@ -343,9 +343,7 @@ private final class StreamingAPKTaskDelegate: NSObject, URLSessionDataDelegate, 
         completionHandler: @escaping @Sendable (URLSession.ResponseDisposition) -> Void
     ) {
         guard let http = response as? HTTPURLResponse else {
-            lock.lock()
-            recordedError = APKDownloadError.httpError(url: url.absoluteString, statusCode: -1)
-            lock.unlock()
+            state.withLock { $0.recordedError = APKDownloadError.httpError(url: url.absoluteString, statusCode: -1) }
             completionHandler(.cancel)
             return
         }
@@ -354,20 +352,20 @@ private final class StreamingAPKTaskDelegate: NSObject, URLSessionDataDelegate, 
         let lastModified = http.value(forHTTPHeaderField: "Last-Modified")
 
         if http.statusCode == 304 {
-            lock.lock()
-            isNotModified = true
-            shouldDeletePartOnError = false
-            responseMetadata = APKDownloadMetadata(etag: etag, lastModified: lastModified, totalBytes: nil)
-            lock.unlock()
+            state.withLock {
+                $0.isNotModified = true
+                $0.shouldDeletePartOnError = false
+                $0.responseMetadata = APKDownloadMetadata(etag: etag, lastModified: lastModified, totalBytes: nil)
+            }
             completionHandler(.allow)
             return
         }
 
         if http.statusCode == 416 && requestedRangeOffset > 0 {
-            lock.lock()
-            recordedError = InternalResumeRetryError.rangeNotSatisfiable
-            shouldDeletePartOnError = true
-            lock.unlock()
+            state.withLock {
+                $0.recordedError = InternalResumeRetryError.rangeNotSatisfiable
+                $0.shouldDeletePartOnError = true
+            }
             completionHandler(.cancel)
             return
         }
@@ -375,10 +373,10 @@ private final class StreamingAPKTaskDelegate: NSObject, URLSessionDataDelegate, 
         if http.statusCode == 206 && requestedRangeOffset > 0 {
             guard let contentRange = HTTPContentRange.parse(http.value(forHTTPHeaderField: "Content-Range")),
                   contentRange.start == requestedRangeOffset else {
-                lock.lock()
-                recordedError = InternalResumeRetryError.contentRangeMismatch
-                shouldDeletePartOnError = true
-                lock.unlock()
+                state.withLock {
+                    $0.recordedError = InternalResumeRetryError.contentRangeMismatch
+                    $0.shouldDeletePartOnError = true
+                }
                 completionHandler(.cancel)
                 return
             }
@@ -390,31 +388,29 @@ private final class StreamingAPKTaskDelegate: NSObject, URLSessionDataDelegate, 
             do {
                 let handle = try FileHandle(forUpdating: destinationURL)
                 try handle.seekToEnd()
-                lock.lock()
-                fileHandle = handle
-                resumedFromBytes = requestedRangeOffset
-                totalWritten = requestedRangeOffset
-                expectedLength = resolvedTotal
-                responseMetadata = meta
-                shouldDeletePartOnError = false
-                lock.unlock()
+                state.withLock {
+                    $0.fileHandle = handle
+                    $0.resumedFromBytes = requestedRangeOffset
+                    $0.totalWritten = requestedRangeOffset
+                    $0.expectedLength = resolvedTotal
+                    $0.responseMetadata = meta
+                    $0.shouldDeletePartOnError = false
+                }
                 onMetadata(meta)
                 onProgress(APKDownloadProgress(bytesWritten: requestedRangeOffset, totalBytes: resolvedTotal))
                 completionHandler(.allow)
             } catch {
-                lock.lock()
-                recordedError = APKDownloadError.fileSystemError(error.localizedDescription)
-                lock.unlock()
+                state.withLock { $0.recordedError = APKDownloadError.fileSystemError(error.localizedDescription) }
                 completionHandler(.cancel)
             }
             return
         }
 
         guard (200...299).contains(http.statusCode) else {
-            lock.lock()
-            recordedError = APKDownloadError.httpError(url: url.absoluteString, statusCode: http.statusCode)
-            shouldDeletePartOnError = true
-            lock.unlock()
+            state.withLock {
+                $0.recordedError = APKDownloadError.httpError(url: url.absoluteString, statusCode: http.statusCode)
+                $0.shouldDeletePartOnError = true
+            }
             completionHandler(.cancel)
             return
         }
@@ -427,20 +423,18 @@ private final class StreamingAPKTaskDelegate: NSObject, URLSessionDataDelegate, 
             try FileManager.default.createDirectory(at: parent, withIntermediateDirectories: true)
             FileManager.default.createFile(atPath: destinationURL.path, contents: nil)
             let handle = try FileHandle(forWritingTo: destinationURL)
-            lock.lock()
-            fileHandle = handle
-            resumedFromBytes = 0
-            totalWritten = 0
-            expectedLength = resolvedTotal
-            responseMetadata = meta
-            shouldDeletePartOnError = false
-            lock.unlock()
+            state.withLock {
+                $0.fileHandle = handle
+                $0.resumedFromBytes = 0
+                $0.totalWritten = 0
+                $0.expectedLength = resolvedTotal
+                $0.responseMetadata = meta
+                $0.shouldDeletePartOnError = false
+            }
             onMetadata(meta)
             completionHandler(.allow)
         } catch {
-            lock.lock()
-            recordedError = APKDownloadError.fileSystemError(error.localizedDescription)
-            lock.unlock()
+            state.withLock { $0.recordedError = APKDownloadError.fileSystemError(error.localizedDescription) }
             completionHandler(.cancel)
         }
     }
@@ -448,27 +442,22 @@ private final class StreamingAPKTaskDelegate: NSObject, URLSessionDataDelegate, 
     func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
         guard !data.isEmpty else { return }
 
-        var progressToEmit: APKDownloadProgress?
-        var shouldCancel = false
-
-        lock.lock()
-        if recordedError == nil, let handle = fileHandle {
+        let (progressToEmit, shouldCancel) = state.withLock { state -> (APKDownloadProgress?, Bool) in
+            guard state.recordedError == nil, let handle = state.fileHandle else { return (nil, false) }
             do {
                 try handle.write(contentsOf: data)
-                if resumedFromBytes == 0 {
-                    hasher.update(data: data)
-                }
-                totalWritten += Int64(data.count)
-                if progressThrottle.shouldEmit() {
-                    progressToEmit = APKDownloadProgress(bytesWritten: totalWritten, totalBytes: expectedLength)
-                }
             } catch {
-                recordedError = APKDownloadError.fileSystemError(error.localizedDescription)
-                shouldDeletePartOnError = true
-                shouldCancel = true
+                state.recordedError = APKDownloadError.fileSystemError(error.localizedDescription)
+                state.shouldDeletePartOnError = true
+                return (nil, true)
             }
+            if state.resumedFromBytes == 0 {
+                state.hasher.update(data: data)
+            }
+            state.totalWritten += Int64(data.count)
+            guard state.progressThrottle.shouldEmit() else { return (nil, false) }
+            return (APKDownloadProgress(bytesWritten: state.totalWritten, totalBytes: state.expectedLength), false)
         }
-        lock.unlock()
 
         if let progressToEmit {
             onProgress(progressToEmit)
@@ -479,25 +468,26 @@ private final class StreamingAPKTaskDelegate: NSObject, URLSessionDataDelegate, 
     }
 
     func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
-        lock.lock()
-        let cont = continuation
-        continuation = nil
-        let handle = fileHandle
-        fileHandle = nil
-        let explicitError = recordedError
-        let notModified = isNotModified
-        let written = totalWritten
-        let resumed = resumedFromBytes
-        let expected = expectedLength
-        let meta = responseMetadata
-        let deleteOnError = shouldDeletePartOnError
-        let incrementalDigest = (explicitError == nil && error == nil && !notModified && written > 0 && resumed == 0)
-            ? hasher.finalize().map { String(format: "%02x", $0) }.joined()
-            : nil
-        lock.unlock()
+        let final = state.withLock { state in
+            defer {
+                state.continuation = nil
+                state.fileHandle = nil
+            }
+            return state
+        }
+        try? final.fileHandle?.close()
+        guard let cont = final.continuation else { return }
 
-        try? handle?.close()
-        guard let cont else { return }
+        let explicitError = final.recordedError
+        let notModified = final.isNotModified
+        let written = final.totalWritten
+        let resumed = final.resumedFromBytes
+        let expected = final.expectedLength
+        let meta = final.responseMetadata
+        let deleteOnError = final.shouldDeletePartOnError
+        let incrementalDigest = (explicitError == nil && error == nil && !notModified && written > 0 && resumed == 0)
+            ? final.hasher.finalize().map { String(format: "%02x", $0) }.joined()
+            : nil
 
         if notModified && explicitError == nil && error == nil {
             cont.resume(returning: .notModified(metadata: meta))
