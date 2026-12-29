@@ -154,13 +154,13 @@ struct FloatingToastBanner: View {
 /// Full-size lightbox sheet for inspecting F-Droid app screenshots with keyboard navigation.
 struct ScreenshotLightboxSheet: View {
     let urls: [URL]
-    let cache: any ImageDataLoading
+    let loader: ImageLoader
     @LocalState private var currentIndex: Int
     @Environment(\.dismiss) private var dismiss
 
-    init(urls: [URL], initialIndex: Int, cache: any ImageDataLoading) {
+    init(urls: [URL], initialIndex: Int, loader: ImageLoader) {
         self.urls = urls
-        self.cache = cache
+        self.loader = loader
         let clamped = min(max(initialIndex, 0), max(urls.count - 1, 0))
         _currentIndex = LocalState(initialValue: clamped)
     }
@@ -197,7 +197,7 @@ struct ScreenshotLightboxSheet: View {
             }
 
             if urls.indices.contains(currentIndex) {
-                RemoteScreenshotView(url: urls[currentIndex], cache: cache, height: 560)
+                RemoteScreenshotView(url: urls[currentIndex], loader: loader, height: 560)
                     .id(urls[currentIndex])
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
@@ -595,19 +595,27 @@ struct RelativeSyncDateText: View {
     }
 }
 
+/// Identifies what a remote image view should show, so it reloads when the URL or the display's scale changes.
+private struct ImageRequest: Hashable {
+    let url: URL?
+    let size: ImagePixelSize
+    var reloadToken: UUID?
+}
+
 struct RemoteIconView: View {
     let url: URL?
-    let cache: any ImageDataLoading
+    let loader: ImageLoader
     let fallbackSymbol: String
     var size: CGFloat = 36
 
-    @LocalState private var loadState: AsyncLoadState<NSImage> = .initial
+    @Environment(\.displayScale) private var displayScale
+    @LocalState private var loadState: AsyncLoadState<CGImage> = .initial
 
     var body: some View {
         Group {
             switch loadState {
             case let .success(image):
-                Image(nsImage: image)
+                Image(decorative: image, scale: displayScale)
                     .resizable()
                     .interpolation(.high)
                     .aspectRatio(contentMode: .fit)
@@ -644,20 +652,20 @@ struct RemoteIconView: View {
         }
         .frame(width: size, height: size)
         .clipShape(RoundedRectangle(cornerRadius: size * 0.22, style: .continuous))
-        .task(id: url) {
+        .task(id: ImageRequest(url: url, size: pixelSize)) {
             guard let url else {
                 loadState = .initial
                 return
             }
+            if let cached = loader.cachedImage(for: url, size: pixelSize) {
+                loadState = .success(cached)
+                return
+            }
             loadState = .loading(previous: nil)
             do {
-                let data = try await cache.iconData(for: url)
+                let image = try await loader.image(for: url, size: pixelSize)
                 guard !Task.isCancelled else { return }
-                if let loaded = NSImage(data: data) {
-                    loadState = .success(loaded)
-                } else {
-                    loadState = .error("Invalid image data", previous: nil)
-                }
+                loadState = .success(image)
             } catch {
                 if !Task.isCancelled {
                     loadState = .error(error.localizedDescription, previous: nil)
@@ -665,21 +673,26 @@ struct RemoteIconView: View {
             }
         }
     }
+
+    private var pixelSize: ImagePixelSize {
+        .square(Int((size * displayScale).rounded(.up)))
+    }
 }
 
 struct RemoteScreenshotView: View {
     let url: URL
-    let cache: any ImageDataLoading
+    let loader: ImageLoader
     var height: CGFloat = 260
 
-    @LocalState private var loadState: AsyncLoadState<NSImage> = .initial
+    @Environment(\.displayScale) private var displayScale
+    @LocalState private var loadState: AsyncLoadState<CGImage> = .initial
     @LocalState private var reloadToken = UUID()
 
     var body: some View {
         Group {
             switch loadState {
             case let .success(image):
-                Image(nsImage: image)
+                Image(decorative: image, scale: displayScale)
                     .resizable()
                     .interpolation(.high)
                     .aspectRatio(contentMode: .fit)
@@ -725,22 +738,26 @@ struct RemoteScreenshotView: View {
                 .frame(width: height * 0.56, height: height)
             }
         }
-        .task(id: "\(url.absoluteString)#\(reloadToken.uuidString)") {
+        .task(id: ImageRequest(url: url, size: pixelSize, reloadToken: reloadToken)) {
+            if let cached = loader.cachedImage(for: url, size: pixelSize) {
+                loadState = .success(cached)
+                return
+            }
             loadState = .loading(previous: nil)
             do {
-                let data = try await cache.iconData(for: url)
+                let image = try await loader.image(for: url, size: pixelSize)
                 guard !Task.isCancelled else { return }
-                if let loaded = NSImage(data: data) {
-                    loadState = .success(loaded)
-                } else {
-                    loadState = .error("Invalid screenshot data", previous: nil)
-                }
+                loadState = .success(image)
             } catch {
                 if !Task.isCancelled {
                     loadState = .error(error.localizedDescription, previous: nil)
                 }
             }
         }
+    }
+
+    private var pixelSize: ImagePixelSize {
+        .height(Int((height * displayScale).rounded(.up)))
     }
 }
 

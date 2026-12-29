@@ -111,7 +111,7 @@ struct InstalledAppsView: View {
             displayName: item.displayName,
             source: item.source,
             iconURL: iconURL(for: item.source),
-            iconCache: state.iconCache,
+            iconLoader: state.iconLoader,
             isIgnored: isIgnored,
             onToggleIgnored: { ignored in
                 state.updates.setIgnored(ignored, for: item.package.packageName)
@@ -145,14 +145,14 @@ private struct InstalledPackageRowView: View {
     let displayName: String
     let source: InstalledAppSource
     let iconURL: URL?
-    let iconCache: IconCache
+    let iconLoader: ImageLoader
     let isIgnored: Bool
     let onToggleIgnored: (Bool) -> Void
     let onUninstall: () -> Void
 
     var body: some View {
         HStack(spacing: 10) {
-            InstalledSourceIconView(source: source, iconURL: iconURL, iconCache: iconCache, size: 34)
+            InstalledSourceIconView(source: source, iconURL: iconURL, iconLoader: iconLoader, size: 34)
 
             VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 6) {
@@ -209,13 +209,13 @@ private struct InstalledPackageRowView: View {
 private struct InstalledSourceIconView: View {
     let source: InstalledAppSource
     let iconURL: URL?
-    let iconCache: IconCache
+    let iconLoader: ImageLoader
     var size: CGFloat = 34
 
     var body: some View {
         switch source {
         case .fdroid:
-            RemoteIconView(url: iconURL, cache: iconCache, fallbackSymbol: "app.dashed", size: size)
+            RemoteIconView(url: iconURL, loader: iconLoader, fallbackSymbol: "app.dashed", size: size)
         case .gitHub:
             SourceGlyphIcon(systemImage: "shippingbox.fill", tint: .purple, size: size)
         case .adbSideloaded:
@@ -250,7 +250,7 @@ struct InstalledAppDetailView: View {
     var body: some View {
         DetailPageContainer {
             HStack(alignment: .top, spacing: 14) {
-                InstalledSourceIconView(source: source, iconURL: iconURL, iconCache: state.iconCache, size: 60)
+                InstalledSourceIconView(source: source, iconURL: iconURL, iconLoader: state.iconLoader, size: 60)
 
                 VStack(alignment: .leading, spacing: 4) {
                     Text(state.displayName(forPackage: pkg.packageName))
