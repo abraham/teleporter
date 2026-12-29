@@ -2,25 +2,22 @@ import Foundation
 import Observation
 import TeleporterCore
 
-/// Owns the computed update diff report, ignored-package preferences, and the Update All batch queue.
+/// Computes each phone's available updates, runs its Update All batch, and owns ignored-package preferences.
+/// `report` and `batchProgress` describe the selected phone.
 @MainActor
 @Observable
 public final class UpdatesStore {
-    public var report = UpdateDiffReport()
-    public private(set) var reportState: AsyncLoadState<UpdateDiffReport> = .initial
     public var selectedUpdateId: String?
     public private(set) var ignoredPackages: Set<String> = []
     public private(set) var ignoredPackagesState: AsyncLoadState<Set<String>> = .initial
-    public var batchProgress: BatchUpdateProgress?
-    /// The device the current or most recent batch ran on.
-    public private(set) var batchDeviceSerial: String?
 
+    public var activeSessionProvider: (@MainActor () -> DeviceSession?)?
     public var onIgnoredPackagesChanged: (@MainActor () async -> Void)?
 
     private let container: AppContainer
     private let alerts: InstallAlertsStore
-    private var reportGeneration = 0
-    private var batchCancellation: BatchUpdateCancellation?
+    /// Batches in progress, by device serial number.
+    private var runningBatches: [String: BatchUpdateCancellation] = [:]
     private var persistedIgnoredPackages: Set<String> = []
     private var pendingIgnoreEdits = PendingEdits<Bool>()
 
@@ -28,6 +25,11 @@ public final class UpdatesStore {
         self.container = container
         self.alerts = alerts
     }
+
+    private var activeSession: DeviceSession? { activeSessionProvider?() }
+    public var report: UpdateDiffReport { activeSession?.report ?? UpdateDiffReport() }
+    public var reportState: AsyncLoadState<UpdateDiffReport> { activeSession?.reportState ?? .initial }
+    public var batchProgress: BatchUpdateProgress? { activeSession?.batchProgress }
 
     public var selectedUpdate: AvailableUpdate? {
         guard let id = selectedUpdateId else { return nil }
@@ -59,53 +61,34 @@ public final class UpdatesStore {
         }
     }
 
-    public func recomputeReport(
-        installedPackages: [String: InstalledPackageInfo],
-        deviceProperties: AndroidDeviceProperties?
-    ) async {
-        reportGeneration += 1
-        let generation = reportGeneration
-        guard !installedPackages.isEmpty else {
-            report = UpdateDiffReport()
-            if deviceProperties != nil {
-                reportState.succeed(report)
+    public func recomputeReport(for session: DeviceSession) async {
+        session.reportGeneration += 1
+        let generation = session.reportGeneration
+        guard !session.installedPackages.isEmpty else {
+            session.report = UpdateDiffReport()
+            if session.deviceProperties != nil {
+                session.reportState.succeed(session.report)
             } else {
-                reportState.reset()
+                session.reportState.reset()
             }
             return
         }
-        reportState.beginLoading()
+        session.reportState.beginLoading()
         do {
             let computed = try await container.updateDiffEngine.computeReport(
-                installedPackages: installedPackages,
-                deviceProperties: deviceProperties
+                installedPackages: session.installedPackages,
+                deviceProperties: session.deviceProperties
             )
-            guard generation == reportGeneration else { return }
-            report = computed
-            reportState.succeed(computed)
+            guard generation == session.reportGeneration else { return }
+            session.report = computed
+            session.reportState.succeed(computed)
         } catch is CancellationError {
             return
         } catch {
-            guard generation == reportGeneration else { return }
+            guard generation == session.reportGeneration else { return }
             let message = "Failed to compute updates: \(error.localizedDescription)"
-            reportState.fail(message)
+            session.reportState.fail(message)
             alerts.errorMessage = message
-        }
-    }
-
-    /// Forgets the previous device's updates. Its finished batch stays available for retrying after a reconnect,
-    /// until a different device takes its place.
-    public func selectedDeviceChanged(to serial: String?) {
-        reportGeneration += 1
-        report = UpdateDiffReport()
-        reportState.reset()
-        discardFinishedBatch(unlessFor: serial)
-    }
-
-    /// Drops a finished batch once a different device is selected.
-    func discardFinishedBatch(unlessFor serial: String?) {
-        if let serial, serial != batchDeviceSerial, batchProgress?.isRunning != true {
-            batchProgress = nil
         }
     }
 
@@ -161,10 +144,12 @@ public final class UpdatesStore {
         }
     }
 
+    /// Cancels the selected phone's batch.
     public func cancelBatchUpdate() {
-        batchCancellation?.cancel()
-        if let current = batchProgress {
-            batchProgress = BatchUpdateProgress(
+        guard let session = activeSession else { return }
+        runningBatches[session.serial]?.cancel()
+        if let current = session.batchProgress {
+            session.batchProgress = BatchUpdateProgress(
                 items: current.items,
                 isRunning: current.isRunning,
                 isCancelling: true
@@ -172,57 +157,61 @@ public final class UpdatesStore {
         }
     }
 
+    /// Hides the selected phone's finished batch.
+    public func clearBatchProgress() {
+        activeSession?.batchProgress = nil
+    }
+
+    /// Runs a batch on one phone. Different phones can run theirs at the same time.
     public func runBatchUpdates(
         _ updates: [AvailableUpdate],
-        device: ADBDevice?,
-        deviceProperties: AndroidDeviceProperties?,
-        installedPackages: [String: InstalledPackageInfo],
+        on session: DeviceSession?,
         overrideADBPath: String?,
         onCompleted: (@MainActor () async -> Void)? = nil
     ) async {
         guard !updates.isEmpty else { return }
-        guard let device, device.state.isReady else {
+        guard let session, session.isReady else {
             alerts.showingUSBOnboarding = true
             return
         }
-        guard batchProgress?.isRunning != true else { return }
+        guard runningBatches[session.serial] == nil else { return }
 
+        let name = session.displayName
         alerts.errorMessage = nil
-        alerts.statusMessage = "Updating \(updates.count) app(s)…"
+        alerts.statusMessage = "Updating \(updates.count) app(s) on \(name)…"
 
         let queue = container.makeBatchUpdateQueue(overrideADBPath: overrideADBPath)
         let cancellation = BatchUpdateCancellation()
-        batchCancellation = cancellation
-        batchDeviceSerial = device.serial
+        runningBatches[session.serial] = cancellation
 
         let summary = await queue.run(
             updates: updates,
-            serial: device.serial,
-            deviceProperties: deviceProperties,
-            installedPackages: installedPackages,
+            serial: session.serial,
+            deviceProperties: session.deviceProperties,
+            installedPackages: session.installedPackages,
             cancellation: cancellation,
-            onProgress: { [weak self] progress in
-                Task { @MainActor [weak self] in
-                    self?.batchProgress = progress
+            onProgress: { [weak session] progress in
+                Task { @MainActor [weak session] in
+                    session?.batchProgress = progress
                 }
             }
         )
 
-        batchCancellation = nil
+        runningBatches[session.serial] = nil
         await onCompleted?()
 
         if summary.failedCount > 0 {
-            alerts.errorMessage = "Batch update finished: \(summary.succeededCount) succeeded, \(summary.failedCount) failed."
+            alerts.errorMessage = "Batch update on \(name) finished: \(summary.succeededCount) succeeded, \(summary.failedCount) failed."
             alerts.statusMessage = nil
         } else if summary.cancelledCount > 0 {
-            alerts.statusMessage = "Batch update cancelled: \(summary.succeededCount) updated, \(summary.cancelledCount) cancelled."
+            alerts.statusMessage = "Batch update on \(name) cancelled: \(summary.succeededCount) updated, \(summary.cancelledCount) cancelled."
         } else {
-            alerts.statusMessage = "Updated \(summary.succeededCount) app(s) successfully."
+            alerts.statusMessage = "Updated \(summary.succeededCount) app(s) on \(name)."
         }
     }
 
     public func shutdown() {
-        batchCancellation?.cancel()
-        batchCancellation = nil
+        runningBatches.values.forEach { $0.cancel() }
+        runningBatches = [:]
     }
 }

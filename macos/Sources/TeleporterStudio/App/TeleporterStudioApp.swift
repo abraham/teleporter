@@ -106,7 +106,7 @@ private struct MenuBarExtraContentView: View {
         let updateCount = state.updates.report.eligibleUpdates.count
         let isUpdating = state.updates.batchProgress?.isRunning == true
 
-        Text(readiness.headline)
+        Text(state.device.statusHeadline)
             .font(.headline)
 
         if case let .ready(_, props) = readiness, let props {

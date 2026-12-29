@@ -65,8 +65,12 @@ struct UpdatesStoreAndAppStateTests {
             ),
         ]
 
+        let session = DeviceSession(device: ADBDevice(serial: "PIX01", state: .device, model: "Pixel_9"))
+        session.installedPackages = installed
+        updatesStore.activeSessionProvider = { session }
+
         // 1. Recompute report finds eligible update & selectedUpdate resolves it
-        await updatesStore.recomputeReport(installedPackages: installed, deviceProperties: nil)
+        await updatesStore.recomputeReport(for: session)
         #expect(updatesStore.report.eligibleUpdates.count == 1)
         let available = try #require(updatesStore.report.eligibleUpdates.first)
         updatesStore.selectedUpdateId = available.id
@@ -76,19 +80,17 @@ struct UpdatesStoreAndAppStateTests {
         await updatesStore.ignoreUpdates(for: "studio.teleporter.fixtureapp").value
         await updatesStore.reloadIgnoredPackages()
         #expect(updatesStore.ignoredPackages.contains("studio.teleporter.fixtureapp"))
-        await updatesStore.recomputeReport(installedPackages: installed, deviceProperties: nil)
+        await updatesStore.recomputeReport(for: session)
         #expect(updatesStore.report.eligibleUpdates.isEmpty)
 
         await updatesStore.setIgnored(false, for: "studio.teleporter.fixtureapp").value
-        await updatesStore.recomputeReport(installedPackages: installed, deviceProperties: nil)
+        await updatesStore.recomputeReport(for: session)
         #expect(updatesStore.report.eligibleUpdates.count == 1)
 
         // 3. Running batch updates without device opens USB onboarding
         await updatesStore.runBatchUpdates(
             [available],
-            device: nil,
-            deviceProperties: nil,
-            installedPackages: installed,
+            on: nil,
             overrideADBPath: nil
         )
         #expect(alerts.showingUSBOnboarding)
@@ -98,14 +100,12 @@ struct UpdatesStoreAndAppStateTests {
         var completionCalled = false
         await updatesStore.runBatchUpdates(
             [available],
-            device: ADBDevice(serial: "PIX01", state: .device),
-            deviceProperties: nil,
-            installedPackages: installed,
+            on: session,
             overrideADBPath: nil,
             onCompleted: { completionCalled = true }
         )
         #expect(completionCalled)
-        #expect(alerts.statusMessage == "Updated 1 app(s) successfully.")
+        #expect(alerts.statusMessage == "Updated 1 app(s) on Pixel 9.")
         #expect(updatesStore.batchProgress?.succeededCount == 1)
 
         updatesStore.cancelBatchUpdate()
@@ -197,7 +197,7 @@ struct UpdatesStoreAndAppStateTests {
         #expect(state.alerts.statusMessage?.contains("Installed Fixture App") == true)
 
         // 2. Installed signer mismatch surfaces Uninstall & Reinstall diagnostic, then performUninstallAndReinstall recovers!
-        state.device.installedPackages = [
+        state.device.activeSession?.installedPackages = [
             "studio.teleporter.fixtureapp": InstalledPackageInfo(
                 packageName: "studio.teleporter.fixtureapp",
                 versionCode: 1,
@@ -322,7 +322,7 @@ struct UpdatesStoreAndAppStateTests {
         #expect(confirmed.deviceSerial == "PHONE_A")
         let mismatch = APKInstallError.installedSignerMismatch(packageName: "org.example.app", installed: ["A"], actual: "B")
         var reinstalled = false
-        state.alerts.presentError(mismatch, packageName: "org.example.app", deviceSerial: "PHONE_A") { reinstalled = true }
+        state.alerts.presentError(mismatch, packageName: "org.example.app", on: try #require(state.device.activeSession)) { reinstalled = true }
 
         plugIn("PHONE_B", to: state)
         #expect(state.alerts.pendingUninstall == nil)
@@ -340,42 +340,89 @@ struct UpdatesStoreAndAppStateTests {
         state.shutdown()
     }
 
-    @Test("Swapping phones forgets the first phone's apps and updates, and only it can retry its failed updates")
-    func deviceDetailsStayWithTheirDevice() async throws {
-        let adbExec = MockPresentationADBExecutor()
-        let state = try makeSwapState(executor: adbExec)
-        let installed = ["org.example.app": InstalledPackageInfo(packageName: "org.example.app", versionCode: 1, versionName: "1.0")]
-        let release = GitRelease(id: "2", tagName: "v2.0", name: "v2.0", body: "", isDraft: false, isPrerelease: false, publishedAt: nil, htmlURL: nil, assets: [])
-        let update = AvailableUpdate(
-            packageName: "org.example.app", displayName: "App", installedVersionName: "1.0", installedVersionCode: 1,
+    private func makeUpdate(_ packageName: String) -> AvailableUpdate {
+        AvailableUpdate(
+            packageName: packageName, displayName: packageName, installedVersionName: "1.0", installedVersionCode: 1,
             availableVersionLabel: "v2.0", availableVersionCode: nil, releaseNotes: nil,
             source: .gitRelease(
-                app: GitReleaseAppConfig(id: "gh", provider: .github, displayName: "App", repoUrl: "https://github.com/o/r", owner: "o", repo: "r"),
-                release: release,
+                app: GitReleaseAppConfig(id: packageName, provider: .github, displayName: packageName, repoUrl: "https://github.com/o/r", owner: "o", repo: "r"),
+                release: GitRelease(id: "2", tagName: "v2.0", name: "v2.0", body: "", isDraft: false, isPrerelease: false, publishedAt: nil, htmlURL: nil, assets: []),
                 asset: GitReleaseAsset(id: "a", name: "a.apk", size: 1, downloadURL: URL(string: "https://example.com/missing.apk")!)
             )
         )
+    }
+
+    @Test("Each phone keeps its own apps, updates, and failed batch while another one is used")
+    func sessionsStayWithTheirDevice() async throws {
+        let state = try makeSwapState(executor: MockPresentationADBExecutor())
+        let update = makeUpdate("org.example.app")
         plugIn("PHONE_A", to: state)
         await state.runBatchUpdates([update])
         await PresentationTestFixtures.waitUntil { state.updates.batchProgress?.failedCount == 1 }
-        #expect(state.updates.batchProgress?.failedCount == 1)
-        state.device.installedPackages = installed
+        let sessionA = try #require(state.device.activeSession)
+        sessionA.installedPackages = ["org.example.app": InstalledPackageInfo(packageName: "org.example.app", versionCode: 1, versionName: "1.0")]
+        sessionA.report = UpdateDiffReport(eligibleUpdates: [update])
         state.rebuildInstalledAppsCatalog()
-        state.updates.report = UpdateDiffReport(eligibleUpdates: [update])
+        #expect(state.updates.report.eligibleUpdates == [update])
 
-        // Unplugging alone keeps the failed batch for a retry, but it needs the phone back.
-        plugIn(nil, to: state)
-        #expect(state.device.installedPackages.isEmpty)
-        #expect(state.installedApps.allItems.isEmpty)
-        #expect(state.updates.report.eligibleUpdates.isEmpty)
-        #expect(state.updates.batchProgress?.failedCount == 1)
-        await state.retryFailedBatchUpdates()
-        #expect(state.alerts.errorMessage?.contains("Reconnect the device") == true)
+        for serial in [nil, "PHONE_B"] {
+            plugIn(serial, to: state)
+            #expect(state.device.installedPackages.isEmpty)
+            #expect(state.installedApps.allItems.isEmpty)
+            #expect(state.updates.report.eligibleUpdates.isEmpty)
+            #expect(state.updates.batchProgress == nil)
+        }
 
         plugIn("PHONE_A", to: state)
-        #expect(state.updates.batchProgress?.failedCount == 1)
-        plugIn("PHONE_B", to: state)
-        #expect(state.updates.batchProgress == nil)
+        #expect(state.device.activeSession === sessionA)
+        #expect(state.installedApps.allItems.map(\.id) == ["org.example.app"])
+        #expect(state.updates.report.eligibleUpdates == [update])
+        #expect(state.updates.batchProgress?.failedUpdates == [update])
+        state.shutdown()
+    }
+
+    @Test("Phones can run batches at the same time, each on its own device")
+    func parallelBatches() async throws {
+        let (apk, info) = try PresentationTestFixtures.loadAPK("sample-app-v2.apk")
+        let signer = try #require(info.primarySignerSha256)
+        let url = URL(string: "https://example.com/v2.apk")!
+        let adbExec = MockPresentationADBExecutor()
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("teleporter-parallel-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+        let state = AppState(
+            container: try PresentationTestFixtures.makeContainer(
+                tempDir: tempDir,
+                apkDownloader: MockPresentationAPKDownloader(files: [url: apk]),
+                adbExecutor: adbExec
+            ),
+            autoLoad: false
+        )
+        let app = GitReleaseAppConfig(
+            id: "gh", provider: .github, displayName: "App", repoUrl: "https://github.com/o/r", owner: "o", repo: "r",
+            pinnedPackageName: "studio.teleporter.fixtureapp", pinnedSignerSha256: signer
+        )
+        let update = AvailableUpdate(
+            packageName: "studio.teleporter.fixtureapp", displayName: "App", installedVersionName: "1.0", installedVersionCode: 1,
+            availableVersionLabel: "v2", availableVersionCode: nil, releaseNotes: nil,
+            source: .gitRelease(
+                app: app,
+                release: GitRelease(id: "2", tagName: "v2", name: "v2", body: "", isDraft: false, isPrerelease: false, publishedAt: nil, htmlURL: nil, assets: []),
+                asset: GitReleaseAsset(id: "a", name: "a.apk", size: info.fileSize, downloadURL: url, sha256Digest: info.fileSha256)
+            )
+        )
+        state.device.connectedDevices = ["PHONE_A", "PHONE_B"].map { ADBDevice(serial: $0, state: .device, model: "Pixel_9") }
+        let sessions = state.device.readySessions
+        #expect(sessions.map(\.displayName) == ["Pixel 9 (NE_A)", "Pixel 9 (NE_B)"])
+
+        let batches = sessions.map { session in
+            Task { await state.updates.runBatchUpdates([update], on: session, overrideADBPath: nil) }
+        }
+        for batch in batches { await batch.value }
+        await PresentationTestFixtures.waitUntil { sessions.allSatisfy { $0.batchProgress?.succeededCount == 1 } }
+        #expect(sessions.map { $0.batchProgress?.succeededCount } == [1, 1])
+        for serial in ["PHONE_A", "PHONE_B"] {
+            #expect(adbExec.commands.filter { $0.starts(with: ["-s", serial, "install"]) }.count == 1)
+        }
         state.shutdown()
     }
 }

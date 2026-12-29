@@ -62,6 +62,7 @@ struct ContentView: View {
         .sheet(item: $alerts.activeDiagnostic) { diagnostic in
             ErrorDiagnosticSheet(
                 diagnostic: diagnostic,
+                deviceName: alerts.diagnosticDeviceName,
                 onOpenUSBGuide: { alerts.showingUSBOnboarding = true },
                 onUninstallAndReinstall: { pkg in
                     Task { await state.performUninstallAndReinstall(packageName: pkg) }

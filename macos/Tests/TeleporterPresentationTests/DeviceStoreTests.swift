@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 import Testing
 import TeleporterCore
 import TeleporterPresentation
@@ -199,7 +200,7 @@ struct DeviceStoreTests {
         deviceStore.onLocalConfigChangedFromCompanion = { localReloadCount += 1 }
 
         // No device connected -> interactive sync/install open USB onboarding sheet.
-        await deviceStore.syncWithCompanion(silent: false)
+        await deviceStore.syncWithCompanion()
         #expect(alerts.showingUSBOnboarding)
         alerts.showingUSBOnboarding = false
         await deviceStore.installOrUpdateCompanionApp()
@@ -220,7 +221,7 @@ struct DeviceStoreTests {
         }
 
         // Interactive Companion sync updates status banner.
-        await deviceStore.syncWithCompanion(silent: false)
+        await deviceStore.syncWithCompanion()
         #expect(alerts.statusMessage?.contains("Synced") == true)
 
         // Device tracker failure clears connected device state cleanly.
@@ -229,13 +230,7 @@ struct DeviceStoreTests {
         #expect(deviceStore.connectedDevices.isEmpty)
         #expect(deviceStore.installedPackages.isEmpty)
 
-        // Refreshing while disconnected clears properties, availability, and invokes context callback.
-        var contextChanges = 0
-        deviceStore.onDeviceContextChanged = { contextChanges += 1 }
-        await deviceStore.refreshSelectedDeviceDetails()
-        await deviceStore.refreshCompanionAvailability()
         #expect(deviceStore.companionAvailability == nil)
-        #expect(contextChanges == 1)
 
         deviceStore.shutdown()
     }
@@ -286,7 +281,140 @@ struct DeviceStoreTests {
         // Companion APK with wrong packageName triggers structured error diagnostic before ADB runs.
         await deviceStore.installOrUpdateCompanionApp()
         #expect(alerts.activeDiagnostic != nil)
-        #expect(alerts.activeInstallStages[CompanionInstallerService.trackedAppId] == nil)
+        #expect(deviceStore.activeInstallStages.isEmpty)
         #expect(!deviceStore.isInstallingCompanion)
+    }
+
+    @Test("Every connected phone is inspected and synced, and a change made on one reaches the others")
+    func syncsAllConnectedPhones() async throws {
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("teleporter-sessions-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+        let phones = FakePhones(serials: ["PHONE_A", "PHONE_B"])
+        let devices = ["PHONE_A", "PHONE_B"].map { ADBDevice(serial: $0, state: .device, model: "Pixel_\($0.suffix(1))") }
+        let container = try PresentationTestFixtures.makeContainer(
+            tempDir: tempDir,
+            adbExecutor: MockPresentationADBExecutor { try phones.respond(to: $0) },
+            deviceTracker: MockPresentationDeviceTracker(snapshots: [devices])
+        )
+        let store = DeviceStore(container: container, alerts: InstallAlertsStore(), autoSyncDebounceInterval: .milliseconds(5))
+        store.startMonitoringDevices()
+        await PresentationTestFixtures.waitUntil {
+            store.readySessions.count == 2 && store.readySessions.allSatisfy { $0.inspectionState.isSuccess && !$0.isLoading }
+        }
+
+        // The phone that is not selected is ready to show without waiting.
+        #expect(store.selectedDeviceSerial == "PHONE_A")
+        #expect(store.installedPackages.keys.sorted() == ["org.example.phone.a"])
+        store.selectedDeviceSerial = "PHONE_B"
+        #expect(store.installedPackages.keys.sorted() == ["org.example.phone.b"])
+
+        // Finish the refresh that selecting it started, so only the sync below can bring it the change.
+        await store.refresh(try #require(store.activeSession))
+        phones.ignore("com.example.noisy", on: "PHONE_A")
+        await store.refresh(try #require(store.readySession(serial: "PHONE_A")))
+        await PresentationTestFixtures.waitUntil { phones.ignoredPackages(on: "PHONE_B") == ["com.example.noisy"] }
+        #expect(phones.ignoredPackages(on: "PHONE_B") == ["com.example.noisy"])
+        #expect(try await container.store.listIgnoredPackages() == ["com.example.noisy"])
+
+        // The change must not keep bouncing between the phones.
+        let pushes = phones.pushCount
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(phones.pushCount == pushes)
+        store.shutdown()
+    }
+
+    @Test("A reused serial number from a different phone starts a new session")
+    func reusedSerialNumber() throws {
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("teleporter-serial-\(UUID().uuidString)")
+        let store = DeviceStore(container: try PresentationTestFixtures.makeContainer(tempDir: tempDir), alerts: InstallAlertsStore())
+        store.connectedDevices = [ADBDevice(serial: "192.168.1.5:5555", state: .device, model: "Pixel_9")]
+        let first = try #require(store.activeSession)
+
+        store.connectedDevices = [ADBDevice(serial: "192.168.1.5:5555", state: .offline)]
+        #expect(store.activeSession == nil)
+        store.connectedDevices = [ADBDevice(serial: "192.168.1.5:5555", state: .device, model: "Pixel_9")]
+        #expect(store.activeSession === first)
+
+        store.connectedDevices = [ADBDevice(serial: "192.168.1.5:5555", state: .device, model: "Galaxy_S26")]
+        #expect(store.activeSession !== first)
+        store.shutdown()
+    }
+}
+
+/// Phones running Teleporter Companion, each with one app and its own settings.
+private final class FakePhones: Sendable {
+    private struct State {
+        var configs: [String: SyncConfig]
+        var pushCount = 0
+    }
+
+    private let state: Mutex<State>
+
+    init(serials: [String]) {
+        let config = SyncConfig(updatedAt: "2026-12-01T00:00:00Z", fdroidRepos: [], gitReleaseApps: [], ignoredPackages: [], pinnedPackageSources: [:])
+        state = Mutex(State(configs: Dictionary(uniqueKeysWithValues: serials.map { ($0, config) })))
+    }
+
+    var pushCount: Int { state.withLock { $0.pushCount } }
+
+    func ignoredPackages(on serial: String) -> [String]? {
+        state.withLock { $0.configs[serial]?.ignoredPackages }
+    }
+
+    func ignore(_ packageName: String, on serial: String) {
+        state.withLock {
+            $0.configs[serial]?.ignoredPackages.append(packageName)
+            $0.configs[serial]?.updatedAt = "2026-12-02T00:00:00Z"
+        }
+    }
+
+    func respond(to args: [String]) throws -> ADBProcessResult {
+        guard args.first == "-s", args.count > 2 else { return ADBProcessResult(exitCode: 0, stdout: "") }
+        let serial = args[1]
+        let command = args.dropFirst(2).joined(separator: " ")
+        func bundle(_ content: String) -> ADBProcessResult {
+            ADBProcessResult(exitCode: 0, stdout: "Result: Bundle[{\(content)}]\n")
+        }
+        if command == "shell getprop" {
+            return ADBProcessResult(exitCode: 0, stdout: "[ro.build.version.sdk]: [36]\n[ro.product.cpu.abilist]: [arm64-v8a]\n")
+        }
+        if command.hasSuffix("dumpsys package providers") {
+            return ADBProcessResult(exitCode: 0, stdout: """
+            ContentProvider Authorities:
+              [studio.teleporter.companion.sync]:
+                Provider{abc123 studio.teleporter.companion/.sync.SyncContentProvider}
+            """)
+        }
+        if command.hasSuffix("dumpsys package studio.teleporter.companion") {
+            return ADBProcessResult(exitCode: 0, stdout: """
+            Package [studio.teleporter.companion] (abc):
+              versionCode=1 minSdk=29 targetSdk=36
+              versionName=0.1.0
+            """)
+        }
+        if command.contains("ping") {
+            return bundle("ok=true, protocolVersion=1, companionVersionCode=1, advancedProtectionEnabled=false")
+        }
+        if command.contains("getInstalledPackages") {
+            let name = "org.example.phone.\(serial.suffix(1).lowercased())"
+            let json = #"[{"packageName":"\#(name)","versionCode":1,"versionName":"1.0","signerSha256s":[],"pastSignerSha256s":[],"isSystemApp":false,"isUpdatedSystemApp":false,"isDisabled":false}]"#
+            return bundle("ok=true, packagesBase64=\(ADBContentBundleParser.base64UrlEncode(Data(json.utf8)))")
+        }
+        if command.contains("pullConfig") {
+            let config = state.withLock { $0.configs[serial] }
+            return bundle("ok=true, configBase64=\(ADBContentBundleParser.base64UrlEncode(try JSONEncoder().encode(config)))")
+        }
+        if command.contains("pushConfig"), let position = args.firstIndex(of: "--arg") {
+            var base64 = args[position + 1].trimmingCharacters(in: CharacterSet(charactersIn: "'\""))
+                .replacingOccurrences(of: "-", with: "+").replacingOccurrences(of: "_", with: "/")
+            base64 += String(repeating: "=", count: (4 - base64.count % 4) % 4)
+            let config = try JSONDecoder().decode(SyncConfig.self, from: Data(base64Encoded: base64) ?? Data())
+            state.withLock {
+                $0.configs[serial] = config
+                $0.pushCount += 1
+            }
+            return bundle("ok=true, appliedUpdatedAt=\(config.updatedAt)")
+        }
+        return ADBProcessResult(exitCode: 0, stdout: "Success\n")
     }
 }

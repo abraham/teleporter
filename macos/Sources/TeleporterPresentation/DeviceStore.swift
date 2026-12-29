@@ -3,8 +3,9 @@ import Observation
 import os
 import TeleporterCore
 
-/// Owns ADB path resolution, live USB device monitoring, selected device properties,
-/// installed third-party packages, and Teleporter Companion availability/install/sync.
+/// Owns ADB path resolution and live USB device monitoring, and keeps a `DeviceSession` per phone inspected and
+/// synced with its Teleporter Companion. Device properties on the store describe the selected phone, and are empty
+/// while it is not ready.
 @MainActor
 @Observable
 public final class DeviceStore {
@@ -26,35 +27,34 @@ public final class DeviceStore {
     }
 
     public var resolvedADBPath: String?
-    public var connectedDevices: [ADBDevice] = []
+    public var connectedDevices: [ADBDevice] = [] {
+        didSet {
+            guard oldValue != connectedDevices else { return }
+            updateSessions()
+            onConnectedDevicesChanged?()
+            notifyIfActiveSessionChanged()
+        }
+    }
     public var selectedDeviceSerial: String? {
         didSet {
             guard oldValue != selectedDeviceSerial else { return }
-            clearDeviceDetails()
-            onSelectedDeviceChanged?()
-            if !suppressDeviceSelectionRefresh {
-                scheduleSelectedDeviceRefresh()
+            notifyIfActiveSessionChanged()
+            if !suppressDeviceSelectionRefresh, let activeSession {
+                scheduleRefresh(of: activeSession)
             }
         }
     }
-
-    public var deviceProperties: AndroidDeviceProperties?
-    public var companionPing: CompanionPingResult?
-    public var companionAvailability: CompanionAvailability?
-    public var isSyncingCompanion = false
-    public var isInstallingCompanion = false
-    public var installedPackages: [String: InstalledPackageInfo] = [:]
-    public var installedFDroidMatches: [String: InstalledFDroidMatch] = [:]
     public var selectedInstalledPackageName: String?
-    public var isLoadingDevice = false
 
-    public private(set) var deviceInspectionState: AsyncLoadState<AndroidDeviceProperties> = .initial
-    public private(set) var companionAvailabilityState: AsyncLoadState<CompanionAvailability> = .initial
-    public private(set) var companionSyncState: AsyncLoadState<SyncReconcileResult> = .initial
+    /// A session for every phone seen since launch, by serial number.
+    public private(set) var sessions: [String: DeviceSession] = [:]
 
-    /// Called as soon as another device is selected or the selected one disconnects, before its details are loaded.
-    public var onSelectedDeviceChanged: (@MainActor () -> Void)?
-    public var onDeviceContextChanged: (@MainActor () async -> Void)?
+    /// Called when a phone connects, disconnects, or changes state.
+    public var onConnectedDevicesChanged: (@MainActor () -> Void)?
+    /// Called as soon as another phone becomes the selected one, or it stops being ready.
+    public var onActiveSessionChanged: (@MainActor () -> Void)?
+    /// Called when a phone's apps have been read.
+    public var onSessionInspected: (@MainActor (DeviceSession) async -> Void)?
     public var onLocalConfigChangedFromCompanion: (@MainActor () async -> Void)?
 
     private let container: AppContainer
@@ -64,11 +64,8 @@ public final class DeviceStore {
 
     private var suppressDeviceSelectionRefresh = false
     private var deviceTrackingTask: Task<Void, Never>?
-    private var deviceRefreshTask: Task<Void, Never>?
-    private var activeRefreshGeneration = 0
     private var adbPathDebounceTask: Task<Void, Never>?
-    private var autoSyncTask: Task<Void, Never>?
-    private var needsFollowUpAutoSync = false
+    @ObservationIgnored private weak var lastActiveSession: DeviceSession?
 
     public init(
         container: AppContainer,
@@ -89,21 +86,87 @@ public final class DeviceStore {
         adbOverridePath.isEmpty ? nil : adbOverridePath
     }
 
+    // MARK: - Sessions
+
     public var selectedDevice: ADBDevice? {
         guard let serial = selectedDeviceSerial else { return connectedDevices.first }
         return connectedDevices.first(where: { $0.serial == serial }) ?? connectedDevices.first
     }
 
-    public var activeSupportedABIs: [String] {
-        if let abis = deviceProperties?.supportedABIs, !abis.isEmpty {
-            return abis
+    /// The selected phone's session, if the phone is ready.
+    public var activeSession: DeviceSession? {
+        selectedDevice.flatMap { readySession(serial: $0.serial) }
+    }
+
+    public var readySessions: [DeviceSession] {
+        connectedDevices.compactMap { readySession(serial: $0.serial) }
+    }
+
+    public func readySession(serial: String) -> DeviceSession? {
+        sessions[serial].flatMap { $0.isReady ? $0 : nil }
+    }
+
+    private func updateSessions() {
+        let nameCounts = Dictionary(connectedDevices.map { ($0.displayName, 1) }, uniquingKeysWith: +)
+        for device in connectedDevices {
+            let session: DeviceSession
+            if let known = sessions[device.serial], known.canDescribe(device) {
+                session = known
+                session.device = device
+                session.isConnected = true
+            } else {
+                sessions[device.serial]?.suspend()
+                session = DeviceSession(device: device)
+                sessions[device.serial] = session
+            }
+            session.displayName = nameCounts[device.displayName, default: 0] > 1
+                ? "\(device.displayName) (\(device.serial.suffix(4)))"
+                : device.displayName
+            if !device.state.isReady {
+                session.suspend()
+            }
         }
-        return ["arm64-v8a"]
+        let connectedSerials = Set(connectedDevices.map(\.serial))
+        for session in sessions.values where session.isConnected && !connectedSerials.contains(session.serial) {
+            session.isConnected = false
+            session.suspend()
+        }
+    }
+
+    private func notifyIfActiveSessionChanged() {
+        let current = activeSession
+        guard current !== lastActiveSession else { return }
+        lastActiveSession = current
+        onActiveSessionChanged?()
+    }
+
+    // MARK: - Selected Phone
+
+    public var deviceProperties: AndroidDeviceProperties? { activeSession?.deviceProperties }
+    public var installedPackages: [String: InstalledPackageInfo] { activeSession?.installedPackages ?? [:] }
+    public var installedFDroidMatches: [String: InstalledFDroidMatch] { activeSession?.installedFDroidMatches ?? [:] }
+    public var activeInstallStages: [String: APKInstallStage] { activeSession?.installStages ?? [:] }
+    public var activeSupportedABIs: [String] { activeSession?.supportedABIs ?? ["arm64-v8a"] }
+    public var isLoadingDevice: Bool { activeSession?.isLoading == true }
+    public var isSyncingCompanion: Bool { activeSession?.isSyncingCompanion == true }
+    public var isInstallingCompanion: Bool { activeSession?.isInstallingCompanion == true }
+    public var companionPing: CompanionPingResult? { activeSession?.companionPing }
+    public var companionAvailability: CompanionAvailability? { companionAvailabilityState.value }
+
+    public var deviceInspectionState: AsyncLoadState<AndroidDeviceProperties> {
+        activeSession?.inspectionState ?? .initial
+    }
+
+    public var companionAvailabilityState: AsyncLoadState<CompanionAvailability> {
+        activeSession?.companionAvailabilityState ?? .initial
+    }
+
+    public var companionSyncState: AsyncLoadState<SyncReconcileResult> {
+        activeSession?.companionSyncState ?? .initial
     }
 
     public var selectedInstalledPackage: InstalledPackageInfo? {
-        guard let pkg = selectedInstalledPackageName else { return nil }
-        return installedPackages[pkg]
+        selectedInstalledPackageName.flatMap { installedPackages[$0] }
     }
 
     public var usbReadiness: USBReadinessState {
@@ -115,6 +178,14 @@ public final class DeviceStore {
         )
     }
 
+    /// The selected phone's name, or what is keeping it from being used.
+    public var statusHeadline: String {
+        let readiness = usbReadiness
+        return readiness.isReady ? activeSession?.displayName ?? readiness.headline : readiness.headline
+    }
+
+    // MARK: - Monitoring
+
     public func refreshADBPath() {
         resolvedADBPath = container.locateADB(effectiveADBOverridePath)
     }
@@ -125,64 +196,91 @@ public final class DeviceStore {
 
         let client = container.makeADBClient(effectiveADBOverridePath)
         deviceTrackingTask = Task { [weak self] in
+            var isFirstSnapshot = true
             do {
                 for try await devices in client.trackDevices() {
                     guard !Task.isCancelled, let self else { break }
-                    self.connectedDevices = devices
-                    if self.selectedDeviceSerial == nil || !devices.contains(where: { $0.serial == self.selectedDeviceSerial }) {
-                        self.suppressDeviceSelectionRefresh = true
-                        self.selectedDeviceSerial = devices.first?.serial
-                        self.suppressDeviceSelectionRefresh = false
-                    }
-                    self.scheduleSelectedDeviceRefresh()
+                    self.applyTrackedDevices(devices, refreshingAll: isFirstSnapshot)
+                    isFirstSnapshot = false
                 }
             } catch {
                 guard let self, !Task.isCancelled else { return }
                 Self.logger.warning("ADB device tracking stopped: \(error.localizedDescription, privacy: .public)")
                 self.connectedDevices = []
-                self.clearDeviceDetails()
             }
         }
     }
+
+    private func applyTrackedDevices(_ devices: [ADBDevice], refreshingAll: Bool) {
+        let previouslyReady = refreshingAll ? [] : readySessions
+        connectedDevices = devices
+        if selectedDeviceSerial == nil || !devices.contains(where: { $0.serial == selectedDeviceSerial }) {
+            suppressDeviceSelectionRefresh = true
+            selectedDeviceSerial = (devices.first(where: \.state.isReady) ?? devices.first)?.serial
+            suppressDeviceSelectionRefresh = false
+        }
+        for session in readySessions where !previouslyReady.contains(where: { $0 === session }) {
+            scheduleRefresh(of: session)
+        }
+    }
+
+    // MARK: - Inspection
 
     public func refreshSelectedDeviceDetails() async {
-        deviceRefreshTask?.cancel()
-        deviceRefreshTask = nil
-        await performRefreshSelectedDeviceDetails()
+        guard let activeSession else { return }
+        await refresh(activeSession)
     }
 
-    private func performRefreshSelectedDeviceDetails() async {
-        guard !Task.isCancelled else { return }
-        activeRefreshGeneration += 1
-        let generation = activeRefreshGeneration
-
-        guard let device = selectedDevice, device.state.isReady else {
-            clearDeviceDetails()
-            await onDeviceContextChanged?()
-            return
+    /// Inspects every connected phone at the same time.
+    public func refreshAllDevices() async {
+        let refreshes = readySessions.map { session in Task { await refresh(session) } }
+        for refresh in refreshes {
+            await refresh.value
         }
+    }
 
-        isLoadingDevice = true
-        deviceInspectionState.beginLoading()
+    public func refresh(_ session: DeviceSession) async {
+        session.refreshTask?.cancel()
+        session.refreshTask = nil
+        await inspect(session)
+    }
+
+    private func scheduleRefresh(of session: DeviceSession) {
+        session.refreshTask?.cancel()
+        session.refreshTask = Task { [weak self] in
+            guard !Task.isCancelled, let self else { return }
+            await self.inspect(session)
+        }
+    }
+
+    private func inspect(_ session: DeviceSession) async {
+        guard !Task.isCancelled, session.isReady else { return }
+        session.refreshGeneration += 1
+        let generation = session.refreshGeneration
+        func isCurrent() -> Bool { !Task.isCancelled && session.refreshGeneration == generation }
+
+        session.isLoading = true
+        session.inspectionState.beginLoading()
         defer {
-            if activeRefreshGeneration == generation {
-                isLoadingDevice = false
+            if session.refreshGeneration == generation {
+                session.isLoading = false
             }
         }
 
+        let serial = session.serial
         let client = container.makeADBClient(effectiveADBOverridePath)
         let syncClient = container.makeCompanionSyncClient(effectiveADBOverridePath)
 
         do {
-            async let propsTask = client.readDeviceProperties(serial: device.serial)
+            async let propsTask = client.readDeviceProperties(serial: serial)
             async let companionPkgTask = client.inspectPackage(
-                serial: device.serial,
+                serial: serial,
                 packageName: CompanionSyncClient.companionPackageName
             )
             let resolvedProps = try await propsTask
             let installedCompanion = (try? await companionPkgTask) ?? nil
-            guard !Task.isCancelled, activeRefreshGeneration == generation else { return }
-            deviceProperties = resolvedProps
+            guard isCurrent() else { return }
+            session.deviceProperties = resolvedProps
 
             // Verify Companion's package exists and, if a pinned Companion signer is stored locally,
             // that its signing certificate matches before trusting the ContentProvider.
@@ -199,130 +297,113 @@ public final class DeviceStore {
 
             let resolvedPing: CompanionPingResult?
             if companionTrusted {
-                resolvedPing = (try? await syncClient.ping(serial: device.serial)) ?? nil
+                resolvedPing = (try? await syncClient.ping(serial: serial)) ?? nil
             } else {
                 resolvedPing = nil
             }
-            guard !Task.isCancelled, activeRefreshGeneration == generation else { return }
-            companionPing = resolvedPing
+            guard isCurrent() else { return }
+            session.companionPing = resolvedPing
 
             // Prefer fast Companion getInstalledPackages (<100 ms); fall back to ADB dumpsys package if unavailable.
             let resolvedPkgs: [InstalledPackageInfo]
             if resolvedPing != nil,
-               let companionPkgs = try? await syncClient.getInstalledPackages(serial: device.serial),
+               let companionPkgs = try? await syncClient.getInstalledPackages(serial: serial),
                !companionPkgs.isEmpty {
                 resolvedPkgs = companionPkgs
             } else {
-                resolvedPkgs = try await client.listInstalledThirdPartyPackages(serial: device.serial)
+                resolvedPkgs = try await client.listInstalledThirdPartyPackages(serial: serial)
             }
-            guard !Task.isCancelled, activeRefreshGeneration == generation else { return }
-            installedPackages = Dictionary(
+            guard isCurrent() else { return }
+            session.installedPackages = Dictionary(
                 resolvedPkgs.map { ($0.packageName, $0) },
                 uniquingKeysWith: { _, latest in latest }
             )
-            await refreshInstalledFDroidMatches()
+            await refreshInstalledFDroidMatches(for: session)
 
             if resolvedPing != nil {
-                await syncWithCompanion(silent: true)
+                await sync(session, silent: true)
             }
-            guard !Task.isCancelled, activeRefreshGeneration == generation else { return }
-            deviceInspectionState.succeed(resolvedProps)
-            await onDeviceContextChanged?()
-            await refreshCompanionAvailability()
+            guard isCurrent() else { return }
+            session.inspectionState.succeed(resolvedProps)
+            await onSessionInspected?(session)
+            await refreshCompanionAvailability(for: session)
         } catch is CancellationError {
             return
         } catch {
-            guard !Task.isCancelled, activeRefreshGeneration == generation else { return }
+            guard isCurrent() else { return }
             Self.logger.error("Failed to inspect device: \(error.localizedDescription, privacy: .public)")
             let message = "Failed to inspect device: \(error.localizedDescription)"
-            deviceInspectionState.fail(message)
-            alerts.errorMessage = message
+            session.inspectionState.fail(message)
+            if session === activeSession {
+                alerts.errorMessage = message
+            }
         }
-    }
-
-    /// Forgets everything about the previous device, so none of it can be mistaken for the current one.
-    private func clearDeviceDetails() {
-        activeRefreshGeneration += 1
-        isLoadingDevice = false
-        deviceProperties = nil
-        companionPing = nil
-        companionAvailability = nil
-        installedPackages = [:]
-        installedFDroidMatches = [:]
-        deviceInspectionState.reset()
-        companionAvailabilityState.reset()
-        companionSyncState.reset()
-    }
-
-    /// Returns the device with this serial if it is still connected and ready.
-    public func readyDevice(serial: String) -> ADBDevice? {
-        connectedDevices.first { $0.serial == serial && $0.state.isReady }
     }
 
     public func refreshInstalledFDroidMatches() async {
-        let packageNames = Array(installedPackages.keys)
-        guard !packageNames.isEmpty else {
-            installedFDroidMatches = [:]
-            return
+        for session in readySessions {
+            await refreshInstalledFDroidMatches(for: session)
         }
-        installedFDroidMatches = (try? await container.store.fdroidMatches(forPackages: packageNames)) ?? [:]
     }
 
-    public func refreshCompanionAvailability() async {
-        guard let device = selectedDevice, device.state.isReady else {
-            companionAvailability = nil
-            companionAvailabilityState.reset()
+    private func refreshInstalledFDroidMatches(for session: DeviceSession) async {
+        let packageNames = Array(session.installedPackages.keys)
+        guard !packageNames.isEmpty else {
+            session.installedFDroidMatches = [:]
             return
         }
-        companionAvailabilityState.beginLoading()
+        session.installedFDroidMatches = (try? await container.store.fdroidMatches(forPackages: packageNames)) ?? [:]
+    }
+
+    // MARK: - Companion
+
+    public func refreshCompanionAvailability(for session: DeviceSession) async {
+        guard session.isReady else { return }
+        session.companionAvailabilityState.beginLoading()
         let service = container.makeCompanionInstallerService(
             repoSlug: companionRepoSlug,
             overrideADBPath: effectiveADBOverridePath
         )
-        let installedCompanion = installedPackages[CompanionSyncClient.companionPackageName]
         do {
             let availability = try await service.checkAvailability(
-                installed: installedCompanion,
-                supportedABIs: activeSupportedABIs
+                installed: session.installedPackages[CompanionSyncClient.companionPackageName],
+                supportedABIs: session.supportedABIs
             )
-            guard selectedDevice?.serial == device.serial else { return }
-            companionAvailability = availability
-            companionAvailabilityState.succeed(availability)
+            session.companionAvailabilityState.succeed(availability)
         } catch {
-            guard selectedDevice?.serial == device.serial else { return }
-            companionAvailability = nil
-            companionAvailabilityState.fail("Could not check Companion updates: \(error.localizedDescription)")
+            session.companionAvailabilityState = .error(
+                "Could not check Companion updates: \(error.localizedDescription)"
+            )
         }
     }
 
     public func installOrUpdateCompanionApp() async {
-        guard let device = selectedDevice, device.state.isReady else {
+        guard let session = activeSession else {
             alerts.showingUSBOnboarding = true
             return
         }
-        guard !isInstallingCompanion else { return }
-        isInstallingCompanion = true
+        guard !session.isInstallingCompanion else { return }
+        session.isInstallingCompanion = true
         alerts.errorMessage = nil
         alerts.activeDiagnostic = nil
-        alerts.statusMessage = "Installing Teleporter Companion from GitHub Releases…"
+        alerts.statusMessage = "Installing Teleporter Companion on \(session.displayName) from GitHub Releases…"
         defer {
-            isInstallingCompanion = false
-            alerts.activeInstallStages.removeValue(forKey: CompanionInstallerService.trackedAppId)
+            session.isInstallingCompanion = false
+            session.installStages.removeValue(forKey: CompanionInstallerService.trackedAppId)
         }
 
         let service = container.makeCompanionInstallerService(
             repoSlug: companionRepoSlug,
             overrideADBPath: effectiveADBOverridePath
         )
-        let installedCompanion = installedPackages[CompanionSyncClient.companionPackageName]
         do {
             let inspection = try await service.installOrUpdate(
-                serial: device.serial,
-                deviceProperties: deviceProperties,
-                installed: installedCompanion,
-                onStage: { [weak alerts] stage in
-                    Task { @MainActor [weak alerts] in
-                        alerts?.activeInstallStages[CompanionInstallerService.trackedAppId] = stage
+                serial: session.serial,
+                deviceProperties: session.deviceProperties,
+                installed: session.installedPackages[CompanionSyncClient.companionPackageName],
+                onStage: { [weak session] stage in
+                    Task { @MainActor [weak session] in
+                        session?.installStages[CompanionInstallerService.trackedAppId] = stage
                     }
                 },
                 confirmTOFU: { [weak alerts] decision in
@@ -331,9 +412,9 @@ public final class DeviceStore {
                 }
             )
             alerts.statusMessage = "Installed Teleporter Companion v\(inspection.manifest.versionName ?? ""). Syncing repos…"
-            await refreshSelectedDeviceDetails()
-            if companionPing != nil {
-                await syncWithCompanion()
+            await refresh(session)
+            if session.companionPing != nil {
+                await sync(session, silent: false)
             }
         } catch let err as APKInstallError where err == .tofuRejected {
             alerts.statusMessage = nil
@@ -341,58 +422,59 @@ public final class DeviceStore {
             alerts.presentError(
                 error,
                 packageName: CompanionSyncClient.companionPackageName,
-                deviceSerial: device.serial
+                on: session
             )
         }
     }
 
-    public func syncWithCompanion(silent: Bool = false) async {
-        guard let device = selectedDevice, device.state.isReady else {
-            if !silent {
-                alerts.showingUSBOnboarding = true
-            }
+    /// Syncs settings with the selected phone, reporting the outcome.
+    public func syncWithCompanion() async {
+        guard let activeSession else {
+            alerts.showingUSBOnboarding = true
             return
         }
-        if silent && companionPing == nil {
-            return
-        }
-        if isSyncingCompanion {
+        await sync(activeSession, silent: false)
+    }
+
+    private func sync(_ session: DeviceSession, silent: Bool) async {
+        guard session.isReady, !silent || session.companionPing != nil else { return }
+        if session.isSyncingCompanion {
             if silent {
-                needsFollowUpAutoSync = true
+                session.needsFollowUpSync = true
             }
             return
         }
 
-        isSyncingCompanion = true
-        companionSyncState.beginLoading()
+        session.isSyncingCompanion = true
+        session.companionSyncState.beginLoading()
         if !silent {
             alerts.errorMessage = nil
         }
         defer {
-            isSyncingCompanion = false
-            if needsFollowUpAutoSync {
-                needsFollowUpAutoSync = false
-                scheduleAutomaticCompanionSync()
+            session.isSyncingCompanion = false
+            if session.needsFollowUpSync {
+                session.needsFollowUpSync = false
+                scheduleAutomaticSync(of: session)
             }
         }
 
         let syncClient = container.makeCompanionSyncClient(effectiveADBOverridePath)
         do {
-            let result = try await syncClient.reconcileAndSync(serial: device.serial, store: container.store)
-            if selectedDevice?.serial == device.serial {
-                companionSyncState.succeed(result)
+            let result = try await syncClient.reconcileAndSync(serial: session.serial, store: container.store)
+            session.companionSyncState.succeed(result)
+            if result.didChangeLocal {
+                // Pass on what this phone changed to the others.
+                scheduleAutomaticCompanionSync(except: session)
             }
             if result.didChangeLocal || !silent {
                 await onLocalConfigChangedFromCompanion?()
             }
             if !silent {
-                alerts.statusMessage = "Synced \(result.mergedConfig.fdroidRepos.count) F-Droid repo(s) & \(result.mergedConfig.gitReleaseApps.count) Git repo(s) with Teleporter Companion."
+                alerts.statusMessage = "Synced \(result.mergedConfig.fdroidRepos.count) F-Droid repo(s) & \(result.mergedConfig.gitReleaseApps.count) Git repo(s) with \(session.displayName)."
             }
         } catch {
             let message = "Companion sync failed: \(error)"
-            if selectedDevice?.serial == device.serial {
-                companionSyncState.fail(message)
-            }
+            session.companionSyncState.fail(message)
             if silent {
                 Self.logger.warning("Automatic Companion sync failed: \(String(describing: error), privacy: .public)")
             } else {
@@ -401,16 +483,25 @@ public final class DeviceStore {
         }
     }
 
-    public func scheduleAutomaticCompanionSync() {
-        guard selectedDevice?.state.isReady == true, companionPing != nil else { return }
-        autoSyncTask?.cancel()
-        let delay = autoSyncDebounceInterval
-        autoSyncTask = Task { [weak self] in
-            try? await Task.sleep(for: delay)
-            guard !Task.isCancelled, let self else { return }
-            await self.syncWithCompanion(silent: true)
+    /// Sends settings changes to every connected phone, apart from the one they came from.
+    public func scheduleAutomaticCompanionSync(except source: DeviceSession? = nil) {
+        for session in readySessions where session !== source {
+            scheduleAutomaticSync(of: session)
         }
     }
+
+    private func scheduleAutomaticSync(of session: DeviceSession) {
+        guard session.isReady, session.companionPing != nil else { return }
+        session.autoSyncTask?.cancel()
+        let delay = autoSyncDebounceInterval
+        session.autoSyncTask = Task { [weak self] in
+            try? await Task.sleep(for: delay)
+            guard !Task.isCancelled, let self else { return }
+            await self.sync(session, silent: true)
+        }
+    }
+
+    // MARK: - ADB Server & Lifecycle
 
     public func restartADBServer() async {
         let client = container.makeADBClient(effectiveADBOverridePath)
@@ -421,13 +512,11 @@ public final class DeviceStore {
     public func shutdown() {
         deviceTrackingTask?.cancel()
         deviceTrackingTask = nil
-        deviceRefreshTask?.cancel()
-        deviceRefreshTask = nil
         adbPathDebounceTask?.cancel()
         adbPathDebounceTask = nil
-        autoSyncTask?.cancel()
-        autoSyncTask = nil
-        needsFollowUpAutoSync = false
+        for session in sessions.values {
+            session.cancelTasks()
+        }
     }
 
     private func scheduleADBPathRefresh() {
@@ -441,14 +530,6 @@ public final class DeviceStore {
             if self.resolvedADBPath != previous {
                 self.startMonitoringDevices()
             }
-        }
-    }
-
-    private func scheduleSelectedDeviceRefresh() {
-        deviceRefreshTask?.cancel()
-        deviceRefreshTask = Task { [weak self] in
-            guard !Task.isCancelled, let self else { return }
-            await self.performRefreshSelectedDeviceDetails()
         }
     }
 }
