@@ -171,13 +171,13 @@ struct UpdatesStoreAndAppStateTests {
 
         // Keychain token save / delete / error handling
         #expect(!state.hasGitHubToken)
-        state.saveGitHubToken("  ghp_secret123  ")
+        #expect(await state.saveGitHubToken("  ghp_secret123  "))
         #expect(state.hasGitHubToken)
-        state.saveGitHubToken("   ")
+        #expect(await state.saveGitHubToken("   "))
         #expect(!state.hasGitHubToken)
 
         tokenStore.setShouldThrowOnSave(true)
-        state.saveGitHubToken("ghp_fail")
+        #expect(await !state.saveGitHubToken("ghp_fail"))
         #expect(state.alerts.errorMessage?.contains("Keychain error") == true)
         tokenStore.setShouldThrowOnSave(false)
 

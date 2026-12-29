@@ -12,8 +12,8 @@ struct PreferencesSettingsView: View {
         Form {
             Section("GitHub Personal Access Token") {
                 GitHubTokenSettingsContent(
-                    hasToken: state.hasGitHubToken,
-                    onSaveToken: { state.saveGitHubToken($0) }
+                    tokenState: state.gitHubTokenState,
+                    onSaveToken: { await state.saveGitHubToken($0) }
                 )
             }
 

@@ -4,12 +4,14 @@ import TeleporterPresentation
 
 /// GitHub PAT form controls for the native macOS Settings window.
 struct GitHubTokenSettingsContent: View {
-    let hasToken: Bool
-    let onSaveToken: (String) -> Void
+    let tokenState: AsyncLoadState<Bool>
+    let onSaveToken: (String) async -> Bool
 
     @LocalState private var tokenInput = ""
 
     var body: some View {
+        let hasToken = tokenState.value == true
+
         Text("Stored securely in macOS Keychain. Raises GitHub API quota from 60 to 5,000 requests/hour and enables private repositories.")
             .font(.caption)
             .foregroundStyle(.secondary)
@@ -18,16 +20,29 @@ struct GitHubTokenSettingsContent: View {
                 hasToken ? "Token saved in Keychain (enter new to replace)" : "ghp_…",
                 text: $tokenInput
             )
-            Button("Save") {
-                onSaveToken(tokenInput)
-                tokenInput = ""
+            .disabled(tokenState.isLoading)
+            if tokenState.isLoading {
+                ProgressView().controlSize(.small)
             }
-            .disabled(tokenInput.trimmingCharacters(in: .whitespaces).isEmpty)
-            if hasToken {
-                Button("Remove", role: .destructive) {
-                    onSaveToken("")
+            Button("Save") {
+                Task {
+                    if await onSaveToken(tokenInput) {
+                        tokenInput = ""
+                    }
                 }
             }
+            .disabled(tokenState.isLoading || tokenInput.trimmingCharacters(in: .whitespaces).isEmpty)
+            if hasToken {
+                Button("Remove", role: .destructive) {
+                    Task { await onSaveToken("") }
+                }
+                .disabled(tokenState.isLoading)
+            }
+        }
+        if let errorMessage = tokenState.errorMessage {
+            Text(errorMessage)
+                .font(.caption)
+                .foregroundStyle(.red)
         }
     }
 }
