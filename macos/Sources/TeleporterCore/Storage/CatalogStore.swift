@@ -1,7 +1,8 @@
 import Foundation
 
-/// Composite SQLite storage facade delegating to four focused repositories:
-/// `FDroidCatalogRepository`, `GitReleaseRepository`, `PackagePreferencesRepository`, and `SyncStateRepository`.
+/// The single entry point for reading and writing app data. Every operation is async and runs off the caller's actor.
+/// Delegates to four internal repositories: `FDroidCatalogRepository`, `GitReleaseRepository`,
+/// `PackagePreferencesRepository`, and `SyncStateRepository`.
 public struct CatalogStore:
     FDroidCatalogRepositoryProtocol,
     GitReleaseRepositoryProtocol,
@@ -10,10 +11,10 @@ public struct CatalogStore:
 {
     public static let epochTimestamp = StorageMetadata.epochTimestamp
 
-    public let fdroid: FDroidCatalogRepository
-    public let gitReleases: GitReleaseRepository
-    public let packagePreferences: PackagePreferencesRepository
-    public let syncState: SyncStateRepository
+    private let fdroid: FDroidCatalogRepository
+    private let gitReleases: GitReleaseRepository
+    private let packagePreferences: PackagePreferencesRepository
+    private let syncState: SyncStateRepository
 
     public init(database: AppDatabase, allowInsecureLoopback: Bool = false) {
         let fdroidRepo = FDroidCatalogRepository(database: database)
@@ -33,32 +34,28 @@ public struct CatalogStore:
 
     // MARK: - F-Droid Catalog
 
-    public func seedFDroidRepoIfEmpty(_ config: FDroidRepoConfig) throws {
-        try fdroid.seedFDroidRepoIfEmpty(config)
+    public func seedFDroidRepoIfEmpty(_ config: FDroidRepoConfig) async throws {
+        try await fdroid.seedFDroidRepoIfEmpty(config)
     }
 
-    public func upsertFDroidRepo(_ config: FDroidRepoConfig, updatedAt: Date = Date()) throws {
-        try fdroid.upsertFDroidRepo(config, updatedAt: updatedAt)
+    public func upsertFDroidRepo(_ config: FDroidRepoConfig, updatedAt: Date = Date()) async throws {
+        try await fdroid.upsertFDroidRepo(config, updatedAt: updatedAt)
     }
 
-    public func listFDroidRepos() throws -> [StoredFDroidRepo] {
-        try fdroid.listFDroidRepos()
+    public func listFDroidRepos() async throws -> [StoredFDroidRepo] {
+        try await fdroid.listFDroidRepos()
     }
 
-    public func listFDroidReposAsync() async throws -> [StoredFDroidRepo] {
-        try await fdroid.listFDroidReposAsync()
+    public func setFDroidRepoEnabled(_ enabled: Bool, id: String, updatedAt: Date = Date()) async throws {
+        try await fdroid.setFDroidRepoEnabled(enabled, id: id, updatedAt: updatedAt)
     }
 
-    public func deleteFDroidRepo(id: String, updatedAt: Date = Date()) throws {
-        try fdroid.deleteFDroidRepo(id: id, updatedAt: updatedAt)
+    public func deleteFDroidRepo(id: String, updatedAt: Date = Date()) async throws {
+        try await fdroid.deleteFDroidRepo(id: id, updatedAt: updatedAt)
     }
 
-    public func fdroidSyncState(for repoId: String) throws -> FDroidSyncState? {
-        try fdroid.fdroidSyncState(for: repoId)
-    }
-
-    public func fdroidSyncStateAsync(for repoId: String) async throws -> FDroidSyncState? {
-        try await fdroid.fdroidSyncStateAsync(for: repoId)
+    public func fdroidSyncState(for repoId: String) async throws -> FDroidSyncState? {
+        try await fdroid.fdroidSyncState(for: repoId)
     }
 
     public func saveFDroidIndex(
@@ -66,17 +63,8 @@ public struct CatalogStore:
         for repoId: String,
         rawIndexV2Data: Data?,
         syncedAt: Date = Date()
-    ) throws {
-        try fdroid.saveFDroidIndex(index, for: repoId, rawIndexV2Data: rawIndexV2Data, syncedAt: syncedAt)
-    }
-
-    public func saveFDroidIndexAsync(
-        _ index: FDroidRepositoryIndex,
-        for repoId: String,
-        rawIndexV2Data: Data?,
-        syncedAt: Date = Date()
     ) async throws {
-        try await fdroid.saveFDroidIndexAsync(index, for: repoId, rawIndexV2Data: rawIndexV2Data, syncedAt: syncedAt)
+        try await fdroid.saveFDroidIndex(index, for: repoId, rawIndexV2Data: rawIndexV2Data, syncedAt: syncedAt)
     }
 
     public func searchFDroidApps(
@@ -84,51 +72,27 @@ public struct CatalogStore:
         repoId: String? = nil,
         category: String? = nil,
         limit: Int = 100
-    ) throws -> [StoredFDroidApp] {
-        try fdroid.searchFDroidApps(query: query, repoId: repoId, category: category, limit: limit)
-    }
-
-    public func searchFDroidAppsAsync(
-        query: String,
-        repoId: String? = nil,
-        category: String? = nil,
-        limit: Int = 100
     ) async throws -> [StoredFDroidApp] {
-        try await fdroid.searchFDroidAppsAsync(query: query, repoId: repoId, category: category, limit: limit)
+        try await fdroid.searchFDroidApps(query: query, repoId: repoId, category: category, limit: limit)
     }
 
-    public func listCategories(repoId: String? = nil) throws -> [String] {
-        try fdroid.listCategories(repoId: repoId)
+    public func listCategories(repoId: String? = nil) async throws -> [String] {
+        try await fdroid.listCategories(repoId: repoId)
     }
 
-    public func listCategoriesAsync(repoId: String? = nil) async throws -> [String] {
-        try await fdroid.listCategoriesAsync(repoId: repoId)
+    public func fdroidApp(packageName: String, repoId: String) async throws -> StoredFDroidApp? {
+        try await fdroid.fdroidApp(packageName: packageName, repoId: repoId)
     }
 
-    public func fdroidApp(packageName: String, repoId: String) throws -> StoredFDroidApp? {
-        try fdroid.fdroidApp(packageName: packageName, repoId: repoId)
-    }
-
-    public func fdroidMatches(forPackages packageNames: [String]) throws -> [String: InstalledFDroidMatch] {
-        try fdroid.fdroidMatches(forPackages: packageNames)
-    }
-
-    public func fdroidMatchesAsync(forPackages packageNames: [String]) async throws -> [String: InstalledFDroidMatch] {
-        try await fdroid.fdroidMatchesAsync(forPackages: packageNames)
+    public func fdroidMatches(forPackages packageNames: [String]) async throws -> [String: InstalledFDroidMatch] {
+        try await fdroid.fdroidMatches(forPackages: packageNames)
     }
 
     public func versions(
         forPackage packageName: String,
         repoId: String? = nil
-    ) throws -> [FDroidPackageVersion] {
-        try fdroid.versions(forPackage: packageName, repoId: repoId)
-    }
-
-    public func versionsAsync(
-        forPackage packageName: String,
-        repoId: String? = nil
     ) async throws -> [FDroidPackageVersion] {
-        try await fdroid.versionsAsync(forPackage: packageName, repoId: repoId)
+        try await fdroid.versions(forPackage: packageName, repoId: repoId)
     }
 
     static func buildFTS5MatchQuery(from raw: String) -> String? {
@@ -137,28 +101,20 @@ public struct CatalogStore:
 
     // MARK: - Tracked Git Release Apps
 
-    public func upsertGitReleaseApp(_ config: GitReleaseAppConfig, updatedAt: Date = Date()) throws {
-        try gitReleases.upsertGitReleaseApp(config, updatedAt: updatedAt)
+    public func upsertGitReleaseApp(_ config: GitReleaseAppConfig, updatedAt: Date = Date()) async throws {
+        try await gitReleases.upsertGitReleaseApp(config, updatedAt: updatedAt)
     }
 
-    public func listGitReleaseApps() throws -> [StoredGitReleaseApp] {
-        try gitReleases.listGitReleaseApps()
+    public func listGitReleaseApps() async throws -> [StoredGitReleaseApp] {
+        try await gitReleases.listGitReleaseApps()
     }
 
-    public func listGitReleaseAppsAsync() async throws -> [StoredGitReleaseApp] {
-        try await gitReleases.listGitReleaseAppsAsync()
+    public func gitReleaseApp(id: String) async throws -> StoredGitReleaseApp? {
+        try await gitReleases.gitReleaseApp(id: id)
     }
 
-    public func gitReleaseApp(id: String) throws -> StoredGitReleaseApp? {
-        try gitReleases.gitReleaseApp(id: id)
-    }
-
-    public func gitReleaseAppAsync(id: String) async throws -> StoredGitReleaseApp? {
-        try await gitReleases.gitReleaseAppAsync(id: id)
-    }
-
-    public func deleteGitReleaseApp(id: String, updatedAt: Date = Date()) throws {
-        try gitReleases.deleteGitReleaseApp(id: id, updatedAt: updatedAt)
+    public func deleteGitReleaseApp(id: String, updatedAt: Date = Date()) async throws {
+        try await gitReleases.deleteGitReleaseApp(id: id, updatedAt: updatedAt)
     }
 
     public func updateGitReleaseCache(
@@ -166,8 +122,8 @@ public struct CatalogStore:
         etag: String?,
         release: GitRelease?,
         checkedAt: Date = Date()
-    ) throws {
-        try gitReleases.updateGitReleaseCache(id: id, etag: etag, release: release, checkedAt: checkedAt)
+    ) async throws {
+        try await gitReleases.updateGitReleaseCache(id: id, etag: etag, release: release, checkedAt: checkedAt)
     }
 
     public func updateGitReleaseCache(
@@ -175,17 +131,22 @@ public struct CatalogStore:
         etag: String?,
         releases: [GitRelease]?,
         checkedAt: Date = Date()
-    ) throws {
-        try gitReleases.updateGitReleaseCache(id: id, etag: etag, releases: releases, checkedAt: checkedAt)
+    ) async throws {
+        try await gitReleases.updateGitReleaseCache(id: id, etag: etag, releases: releases, checkedAt: checkedAt)
     }
 
-    public func updateGitReleaseCacheAsync(
+    public func updateGitReleaseSettings(
         id: String,
-        etag: String?,
-        releases: [GitRelease]?,
-        checkedAt: Date = Date()
+        assetFilterRegex: String?,
+        includePrereleases: Bool,
+        updatedAt: Date = Date()
     ) async throws {
-        try await gitReleases.updateGitReleaseCacheAsync(id: id, etag: etag, releases: releases, checkedAt: checkedAt)
+        try await gitReleases.updateGitReleaseSettings(
+            id: id,
+            assetFilterRegex: assetFilterRegex,
+            includePrereleases: includePrereleases,
+            updatedAt: updatedAt
+        )
     }
 
     public func updateGitInstallPin(
@@ -196,8 +157,8 @@ public struct CatalogStore:
         releaseId: String,
         versionCode: Int,
         updatedAt: Date = Date()
-    ) throws {
-        try gitReleases.updateGitInstallPin(
+    ) async throws {
+        try await gitReleases.updateGitInstallPin(
             id: id,
             packageName: packageName,
             signerSha256: signerSha256,
@@ -210,65 +171,41 @@ public struct CatalogStore:
 
     // MARK: - Package Preferences
 
-    public func setIgnored(_ ignored: Bool, packageName: String, updatedAt: Date = Date()) throws {
-        try packagePreferences.setIgnored(ignored, packageName: packageName, updatedAt: updatedAt)
+    public func setIgnored(_ ignored: Bool, packageName: String, updatedAt: Date = Date()) async throws {
+        try await packagePreferences.setIgnored(ignored, packageName: packageName, updatedAt: updatedAt)
     }
 
-    public func listIgnoredPackages() throws -> [String] {
-        try packagePreferences.listIgnoredPackages()
+    public func listIgnoredPackages() async throws -> [String] {
+        try await packagePreferences.listIgnoredPackages()
     }
 
-    public func listIgnoredPackagesAsync() async throws -> [String] {
-        try await packagePreferences.listIgnoredPackagesAsync()
+    public func pinSource(_ sourceId: String?, forPackage packageName: String, updatedAt: Date = Date()) async throws {
+        try await packagePreferences.pinSource(sourceId, forPackage: packageName, updatedAt: updatedAt)
     }
 
-    public func pinSource(_ sourceId: String?, forPackage packageName: String, updatedAt: Date = Date()) throws {
-        try packagePreferences.pinSource(sourceId, forPackage: packageName, updatedAt: updatedAt)
-    }
-
-    public func listPinnedPackageSources() throws -> [String: String] {
-        try packagePreferences.listPinnedPackageSources()
-    }
-
-    public func listPinnedPackageSourcesAsync() async throws -> [String: String] {
-        try await packagePreferences.listPinnedPackageSourcesAsync()
+    public func listPinnedPackageSources() async throws -> [String: String] {
+        try await packagePreferences.listPinnedPackageSources()
     }
 
     // MARK: - Sync State
 
-    public func configUpdatedAt() throws -> String? {
-        try syncState.configUpdatedAt()
+    public func configUpdatedAt() async throws -> String? {
+        try await syncState.configUpdatedAt()
     }
 
-    public func lastSyncedConfig(forDeviceSerial serial: String) throws -> SyncConfig? {
-        try syncState.lastSyncedConfig(forDeviceSerial: serial)
+    public func lastSyncedConfig(forDeviceSerial serial: String) async throws -> SyncConfig? {
+        try await syncState.lastSyncedConfig(forDeviceSerial: serial)
     }
 
-    public func lastSyncedConfigAsync(forDeviceSerial serial: String) async throws -> SyncConfig? {
-        try await syncState.lastSyncedConfigAsync(forDeviceSerial: serial)
+    public func saveLastSyncedConfig(_ config: SyncConfig, forDeviceSerial serial: String) async throws {
+        try await syncState.saveLastSyncedConfig(config, forDeviceSerial: serial)
     }
 
-    public func saveLastSyncedConfig(_ config: SyncConfig, forDeviceSerial serial: String) throws {
-        try syncState.saveLastSyncedConfig(config, forDeviceSerial: serial)
+    public func exportSyncConfig(updatedAt: Date? = nil) async throws -> SyncConfig {
+        try await syncState.exportSyncConfig(updatedAt: updatedAt)
     }
 
-    public func saveLastSyncedConfigAsync(_ config: SyncConfig, forDeviceSerial serial: String) async throws {
-        try await syncState.saveLastSyncedConfigAsync(config, forDeviceSerial: serial)
-    }
-
-    public func exportSyncConfig(updatedAt: Date? = nil) throws -> SyncConfig {
-        try syncState.exportSyncConfig(updatedAt: updatedAt)
-    }
-
-    public func exportSyncConfigAsync(updatedAt: Date? = nil) async throws -> SyncConfig {
-        try await syncState.exportSyncConfigAsync(updatedAt: updatedAt)
-    }
-
-    public func importSyncConfig(_ config: SyncConfig) throws {
-        try syncState.importSyncConfig(config)
-    }
-
-    public func importSyncConfigAsync(_ config: SyncConfig) async throws {
-        try await syncState.importSyncConfigAsync(config)
+    public func importSyncConfig(_ config: SyncConfig) async throws {
+        try await syncState.importSyncConfig(config)
     }
 }

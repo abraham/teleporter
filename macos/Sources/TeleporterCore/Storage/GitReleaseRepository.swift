@@ -32,15 +32,13 @@ public struct StoredGitReleaseApp: Equatable, Identifiable, Sendable {
 }
 
 public protocol GitReleaseRepositoryProtocol: Sendable {
-    func upsertGitReleaseApp(_ config: GitReleaseAppConfig, updatedAt: Date) throws
-    func listGitReleaseApps() throws -> [StoredGitReleaseApp]
-    func listGitReleaseAppsAsync() async throws -> [StoredGitReleaseApp]
-    func gitReleaseApp(id: String) throws -> StoredGitReleaseApp?
-    func gitReleaseAppAsync(id: String) async throws -> StoredGitReleaseApp?
-    func deleteGitReleaseApp(id: String, updatedAt: Date) throws
-    func updateGitReleaseCache(id: String, etag: String?, release: GitRelease?, checkedAt: Date) throws
-    func updateGitReleaseCache(id: String, etag: String?, releases: [GitRelease]?, checkedAt: Date) throws
-    func updateGitReleaseCacheAsync(id: String, etag: String?, releases: [GitRelease]?, checkedAt: Date) async throws
+    func upsertGitReleaseApp(_ config: GitReleaseAppConfig, updatedAt: Date) async throws
+    func listGitReleaseApps() async throws -> [StoredGitReleaseApp]
+    func gitReleaseApp(id: String) async throws -> StoredGitReleaseApp?
+    func deleteGitReleaseApp(id: String, updatedAt: Date) async throws
+    func updateGitReleaseCache(id: String, etag: String?, release: GitRelease?, checkedAt: Date) async throws
+    func updateGitReleaseCache(id: String, etag: String?, releases: [GitRelease]?, checkedAt: Date) async throws
+    func updateGitReleaseSettings(id: String, assetFilterRegex: String?, includePrereleases: Bool, updatedAt: Date) async throws
     func updateGitInstallPin(
         id: String,
         packageName: String,
@@ -49,19 +47,19 @@ public protocol GitReleaseRepositoryProtocol: Sendable {
         releaseId: String,
         versionCode: Int,
         updatedAt: Date
-    ) throws
+    ) async throws
 }
 
 /// GRDB-backed repository for tracked GitHub/Git release apps, release caches, and TOFU install pins.
-public struct GitReleaseRepository: GitReleaseRepositoryProtocol {
+struct GitReleaseRepository: GitReleaseRepositoryProtocol {
     private let database: AppDatabase
 
-    public init(database: AppDatabase) {
+    init(database: AppDatabase) {
         self.database = database
     }
 
-    public func upsertGitReleaseApp(_ config: GitReleaseAppConfig, updatedAt: Date = Date()) throws {
-        try database.writer.write { db in
+    func upsertGitReleaseApp(_ config: GitReleaseAppConfig, updatedAt: Date = Date()) async throws {
+        try await database.write { db in
             try db.execute(
                 sql: """
                 INSERT INTO git_release_apps (
@@ -107,60 +105,35 @@ public struct GitReleaseRepository: GitReleaseRepositoryProtocol {
         }
     }
 
-    public func listGitReleaseApps() throws -> [StoredGitReleaseApp] {
-        try database.writer.read { db in
+    func listGitReleaseApps() async throws -> [StoredGitReleaseApp] {
+        try await database.read { db in
             try Self.fetchAll(in: db)
         }
     }
 
-    public func listGitReleaseAppsAsync() async throws -> [StoredGitReleaseApp] {
-        try await database.writer.read { db in
-            try Self.fetchAll(in: db)
-        }
-    }
-
-    public func gitReleaseApp(id: String) throws -> StoredGitReleaseApp? {
-        try database.writer.read { db in
+    func gitReleaseApp(id: String) async throws -> StoredGitReleaseApp? {
+        try await database.read { db in
             try Self.fetchOne(id: id, in: db)
         }
     }
 
-    public func gitReleaseAppAsync(id: String) async throws -> StoredGitReleaseApp? {
-        try await database.writer.read { db in
-            try Self.fetchOne(id: id, in: db)
-        }
-    }
-
-    public func deleteGitReleaseApp(id: String, updatedAt: Date = Date()) throws {
-        try database.writer.write { db in
+    func deleteGitReleaseApp(id: String, updatedAt: Date = Date()) async throws {
+        try await database.write { db in
             try db.execute(sql: "DELETE FROM git_release_apps WHERE id = ?", arguments: [id])
             try StorageMetadata.setConfigUpdatedAt(updatedAt, in: db)
         }
     }
 
-    public func updateGitReleaseCache(
+    func updateGitReleaseCache(
         id: String,
         etag: String?,
         release: GitRelease?,
         checkedAt: Date = Date()
-    ) throws {
-        try updateGitReleaseCache(id: id, etag: etag, releases: release.map { [$0] }, checkedAt: checkedAt)
+    ) async throws {
+        try await updateGitReleaseCache(id: id, etag: etag, releases: release.map { [$0] }, checkedAt: checkedAt)
     }
 
-    public func updateGitReleaseCache(
-        id: String,
-        etag: String?,
-        releases: [GitRelease]?,
-        checkedAt: Date = Date()
-    ) throws {
-        let prepared = try Self.encodeReleaseCache(releases: releases)
-        let isoNow = SyncTimestampParser.format(checkedAt)
-        try database.writer.write { db in
-            try Self.writeReleaseCache(id: id, etag: etag, prepared: prepared, isoNow: isoNow, in: db)
-        }
-    }
-
-    public func updateGitReleaseCacheAsync(
+    func updateGitReleaseCache(
         id: String,
         etag: String?,
         releases: [GitRelease]?,
@@ -168,12 +141,28 @@ public struct GitReleaseRepository: GitReleaseRepositoryProtocol {
     ) async throws {
         let prepared = try Self.encodeReleaseCache(releases: releases)
         let isoNow = SyncTimestampParser.format(checkedAt)
-        try await database.writer.write { db in
+        try await database.write { db in
             try Self.writeReleaseCache(id: id, etag: etag, prepared: prepared, isoNow: isoNow, in: db)
         }
     }
 
-    public func updateGitInstallPin(
+    /// Updates only the user-editable release options so concurrently persisted install pins are never overwritten.
+    func updateGitReleaseSettings(
+        id: String,
+        assetFilterRegex: String?,
+        includePrereleases: Bool,
+        updatedAt: Date = Date()
+    ) async throws {
+        try await database.write { db in
+            try db.execute(
+                sql: "UPDATE git_release_apps SET asset_filter_regex = ?, include_prereleases = ? WHERE id = ?",
+                arguments: [assetFilterRegex, includePrereleases, id]
+            )
+            try StorageMetadata.setConfigUpdatedAt(updatedAt, in: db)
+        }
+    }
+
+    func updateGitInstallPin(
         id: String,
         packageName: String,
         signerSha256: String,
@@ -181,8 +170,8 @@ public struct GitReleaseRepository: GitReleaseRepositoryProtocol {
         releaseId: String,
         versionCode: Int,
         updatedAt: Date = Date()
-    ) throws {
-        try database.writer.write { db in
+    ) async throws {
+        try await database.write { db in
             try db.execute(
                 sql: """
                 UPDATE git_release_apps SET

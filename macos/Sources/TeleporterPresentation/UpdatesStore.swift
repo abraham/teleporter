@@ -9,7 +9,7 @@ public final class UpdatesStore {
     public var report = UpdateDiffReport()
     public private(set) var reportState: AsyncLoadState<UpdateDiffReport> = .initial
     public var selectedUpdateId: String?
-    public var ignoredPackages: Set<String> = []
+    public private(set) var ignoredPackages: Set<String> = []
     public private(set) var ignoredPackagesState: AsyncLoadState<Set<String>> = .initial
     public var batchProgress: BatchUpdateProgress?
 
@@ -18,6 +18,8 @@ public final class UpdatesStore {
     private let container: AppContainer
     private let alerts: InstallAlertsStore
     private var batchCancellation: BatchUpdateCancellation?
+    private var persistedIgnoredPackages: Set<String> = []
+    private var pendingIgnoreEdits = PendingEdits<Bool>()
 
     public init(container: AppContainer, alerts: InstallAlertsStore) {
         self.container = container
@@ -38,9 +40,13 @@ public final class UpdatesStore {
     public func reloadIgnoredPackages() async {
         ignoredPackagesState.beginLoading()
         do {
-            let loaded = Set(try await container.store.listIgnoredPackagesAsync())
-            ignoredPackages = loaded
-            ignoredPackagesState.succeed(loaded)
+            var revision: Int
+            repeat {
+                revision = container.mutations.revision
+                persistedIgnoredPackages = Set(try await container.store.listIgnoredPackages())
+            } while revision != container.mutations.revision
+            publishIgnoredPackages()
+            ignoredPackagesState.succeed(ignoredPackages)
         } catch is CancellationError {
             return
         } catch {
@@ -65,7 +71,7 @@ public final class UpdatesStore {
         }
         reportState.beginLoading()
         do {
-            let computed = try await container.updateDiffEngine.computeReportAsync(
+            let computed = try await container.updateDiffEngine.computeReport(
                 installedPackages: installedPackages,
                 deviceProperties: deviceProperties
             )
@@ -80,24 +86,56 @@ public final class UpdatesStore {
         }
     }
 
-    public func setIgnored(_ ignored: Bool, for packageName: String) {
-        do {
-            try container.store.setIgnored(ignored, packageName: packageName)
-            if ignored {
-                ignoredPackages.insert(packageName)
-                alerts.statusMessage = "Ignored updates for \(packageName)."
-            } else {
-                ignoredPackages.remove(packageName)
-                alerts.statusMessage = "Resumed updates for \(packageName)."
+    /// Shows the change immediately, then persists it off the main actor and reverts it if the write fails.
+    /// The returned task finishes once the write has settled and dependents have refreshed.
+    @discardableResult
+    public func setIgnored(_ ignored: Bool, for packageName: String) -> Task<Void, Never> {
+        let token = pendingIgnoreEdits.begin(ignored, for: packageName)
+        publishIgnoredPackages()
+
+        let store = container.store
+        let write = container.mutations.enqueue {
+            try await store.setIgnored(ignored, packageName: packageName)
+        }
+        return Task {
+            let result = await write.result
+            pendingIgnoreEdits.finish(token, for: packageName)
+            switch result {
+            case .success:
+                if ignored {
+                    persistedIgnoredPackages.insert(packageName)
+                } else {
+                    persistedIgnoredPackages.remove(packageName)
+                }
+                publishIgnoredPackages()
+                alerts.statusMessage = ignored
+                    ? "Ignored updates for \(packageName)."
+                    : "Resumed updates for \(packageName)."
+                await onIgnoredPackagesChanged?()
+            case let .failure(error):
+                publishIgnoredPackages()
+                alerts.errorMessage = "Failed to update ignore state for \(packageName): \(error.localizedDescription)"
             }
-            Task { await onIgnoredPackagesChanged?() }
-        } catch {
-            alerts.errorMessage = "Failed to update ignore state for \(packageName): \(error.localizedDescription)"
         }
     }
 
-    public func ignoreUpdates(for packageName: String) {
+    @discardableResult
+    public func ignoreUpdates(for packageName: String) -> Task<Void, Never> {
         setIgnored(true, for: packageName)
+    }
+
+    private func publishIgnoredPackages() {
+        var updated = persistedIgnoredPackages
+        for (packageName, ignored) in pendingIgnoreEdits.all {
+            if ignored {
+                updated.insert(packageName)
+            } else {
+                updated.remove(packageName)
+            }
+        }
+        if updated != ignoredPackages {
+            ignoredPackages = updated
+        }
     }
 
     public func cancelBatchUpdate() {

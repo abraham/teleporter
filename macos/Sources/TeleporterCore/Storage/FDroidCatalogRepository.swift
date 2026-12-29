@@ -7,6 +7,12 @@ public struct StoredFDroidRepo: Equatable, Identifiable, Sendable {
     public let lastSyncedAt: String?
 
     public var id: String { config.id }
+
+    public init(config: FDroidRepoConfig, lastTimestamp: Int64? = nil, lastSyncedAt: String? = nil) {
+        self.config = config
+        self.lastTimestamp = lastTimestamp
+        self.lastSyncedAt = lastSyncedAt
+    }
 }
 
 public struct StoredFDroidApp: Equatable, Identifiable, Sendable {
@@ -67,36 +73,30 @@ public struct InstalledFDroidMatch: Equatable, Sendable {
 }
 
 public protocol FDroidCatalogRepositoryProtocol: Sendable {
-    func seedFDroidRepoIfEmpty(_ config: FDroidRepoConfig) throws
-    func upsertFDroidRepo(_ config: FDroidRepoConfig, updatedAt: Date) throws
-    func listFDroidRepos() throws -> [StoredFDroidRepo]
-    func listFDroidReposAsync() async throws -> [StoredFDroidRepo]
-    func deleteFDroidRepo(id: String, updatedAt: Date) throws
-    func fdroidSyncState(for repoId: String) throws -> FDroidSyncState?
-    func fdroidSyncStateAsync(for repoId: String) async throws -> FDroidSyncState?
-    func saveFDroidIndex(_ index: FDroidRepositoryIndex, for repoId: String, rawIndexV2Data: Data?, syncedAt: Date) throws
-    func saveFDroidIndexAsync(_ index: FDroidRepositoryIndex, for repoId: String, rawIndexV2Data: Data?, syncedAt: Date) async throws
-    func searchFDroidApps(query: String, repoId: String?, category: String?, limit: Int) throws -> [StoredFDroidApp]
-    func searchFDroidAppsAsync(query: String, repoId: String?, category: String?, limit: Int) async throws -> [StoredFDroidApp]
-    func listCategories(repoId: String?) throws -> [String]
-    func listCategoriesAsync(repoId: String?) async throws -> [String]
-    func fdroidApp(packageName: String, repoId: String) throws -> StoredFDroidApp?
-    func fdroidMatches(forPackages packageNames: [String]) throws -> [String: InstalledFDroidMatch]
-    func fdroidMatchesAsync(forPackages packageNames: [String]) async throws -> [String: InstalledFDroidMatch]
-    func versions(forPackage packageName: String, repoId: String?) throws -> [FDroidPackageVersion]
-    func versionsAsync(forPackage packageName: String, repoId: String?) async throws -> [FDroidPackageVersion]
+    func seedFDroidRepoIfEmpty(_ config: FDroidRepoConfig) async throws
+    func upsertFDroidRepo(_ config: FDroidRepoConfig, updatedAt: Date) async throws
+    func listFDroidRepos() async throws -> [StoredFDroidRepo]
+    func setFDroidRepoEnabled(_ enabled: Bool, id: String, updatedAt: Date) async throws
+    func deleteFDroidRepo(id: String, updatedAt: Date) async throws
+    func fdroidSyncState(for repoId: String) async throws -> FDroidSyncState?
+    func saveFDroidIndex(_ index: FDroidRepositoryIndex, for repoId: String, rawIndexV2Data: Data?, syncedAt: Date) async throws
+    func searchFDroidApps(query: String, repoId: String?, category: String?, limit: Int) async throws -> [StoredFDroidApp]
+    func listCategories(repoId: String?) async throws -> [String]
+    func fdroidApp(packageName: String, repoId: String) async throws -> StoredFDroidApp?
+    func fdroidMatches(forPackages packageNames: [String]) async throws -> [String: InstalledFDroidMatch]
+    func versions(forPackage packageName: String, repoId: String?) async throws -> [FDroidPackageVersion]
 }
 
 /// GRDB-backed repository for F-Droid repositories, indexed apps, FTS5 full-text search, and versions.
-public struct FDroidCatalogRepository: FDroidCatalogRepositoryProtocol {
+struct FDroidCatalogRepository: FDroidCatalogRepositoryProtocol {
     private let database: AppDatabase
 
-    public init(database: AppDatabase) {
+    init(database: AppDatabase) {
         self.database = database
     }
 
-    public func seedFDroidRepoIfEmpty(_ config: FDroidRepoConfig) throws {
-        try database.writer.write { db in
+    func seedFDroidRepoIfEmpty(_ config: FDroidRepoConfig) async throws {
+        try await database.write { db in
             let count = try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM fdroid_repos") ?? 0
             guard count == 0 else { return }
             try db.execute(
@@ -116,8 +116,8 @@ public struct FDroidCatalogRepository: FDroidCatalogRepositoryProtocol {
         }
     }
 
-    public func upsertFDroidRepo(_ config: FDroidRepoConfig, updatedAt: Date = Date()) throws {
-        try database.writer.write { db in
+    func upsertFDroidRepo(_ config: FDroidRepoConfig, updatedAt: Date = Date()) async throws {
+        try await database.write { db in
             try db.execute(
                 sql: """
                 INSERT INTO fdroid_repos (id, name, url, fingerprint_sha256, enabled, priority)
@@ -142,95 +142,62 @@ public struct FDroidCatalogRepository: FDroidCatalogRepositoryProtocol {
         }
     }
 
-    public func listFDroidRepos() throws -> [StoredFDroidRepo] {
-        try database.writer.read { db in
+    func listFDroidRepos() async throws -> [StoredFDroidRepo] {
+        try await database.read { db in
             try Self.fetchFDroidRepos(in: db)
         }
     }
 
-    public func listFDroidReposAsync() async throws -> [StoredFDroidRepo] {
-        try await database.writer.read { db in
-            try Self.fetchFDroidRepos(in: db)
+    func setFDroidRepoEnabled(_ enabled: Bool, id: String, updatedAt: Date = Date()) async throws {
+        try await database.write { db in
+            try db.execute(sql: "UPDATE fdroid_repos SET enabled = ? WHERE id = ?", arguments: [enabled, id])
+            try StorageMetadata.setConfigUpdatedAt(updatedAt, in: db)
         }
     }
 
-    public func deleteFDroidRepo(id: String, updatedAt: Date = Date()) throws {
-        try database.writer.write { db in
+    func deleteFDroidRepo(id: String, updatedAt: Date = Date()) async throws {
+        try await database.write { db in
             try db.execute(sql: "DELETE FROM fdroid_repos WHERE id = ?", arguments: [id])
             try StorageMetadata.setConfigUpdatedAt(updatedAt, in: db)
         }
     }
 
-    public func fdroidSyncState(for repoId: String) throws -> FDroidSyncState? {
-        try database.writer.read { db in
+    func fdroidSyncState(for repoId: String) async throws -> FDroidSyncState? {
+        try await database.read { db in
             try Self.fetchSyncState(for: repoId, in: db)
         }
     }
 
-    public func fdroidSyncStateAsync(for repoId: String) async throws -> FDroidSyncState? {
-        try await database.writer.read { db in
-            try Self.fetchSyncState(for: repoId, in: db)
-        }
-    }
-
-    public func saveFDroidIndex(
-        _ index: FDroidRepositoryIndex,
-        for repoId: String,
-        rawIndexV2Data: Data?,
-        syncedAt: Date = Date()
-    ) throws {
-        try database.writer.write { db in
-            try Self.writeFDroidIndex(index, for: repoId, rawIndexV2Data: rawIndexV2Data, syncedAt: syncedAt, in: db)
-        }
-    }
-
-    public func saveFDroidIndexAsync(
+    func saveFDroidIndex(
         _ index: FDroidRepositoryIndex,
         for repoId: String,
         rawIndexV2Data: Data?,
         syncedAt: Date = Date()
     ) async throws {
-        try await database.writer.write { db in
+        try await database.write { db in
             try Self.writeFDroidIndex(index, for: repoId, rawIndexV2Data: rawIndexV2Data, syncedAt: syncedAt, in: db)
         }
     }
 
-    public func searchFDroidApps(
-        query: String,
-        repoId: String? = nil,
-        category: String? = nil,
-        limit: Int = 100
-    ) throws -> [StoredFDroidApp] {
-        try database.writer.read { db in
-            try Self.fetchFDroidApps(query: query, repoId: repoId, category: category, limit: limit, in: db)
-        }
-    }
-
-    public func searchFDroidAppsAsync(
+    func searchFDroidApps(
         query: String,
         repoId: String? = nil,
         category: String? = nil,
         limit: Int = 100
     ) async throws -> [StoredFDroidApp] {
-        try await database.writer.read { db in
+        try await database.read { db in
             try Self.fetchFDroidApps(query: query, repoId: repoId, category: category, limit: limit, in: db)
         }
     }
 
-    public func listCategories(repoId: String? = nil) throws -> [String] {
-        try database.writer.read { db in
+    func listCategories(repoId: String? = nil) async throws -> [String] {
+        try await database.read { db in
             try Self.fetchCategories(repoId: repoId, in: db)
         }
     }
 
-    public func listCategoriesAsync(repoId: String? = nil) async throws -> [String] {
-        try await database.writer.read { db in
-            try Self.fetchCategories(repoId: repoId, in: db)
-        }
-    }
-
-    public func fdroidApp(packageName: String, repoId: String) throws -> StoredFDroidApp? {
-        try database.writer.read { db in
+    func fdroidApp(packageName: String, repoId: String) async throws -> StoredFDroidApp? {
+        try await database.read { db in
             try Row.fetchOne(
                 db,
                 sql: """
@@ -245,32 +212,17 @@ public struct FDroidCatalogRepository: FDroidCatalogRepositoryProtocol {
         }
     }
 
-    public func fdroidMatches(forPackages packageNames: [String]) throws -> [String: InstalledFDroidMatch] {
-        try database.writer.read { db in
+    func fdroidMatches(forPackages packageNames: [String]) async throws -> [String: InstalledFDroidMatch] {
+        try await database.read { db in
             try Self.fetchFDroidMatches(forPackages: packageNames, in: db)
         }
     }
 
-    public func fdroidMatchesAsync(forPackages packageNames: [String]) async throws -> [String: InstalledFDroidMatch] {
-        try await database.writer.read { db in
-            try Self.fetchFDroidMatches(forPackages: packageNames, in: db)
-        }
-    }
-
-    public func versions(
-        forPackage packageName: String,
-        repoId: String? = nil
-    ) throws -> [FDroidPackageVersion] {
-        try database.writer.read { db in
-            try Self.fetchVersions(forPackage: packageName, repoId: repoId, in: db)
-        }
-    }
-
-    public func versionsAsync(
+    func versions(
         forPackage packageName: String,
         repoId: String? = nil
     ) async throws -> [FDroidPackageVersion] {
-        try await database.writer.read { db in
+        try await database.read { db in
             try Self.fetchVersions(forPackage: packageName, repoId: repoId, in: db)
         }
     }

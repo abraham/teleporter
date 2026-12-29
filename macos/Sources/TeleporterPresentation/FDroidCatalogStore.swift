@@ -22,7 +22,12 @@ public struct FDroidVersionOption: Equatable, Identifiable, Sendable {
 @MainActor
 @Observable
 public final class FDroidCatalogStore {
-    public var repos: [StoredFDroidRepo] = []
+    private enum RepoEdit {
+        case enabled(Bool)
+        case deleted
+    }
+
+    public private(set) var repos: [StoredFDroidRepo] = []
     public var searchQuery: String = "" {
         didSet {
             guard oldValue != searchQuery else { return }
@@ -66,6 +71,8 @@ public final class FDroidCatalogStore {
     private let searchDebounceInterval: Duration
     private var catalogSearchTask: Task<Void, Never>?
     private var versionsReloadTask: Task<Void, Never>?
+    private var persistedRepos: [StoredFDroidRepo] = []
+    private var pendingRepoEdits = PendingEdits<RepoEdit>()
 
     public init(
         container: AppContainer,
@@ -94,22 +101,25 @@ public final class FDroidCatalogStore {
         reposState.beginLoading()
         catalogState.beginLoading()
         do {
-            async let fetchedRepos = container.store.listFDroidReposAsync()
-            async let fetchedCategories = container.store.listCategoriesAsync(repoId: selectedRepoId)
-            async let fetchedApps = container.store.searchFDroidAppsAsync(
-                query: searchQuery,
-                repoId: selectedRepoId,
-                category: selectedCategory,
-                limit: 250
-            )
-            let loadedRepos = try await fetchedRepos
-            let loadedCategories = try await fetchedCategories
-            let loadedApps = try await fetchedApps
-            repos = loadedRepos
-            categories = loadedCategories
-            catalogApps = loadedApps
-            reposState.succeed(loadedRepos)
-            catalogState.succeed(loadedApps)
+            var revision: Int
+            repeat {
+                revision = container.mutations.revision
+                async let fetchedRepos = container.store.listFDroidRepos()
+                async let fetchedCategories = container.store.listCategories(repoId: selectedRepoId)
+                async let fetchedApps = container.store.searchFDroidApps(
+                    query: searchQuery,
+                    repoId: selectedRepoId,
+                    category: selectedCategory,
+                    limit: 250
+                )
+                let loaded = try await (repos: fetchedRepos, categories: fetchedCategories, apps: fetchedApps)
+                persistedRepos = loaded.repos
+                categories = loaded.categories
+                catalogApps = loaded.apps
+            } while revision != container.mutations.revision
+            publishRepos()
+            reposState.succeed(repos)
+            catalogState.succeed(catalogApps)
             await reloadSelectedVersions()
         } catch is CancellationError {
             return
@@ -132,7 +142,7 @@ public final class FDroidCatalogStore {
         let targetAppId = app.id
         versionsState.beginLoading()
         do {
-            let versions = try await container.store.versionsAsync(forPackage: app.packageName, repoId: app.repoId)
+            let versions = try await container.store.versions(forPackage: app.packageName, repoId: app.repoId)
             guard !Task.isCancelled, selectedAppId == targetAppId else { return }
             let context = deviceContextProvider?()
             let deviceProps = context?.properties
@@ -165,37 +175,80 @@ public final class FDroidCatalogStore {
         }
     }
 
-    public func toggleRepo(id: String, enabled: Bool) {
-        guard var config = repos.first(where: { $0.id == id })?.config else { return }
-        config.enabled = enabled
-        do {
-            try container.store.upsertFDroidRepo(config)
-            Task { await onReposMutated?() }
-        } catch {
-            alerts.errorMessage = "Failed to update F-Droid repository: \(error.localizedDescription)"
+    /// Shows the change immediately, then persists it off the main actor and reverts it if the write fails.
+    @discardableResult
+    public func toggleRepo(id: String, enabled: Bool) -> Task<Void, Never> {
+        let store = container.store
+        return persist(.enabled(enabled), id: id, failureMessage: "Failed to update F-Droid repository") {
+            try await store.setFDroidRepoEnabled(enabled, id: id)
         }
     }
 
-    public func addRepo(name: String, url: String, fingerprint: String) throws {
+    public func addRepo(name: String, url: String, fingerprint: String) async throws {
         let config = try FDroidSyncService.buildConfig(
             name: name,
             url: url,
             fingerprint: fingerprint,
             priority: repos.count
         )
-        try container.store.upsertFDroidRepo(config)
+        let store = container.store
+        try await container.mutations.enqueue { try await store.upsertFDroidRepo(config) }.value
         Task { await onReposMutated?() }
     }
 
-    public func deleteRepo(id: String) {
-        do {
-            try container.store.deleteFDroidRepo(id: id)
-            if selectedRepoId == id {
-                selectedRepoId = nil
+    /// Hides the repository immediately, then deletes it off the main actor and restores it if the write fails.
+    @discardableResult
+    public func deleteRepo(id: String) -> Task<Void, Never> {
+        if selectedRepoId == id {
+            selectedRepoId = nil
+        }
+        let store = container.store
+        return persist(.deleted, id: id, failureMessage: "Failed to remove F-Droid repository") {
+            try await store.deleteFDroidRepo(id: id)
+        }
+    }
+
+    private func persist(
+        _ edit: RepoEdit,
+        id: String,
+        failureMessage: String,
+        write: @escaping @Sendable () async throws -> Void
+    ) -> Task<Void, Never> {
+        let token = pendingRepoEdits.begin(edit, for: id)
+        publishRepos()
+        let write = container.mutations.enqueue(write)
+        return Task {
+            let result = await write.result
+            pendingRepoEdits.finish(token, for: id)
+            switch result {
+            case .success:
+                persistedRepos = persistedRepos.compactMap { $0.id == id ? Self.applying(edit, to: $0) : $0 }
+                publishRepos()
+                await onReposMutated?()
+            case let .failure(error):
+                publishRepos()
+                alerts.errorMessage = "\(failureMessage): \(error.localizedDescription)"
             }
-            Task { await onReposMutated?() }
-        } catch {
-            alerts.errorMessage = "Failed to remove F-Droid repository: \(error.localizedDescription)"
+        }
+    }
+
+    private func publishRepos() {
+        let updated = persistedRepos.compactMap { repo in
+            pendingRepoEdits[repo.id].map { Self.applying($0, to: repo) } ?? repo
+        }
+        if updated != repos {
+            repos = updated
+        }
+    }
+
+    private static func applying(_ edit: RepoEdit, to repo: StoredFDroidRepo) -> StoredFDroidRepo? {
+        switch edit {
+        case .deleted:
+            return nil
+        case let .enabled(enabled):
+            var config = repo.config
+            config.enabled = enabled
+            return StoredFDroidRepo(config: config, lastTimestamp: repo.lastTimestamp, lastSyncedAt: repo.lastSyncedAt)
         }
     }
 
@@ -253,7 +306,7 @@ public final class FDroidCatalogStore {
 
             self.catalogState.beginLoading()
             do {
-                async let appsTask = self.container.store.searchFDroidAppsAsync(
+                async let appsTask = self.container.store.searchFDroidApps(
                     query: query,
                     repoId: repoId,
                     category: category,
@@ -261,7 +314,7 @@ public final class FDroidCatalogStore {
                 )
                 let fetchedApps = try await appsTask
                 let fetchedCategories: [String]? = reloadCategories
-                    ? try await self.container.store.listCategoriesAsync(repoId: repoId)
+                    ? try await self.container.store.listCategories(repoId: repoId)
                     : nil
 
                 guard !Task.isCancelled else { return }

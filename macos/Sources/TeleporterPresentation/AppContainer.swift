@@ -9,6 +9,7 @@ public struct AppContainer: Sendable {
     private static let logger = Logger(subsystem: "studio.teleporter.app", category: "AppContainer")
 
     public let store: CatalogStore
+    public let mutations = StoreMutationQueue()
     public let iconCache: IconCache
     public let screenshotCache: IconCache
     public let downloadManager: APKDownloadManager

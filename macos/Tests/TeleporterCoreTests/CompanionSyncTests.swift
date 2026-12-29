@@ -49,13 +49,13 @@ struct CompanionSyncTests {
         let store = CatalogStore(database: db)
 
         // Mac has F-Droid + GitHub App A (installed v2).
-        try store.upsertFDroidRepo(
+        try await store.upsertFDroidRepo(
             FDroidRepoConfig(
                 id: "fdroid-official", name: "F-Droid", url: "https://f-droid.org/repo",
                 fingerprintSha256: String(repeating: "1", count: 64)
             )
         )
-        try store.upsertGitReleaseApp(
+        try await store.upsertGitReleaseApp(
             GitReleaseAppConfig(
                 id: "gh-mac", provider: .github, displayName: "Mac App",
                 repoUrl: "https://github.com/o/mac", owner: "o", repo: "mac",
@@ -160,7 +160,7 @@ struct CompanionSyncTests {
         let syncResult = try await client.reconcileAndSync(serial: "PIXEL123", store: store)
         #expect(syncResult.mergedConfig.gitReleaseApps.map(\.id).sorted() == ["gh-mac", "gh-phone"])
         #expect(syncResult.mergedConfig.ignoredPackages == ["org.example.muted"])
-        #expect(try store.listGitReleaseApps().count == 2)
+        #expect(try await store.listGitReleaseApps().count == 2)
         #expect(captured.pushedArg != nil)
 
         // 4. Not-installed provider returns nil cleanly on ping
@@ -195,7 +195,7 @@ struct CompanionSyncTests {
     }
 
     @Test("CatalogStore tracks real configUpdatedAt and SyncTimestampParser handles fractional vs whole-second ISO-8601")
-    func configUpdatedAtAndTimestampComparison() throws {
+    func configUpdatedAtAndTimestampComparison() async throws {
         let db = try AppDatabase.inMemory()
         let store = CatalogStore(database: db)
 
@@ -206,14 +206,14 @@ struct CompanionSyncTests {
             fingerprintSha256: String(repeating: "1", count: 64)
         )
         // Seeding default does not fabricate a recent timestamp.
-        try store.seedFDroidRepoIfEmpty(official)
-        #expect(try store.exportSyncConfig().updatedAt == CatalogStore.epochTimestamp)
+        try await store.seedFDroidRepoIfEmpty(official)
+        #expect(try await store.exportSyncConfig().updatedAt == CatalogStore.epochTimestamp)
 
         // Real mutation records its exact timestamp and exportSyncConfig reuses it across calls.
         let t1 = Date(timeIntervalSince1970: 1_764_870_000.250)
-        try store.setIgnored(true, packageName: "org.example.app", updatedAt: t1)
-        let firstExport = try store.exportSyncConfig()
-        let secondExport = try store.exportSyncConfig()
+        try await store.setIgnored(true, packageName: "org.example.app", updatedAt: t1)
+        let firstExport = try await store.exportSyncConfig()
+        let secondExport = try await store.exportSyncConfig()
         #expect(firstExport.updatedAt == secondExport.updatedAt)
         #expect(SyncTimestampParser.parse(firstExport.updatedAt) == t1)
 
@@ -225,8 +225,8 @@ struct CompanionSyncTests {
 
         // Importing a config persists its exact updatedAt rather than Date().
         let imported = SyncConfig(updatedAt: "2026-12-04T19:05:00Z", fdroidRepos: [official])
-        try store.importSyncConfig(imported)
-        #expect(try store.exportSyncConfig().updatedAt == "2026-12-04T19:05:00Z")
+        try await store.importSyncConfig(imported)
+        #expect(try await store.exportSyncConfig().updatedAt == "2026-12-04T19:05:00Z")
     }
 
     @Test("3-way reconcileAndSync preserves deletions and un-ignores, resolves concurrent conflicts by timestamp, and skips no-op pushes")
@@ -260,10 +260,10 @@ struct CompanionSyncTests {
         }
 
         let initialTime = Date(timeIntervalSince1970: 1_764_870_000)
-        try store.upsertFDroidRepo(official, updatedAt: initialTime)
-        try store.upsertGitReleaseApp(appA, updatedAt: initialTime)
-        try store.upsertGitReleaseApp(appB, updatedAt: initialTime)
-        try store.setIgnored(true, packageName: "org.example.muted", updatedAt: initialTime)
+        try await store.upsertFDroidRepo(official, updatedAt: initialTime)
+        try await store.upsertGitReleaseApp(appA, updatedAt: initialTime)
+        try await store.upsertGitReleaseApp(appB, updatedAt: initialTime)
+        try await store.setIgnored(true, packageName: "org.example.muted", updatedAt: initialTime)
 
         let phone = MockPhoneState(config: SyncConfig(
             schemaVersion: 1,
@@ -319,11 +319,11 @@ struct CompanionSyncTests {
 
         // 3. Mac deletes gh-a, un-ignores org.example.muted, and disables fdroid-official while phone is untouched.
         let tEdit = initialTime.addingTimeInterval(30)
-        try store.deleteGitReleaseApp(id: "gh-a", updatedAt: tEdit)
-        try store.setIgnored(false, packageName: "org.example.muted", updatedAt: tEdit)
+        try await store.deleteGitReleaseApp(id: "gh-a", updatedAt: tEdit)
+        try await store.setIgnored(false, packageName: "org.example.muted", updatedAt: tEdit)
         var disabledOfficial = official
         disabledOfficial.enabled = false
-        try store.upsertFDroidRepo(disabledOfficial, updatedAt: tEdit)
+        try await store.upsertFDroidRepo(disabledOfficial, updatedAt: tEdit)
 
         let r3 = try await client.reconcileAndSync(serial: "PIXEL1", store: store, now: initialTime.addingTimeInterval(35))
         #expect(r3.didPushRemote)
@@ -332,14 +332,14 @@ struct CompanionSyncTests {
         #expect(phone.config.gitReleaseApps.map(\.id) == ["gh-b"])
         #expect(phone.config.ignoredPackages.isEmpty)
         #expect(phone.config.fdroidRepos.first?.enabled == false)
-        #expect(try store.listGitReleaseApps().map(\.id) == ["gh-b"])
+        #expect(try await store.listGitReleaseApps().map(\.id) == ["gh-b"])
 
         // 4. Disconnected changes on BOTH sides: phone deletes gh-b while Mac adds gh-c -> both apply cleanly!
         let appC = GitReleaseAppConfig(
             id: "gh-c", provider: .github, displayName: "App C",
             repoUrl: "https://github.com/o/c", owner: "o", repo: "c"
         )
-        try store.upsertGitReleaseApp(appC, updatedAt: initialTime.addingTimeInterval(50))
+        try await store.upsertGitReleaseApp(appC, updatedAt: initialTime.addingTimeInterval(50))
         phone.config.gitReleaseApps.removeAll { $0.id == "gh-b" }
         phone.config.updatedAt = SyncTimestampParser.format(initialTime.addingTimeInterval(60))
 
@@ -348,12 +348,12 @@ struct CompanionSyncTests {
         #expect(r4.didPushRemote)
         #expect(r4.conflicts.isEmpty)
         #expect(phone.config.gitReleaseApps.map(\.id) == ["gh-c"])
-        #expect(try store.listGitReleaseApps().map(\.id) == ["gh-c"])
+        #expect(try await store.listGitReleaseApps().map(\.id) == ["gh-c"])
 
         // 5. True concurrent conflict on the same repo (Mac sets regex A at t+70, phone sets regex B at t+80 -> phone wins).
         var macEditedC = appC
         macEditedC.assetFilterRegex = ".*-arm64\\.apk$"
-        try store.upsertGitReleaseApp(macEditedC, updatedAt: initialTime.addingTimeInterval(70))
+        try await store.upsertGitReleaseApp(macEditedC, updatedAt: initialTime.addingTimeInterval(70))
         var phoneEditedC = appC
         phoneEditedC.assetFilterRegex = ".*-foss\\.apk$"
         phone.config.gitReleaseApps = [phoneEditedC]
@@ -362,7 +362,7 @@ struct CompanionSyncTests {
         let r5 = try await client.reconcileAndSync(serial: "PIXEL1", store: store, now: initialTime.addingTimeInterval(85))
         #expect(r5.conflicts.count == 1)
         #expect(r5.conflicts[0] == SyncConflict(domain: "gitReleaseApps", key: "gh-c", winner: "remote"))
-        #expect(try store.gitReleaseApp(id: "gh-c")?.config.assetFilterRegex == ".*-foss\\.apk$")
+        #expect(try await store.gitReleaseApp(id: "gh-c")?.config.assetFilterRegex == ".*-foss\\.apk$")
     }
 
     @Test("CompanionSyncClient falls back to adb forward localabstract:teleporter_sync for >256KB payloads and always removes forwards")

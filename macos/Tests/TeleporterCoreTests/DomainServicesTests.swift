@@ -184,8 +184,8 @@ struct DomainServicesTests {
         let store = CatalogStore(database: db)
         let enabledRepo = FDroidRepoConfig(id: "enabled", name: "Enabled", url: "https://fixtures.teleporter.studio/repo", fingerprintSha256: fpText, enabled: true, priority: 0)
         let disabledRepo = FDroidRepoConfig(id: "disabled", name: "Disabled", url: "https://disabled.example/repo", fingerprintSha256: validFP, enabled: false, priority: 1)
-        try store.upsertFDroidRepo(enabledRepo)
-        try store.upsertFDroidRepo(disabledRepo)
+        try await store.upsertFDroidRepo(enabledRepo)
+        try await store.upsertFDroidRepo(disabledRepo)
 
         let transport = StubFDroidTransport(responses: [
             URL(string: "https://fixtures.teleporter.studio/repo/entry.jar")!: HTTPResponse(statusCode: 200, body: entryJar),
@@ -212,9 +212,9 @@ struct DomainServicesTests {
         let disabledApp = GitReleaseAppConfig(id: "gh-off", provider: .github, displayName: "Disabled App", repoUrl: "https://github.com/o/off", owner: "o", repo: "off", enabled: false)
 
         for cfg in [okApp, cachedApp, gitlabApp, failingApp, disabledApp] {
-            try store.upsertGitReleaseApp(cfg)
+            try await store.upsertGitReleaseApp(cfg)
         }
-        try store.updateGitReleaseCache(id: "gh-304", etag: "\"etag-304\"", releases: nil)
+        try await store.updateGitReleaseCache(id: "gh-304", etag: "\"etag-304\"", releases: nil)
 
         let rel = GitRelease(id: "10", tagName: "v2.0.0", name: "v2.0.0", body: "Notes", isDraft: false, isPrerelease: false, publishedAt: nil, htmlURL: nil, assets: [])
         let provider = StubGitRefreshProvider { _, repo, _, _, etag in
@@ -235,7 +235,7 @@ struct DomainServicesTests {
         #expect(try await service.refreshRepo(id: "gh-ok") == .updated(displayName: "OK App", releaseCount: 1, latestTag: "v2.0.0"))
         #expect(try await service.refreshRepo(id: "gh-304") == .notModified(displayName: "Cached App"))
 
-        let storedOK = try await store.gitReleaseAppAsync(id: "gh-ok")
+        let storedOK = try await store.gitReleaseApp(id: "gh-ok")
         #expect(storedOK?.etag == "\"etag-ok\"")
         #expect(storedOK?.latestRelease?.tagName == "v2.0.0")
 
@@ -263,7 +263,7 @@ struct DomainServicesTests {
         let db = try AppDatabase.inMemory()
         let store = CatalogStore(database: db)
         let engine = UpdateDiffEngine(catalogStore: store)
-        let report = try await engine.computeReportAsync(installedPackages: [:], deviceProperties: nil)
+        let report = try await engine.computeReport(installedPackages: [:], deviceProperties: nil)
         #expect(report == UpdateDiffReport())
     }
 }

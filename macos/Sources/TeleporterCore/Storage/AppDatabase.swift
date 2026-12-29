@@ -3,12 +3,24 @@ import GRDB
 
 /// GRDB-backed SQLite database for Teleporter Studio's F-Droid catalog (with FTS5 search),
 /// tracked Git release repos, pinned signing certs, and ignored packages.
+///
+/// This is the only type that touches the GRDB connection. It exposes async access only, so queries run on
+/// GRDB's own queues and callers (including the main actor) suspend instead of blocking behind a long write.
+/// Code outside `Storage/` goes through `CatalogStore`.
 public final class AppDatabase: Sendable {
-    public let writer: any DatabaseWriter
+    private let writer: any DatabaseWriter
 
-    public init(writer: any DatabaseWriter) throws {
+    private init(writer: any DatabaseWriter) throws {
         self.writer = writer
         try Self.migrator.migrate(writer)
+    }
+
+    func read<T: Sendable>(_ value: @escaping @Sendable (Database) throws -> T) async throws -> T {
+        try await writer.read(value)
+    }
+
+    func write<T: Sendable>(_ updates: @escaping @Sendable (Database) throws -> T) async throws -> T {
+        try await writer.write(updates)
     }
 
     /// Opens a WAL-mode SQLite database pool on disk, creating parent directories if needed.

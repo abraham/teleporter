@@ -193,7 +193,7 @@ public final class DeviceStore {
 
             // Verify Companion's package exists and, if a pinned Companion signer is stored locally,
             // that its signing certificate matches before trusting the ContentProvider.
-            let pinnedCompanionSigner = (try? await container.store.gitReleaseAppAsync(
+            let pinnedCompanionSigner = (try? await container.store.gitReleaseApp(
                 id: CompanionInstallerService.trackedAppId
             ))?.config.pinnedSignerSha256
             let companionTrusted: Bool = {
@@ -253,7 +253,7 @@ public final class DeviceStore {
             installedFDroidMatches = [:]
             return
         }
-        installedFDroidMatches = (try? await container.store.fdroidMatchesAsync(forPackages: packageNames)) ?? [:]
+        installedFDroidMatches = (try? await container.store.fdroidMatches(forPackages: packageNames)) ?? [:]
     }
 
     public func refreshCompanionAvailability() async {

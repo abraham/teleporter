@@ -9,7 +9,7 @@ struct AddFDroidRepoSheet: View {
     @LocalState private var name = ""
     @LocalState private var url = ""
     @LocalState private var fingerprint = ""
-    @LocalState private var errorText: String?
+    @LocalState private var saveState: AsyncLoadState<Void> = .initial
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -23,7 +23,7 @@ struct AddFDroidRepoSheet: View {
             }
             .formStyle(.grouped)
 
-            if let errorText {
+            if let errorText = saveState.errorMessage {
                 Text(errorText)
                     .font(.caption)
                     .foregroundStyle(.red)
@@ -31,22 +31,31 @@ struct AddFDroidRepoSheet: View {
 
             HStack {
                 Spacer()
+                if saveState.isLoading {
+                    ProgressView().controlSize(.small)
+                }
                 Button("Cancel") { dismiss() }
                     .keyboardShortcut(.cancelAction)
+                    .disabled(saveState.isLoading)
                 Button("Add Repository") {
-                    do {
-                        try fdroid.addRepo(name: name, url: url, fingerprint: fingerprint)
-                        dismiss()
-                    } catch {
-                        errorText = "\(error)"
+                    saveState.beginLoading()
+                    Task {
+                        do {
+                            try await fdroid.addRepo(name: name, url: url, fingerprint: fingerprint)
+                            saveState.succeed(())
+                            dismiss()
+                        } catch {
+                            saveState.fail("\(error)")
+                        }
                     }
                 }
                 .buttonStyle(.borderedProminent)
                 .keyboardShortcut(.defaultAction)
-                .disabled(url.trimmingCharacters(in: .whitespaces).isEmpty || fingerprint.trimmingCharacters(in: .whitespaces).isEmpty)
+                .disabled(saveState.isLoading || url.trimmingCharacters(in: .whitespaces).isEmpty || fingerprint.trimmingCharacters(in: .whitespaces).isEmpty)
             }
         }
         .padding(20)
         .frame(width: 500)
+        .interactiveDismissDisabled(saveState.isLoading)
     }
 }

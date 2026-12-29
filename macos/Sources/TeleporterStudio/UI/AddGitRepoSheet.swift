@@ -98,13 +98,19 @@ struct AddGitRepoSheet: View {
 
             HStack {
                 Spacer()
+                if viewModel.isSaving {
+                    ProgressView().controlSize(.small)
+                }
                 Button("Cancel") { dismiss() }
                     .keyboardShortcut(.cancelAction)
+                    .disabled(viewModel.isSaving)
 
                 Button("Add Repository") {
-                    if viewModel.save() != nil {
-                        state.selectedSection = .gitRepos
-                        dismiss()
+                    Task {
+                        if await viewModel.save() != nil {
+                            state.selectedSection = .gitRepos
+                            dismiss()
+                        }
                     }
                 }
                 .buttonStyle(.borderedProminent)
@@ -114,6 +120,7 @@ struct AddGitRepoSheet: View {
         }
         .padding(20)
         .frame(width: 560)
+        .interactiveDismissDisabled(viewModel.isSaving)
         .onChange(of: state.device.activeSupportedABIs) { _, newABIs in
             viewModel.updateSupportedABIs(newABIs)
         }

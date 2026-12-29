@@ -289,7 +289,7 @@ struct APKInstallerTests {
             owner: "teleporter-studio",
             repo: "fixture-app"
         )
-        try store.upsertGitReleaseApp(trackedConfig)
+        try await store.upsertGitReleaseApp(trackedConfig)
 
         let coordinator = APKInstallCoordinator(
             downloadManager: manager,
@@ -348,7 +348,7 @@ struct APKInstallerTests {
         )
         #expect(adbExec.commands.count == 1)
 
-        let pinnedApp = try #require(try store.gitReleaseApp(id: "gh-fixture"))
+        let pinnedApp = try await #require(try store.gitReleaseApp(id: "gh-fixture"))
         #expect(pinnedApp.config.pinnedPackageName == "studio.teleporter.fixtureapp")
         #expect(pinnedApp.config.pinnedSignerSha256 == signerA)
         #expect(pinnedApp.config.lastInstalledTag == "v1.0.0")
@@ -370,7 +370,7 @@ struct APKInstallerTests {
         )
         #expect(!counter.tofuPrompted)
         #expect(adbExec.commands.count == 2)
-        #expect(try store.gitReleaseApp(id: "gh-fixture")?.config.lastInstalledVersionCode == 2)
+        #expect(try await store.gitReleaseApp(id: "gh-fixture")?.config.lastInstalledVersionCode == 2)
 
         // 4. Compromised v3 signed with key B is blocked with .signerMismatch before ADB runs.
         let rel3 = GitRelease(id: "3", tagName: "v2.0.0", name: "v2.0.0", body: "", isDraft: false, isPrerelease: false, publishedAt: nil, htmlURL: nil, assets: [])
@@ -780,7 +780,7 @@ struct APKInstallerTests {
             repo: "r",
             pinnedSignerSha256: try #require(v1Info.primarySignerSha256)
         )
-        try store.upsertGitReleaseApp(appConfig)
+        try await store.upsertGitReleaseApp(appConfig)
 
         let relWithSibling = GitRelease(id: "12", tagName: "v1.0.0", name: "v1.0.0", body: "", isDraft: false, isPrerelease: false, publishedAt: nil, htmlURL: nil, assets: [noDigestAsset, siblingAsset])
         let failingCoordinator = APKInstallCoordinator(

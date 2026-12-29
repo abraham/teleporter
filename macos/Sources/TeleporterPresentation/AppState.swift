@@ -24,6 +24,7 @@ public final class AppState {
     public let installedApps: InstalledAppsStore
 
     private var initialLoadTask: Task<Void, Never>?
+    private var seedTask: Task<Void, Never>?
 
     public var iconCache: IconCache { container.iconCache }
     public var screenshotCache: IconCache { container.screenshotCache }
@@ -53,7 +54,7 @@ public final class AppState {
         self.installedApps = InstalledAppsStore()
 
         wireStoreCallbacks()
-        seedDefaultsIfNeeded()
+        seedTask = seedDefaultsIfNeeded()
         refreshTokenStatus()
 
         if let warning = container.databaseFallbackWarning {
@@ -76,7 +77,17 @@ public final class AppState {
         alerts.cancelAllPendingRequests()
     }
 
+    public var hasPendingWrites: Bool {
+        !container.mutations.isIdle
+    }
+
+    /// Waits for every user edit made so far to reach disk. Call before quitting.
+    public func finishPendingWrites() async {
+        await container.mutations.waitUntilIdle()
+    }
+
     public func reloadAllFromStore() async {
+        await seedTask?.value
         async let fdroidReload: Void = fdroid.reload()
         async let gitReload: Void = gitRepos.reload()
         async let ignoredReload: Void = updates.reloadIgnoredPackages()
@@ -134,7 +145,9 @@ public final class AppState {
     // MARK: - Batch Updates
 
     public func updateAllEligible() async {
-        await runBatchUpdates(updates.report.eligibleUpdates)
+        // The report lags behind an ignore that is still being saved.
+        let ignored = updates.ignoredPackages
+        await runBatchUpdates(updates.report.eligibleUpdates.filter { !ignored.contains($0.packageName) })
     }
 
     public func retryFailedBatchUpdates() async {
@@ -346,11 +359,14 @@ public final class AppState {
         }
     }
 
-    private func seedDefaultsIfNeeded() {
-        do {
-            try container.store.seedFDroidRepoIfEmpty(Self.officialFDroidRepo)
-        } catch {
-            alerts.errorMessage = "Failed to seed official F-Droid repo: \(error.localizedDescription)"
+    private func seedDefaultsIfNeeded() -> Task<Void, Never> {
+        let store = container.store
+        let repo = Self.officialFDroidRepo
+        let write = container.mutations.enqueue { try await store.seedFDroidRepoIfEmpty(repo) }
+        return Task { [alerts] in
+            if case let .failure(error) = await write.result {
+                alerts.errorMessage = "Failed to seed official F-Droid repo: \(error.localizedDescription)"
+            }
         }
     }
 }

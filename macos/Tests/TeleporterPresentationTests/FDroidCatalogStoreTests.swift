@@ -18,8 +18,8 @@ struct FDroidCatalogStoreTests {
         let repo2 = FDroidRepoConfig(id: "r2", name: "Secondary", url: "https://secondary.example/repo", fingerprintSha256: fp, enabled: true, priority: 1)
 
         let container = try PresentationTestFixtures.makeContainer(tempDir: tempDir)
-        try container.store.upsertFDroidRepo(repo1)
-        try container.store.upsertFDroidRepo(repo2)
+        try await container.store.upsertFDroidRepo(repo1)
+        try await container.store.upsertFDroidRepo(repo2)
 
         let vArm64 = FDroidPackageVersion(
             packageName: "org.example.calc", versionCode: 2, versionName: "2.0",
@@ -69,8 +69,8 @@ struct FDroidCatalogStoreTests {
                 ),
             ]
         )
-        try container.store.saveFDroidIndex(index1, for: "r1", rawIndexV2Data: nil)
-        try container.store.saveFDroidIndex(index2, for: "r2", rawIndexV2Data: nil)
+        try await container.store.saveFDroidIndex(index1, for: "r1", rawIndexV2Data: nil)
+        try await container.store.saveFDroidIndex(index2, for: "r2", rawIndexV2Data: nil)
 
         let alerts = InstallAlertsStore()
         let store = FDroidCatalogStore(container: container, alerts: alerts, searchDebounceInterval: .milliseconds(10))
@@ -130,7 +130,7 @@ struct FDroidCatalogStoreTests {
         #expect(store.selectedAppId == "r2::org.example.notes")
 
         // Repo add / toggle / delete mutations
-        try store.addRepo(name: "Custom", url: "https://custom.example/repo", fingerprint: fp)
+        try await store.addRepo(name: "Custom", url: "https://custom.example/repo", fingerprint: fp)
         await PresentationTestFixtures.waitUntil { store.repos.count == 3 }
         #expect(store.repos.count == 3)
         let customId = try #require(store.repos.first(where: { $0.config.name == "Custom" })?.id)
@@ -166,7 +166,7 @@ struct FDroidCatalogStoreTests {
             URL(string: "https://fixtures.teleporter.studio/repo/index-v2.json")!: HTTPResponse(statusCode: 200, body: indexV2),
         ])
         let container = try PresentationTestFixtures.makeContainer(tempDir: tempDir, fdroidTransport: transport)
-        try container.store.upsertFDroidRepo(
+        try await container.store.upsertFDroidRepo(
             FDroidRepoConfig(id: "fix", name: "Fixture", url: "https://fixtures.teleporter.studio/repo", fingerprintSha256: fpText)
         )
 
@@ -181,7 +181,7 @@ struct FDroidCatalogStoreTests {
         #expect(alerts.statusMessage == "F-Droid repositories are up to date.")
 
         // Missing repo produces error banner
-        try container.store.upsertFDroidRepo(
+        try await container.store.upsertFDroidRepo(
             FDroidRepoConfig(id: "broken", name: "Broken", url: "https://broken.example/repo", fingerprintSha256: fpText)
         )
         await store.syncRepos()

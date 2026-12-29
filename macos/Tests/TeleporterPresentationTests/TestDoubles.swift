@@ -169,6 +169,7 @@ enum PresentationTestFixtures {
 
     static func makeContainer(
         tempDir: URL,
+        database: AppDatabase? = nil,
         tokenStore: any TokenStore = MockTokenStore(),
         preferences: AppPreferences = AppPreferences(store: InMemoryPreferencesStore()),
         fdroidTransport: any HTTPTransport = MockPresentationHTTPTransport(responses: [:]),
@@ -179,7 +180,7 @@ enum PresentationTestFixtures {
         adbPath: String? = "/opt/homebrew/bin/adb",
         databaseFallbackWarning: String? = nil
     ) throws -> AppContainer {
-        let db = try AppDatabase.inMemory()
+        let db = try database ?? AppDatabase.inMemory()
         let store = CatalogStore(database: db)
         let iconCache = IconCache(cacheDirectory: tempDir.appendingPathComponent("icons", isDirectory: true), transport: fdroidTransport)
         let screenshotCache = IconCache(cacheDirectory: tempDir.appendingPathComponent("screenshots", isDirectory: true), transport: fdroidTransport)

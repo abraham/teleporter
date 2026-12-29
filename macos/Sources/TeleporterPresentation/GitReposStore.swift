@@ -43,7 +43,12 @@ public final class GitReposStore {
         let regex: String
     }
 
-    public var apps: [StoredGitReleaseApp] = []
+    private enum AppEdit {
+        case settings(assetFilterRegex: String?, includePrereleases: Bool)
+        case deleted
+    }
+
+    public private(set) var apps: [StoredGitReleaseApp] = []
     public private(set) var reposState: AsyncLoadState<[StoredGitReleaseApp]> = .initial
     public private(set) var releaseRefreshStateByAppId: [String: AsyncLoadState<GitRepoRefreshOutcome>] = [:]
     public var selectedAppId: String?
@@ -59,6 +64,8 @@ public final class GitReposStore {
     private let container: AppContainer
     private let alerts: InstallAlertsStore
     private var rankingCacheKeyByAppId: [String: RankingCacheKey] = [:]
+    private var persistedApps: [StoredGitReleaseApp] = []
+    private var pendingAppEdits = PendingEdits<AppEdit>()
 
     public init(container: AppContainer, alerts: InstallAlertsStore) {
         self.container = container
@@ -139,9 +146,13 @@ public final class GitReposStore {
     public func reload() async {
         reposState.beginLoading()
         do {
-            let loaded = try await container.store.listGitReleaseAppsAsync()
-            apps = loaded
-            reposState.succeed(loaded)
+            var revision: Int
+            repeat {
+                revision = container.mutations.revision
+                persistedApps = try await container.store.listGitReleaseApps()
+            } while revision != container.mutations.revision
+            publishApps()
+            reposState.succeed(apps)
         } catch is CancellationError {
             return
         } catch {
@@ -173,7 +184,7 @@ public final class GitReposStore {
         assetFilterRegex: String,
         includePrereleases: Bool,
         expectedCertFingerprint: String
-    ) throws -> GitReleaseAppConfig {
+    ) async throws -> GitReleaseAppConfig {
         let config = try container.gitOnboardingService.buildConfig(
             from: preview,
             displayName: displayName,
@@ -181,11 +192,14 @@ public final class GitReposStore {
             includePrereleases: includePrereleases,
             expectedCertFingerprint: expectedCertFingerprint
         )
-        try container.store.upsertGitReleaseApp(config)
         let seededReleases = preview.recentReleases.isEmpty
             ? preview.latestRelease.map { [$0] }
             : preview.recentReleases
-        try container.store.updateGitReleaseCache(id: config.id, etag: preview.etag, releases: seededReleases)
+        let store = container.store
+        try await container.mutations.enqueue {
+            try await store.upsertGitReleaseApp(config)
+            try await store.updateGitReleaseCache(id: config.id, etag: preview.etag, releases: seededReleases)
+        }.value
         if let selectedAssetId {
             selectedAssetIdByApp[config.id] = selectedAssetId
         }
@@ -199,31 +213,94 @@ public final class GitReposStore {
         return config
     }
 
-    public func deleteRepo(id: String) {
-        do {
-            try container.store.deleteGitReleaseApp(id: id)
-            if selectedAppId == id {
-                selectedAppId = nil
-            }
-            rankedAssetsByAppId.removeValue(forKey: id)
-            rankingCacheKeyByAppId.removeValue(forKey: id)
-            releaseRefreshStateByAppId.removeValue(forKey: id)
-            Task { await onReposMutated?() }
-        } catch {
-            alerts.errorMessage = "Failed to delete repository: \(error.localizedDescription)"
+    /// Hides the repository immediately, then deletes it off the main actor and restores it if the write fails.
+    @discardableResult
+    public func deleteRepo(id: String) -> Task<Void, Never> {
+        let store = container.store
+        return persist(.deleted, id: id, failureMessage: "Failed to delete repository") {
+            try await store.deleteGitReleaseApp(id: id)
         }
     }
 
-    public func updateSettings(id: String, assetFilterRegex: String?, includePrereleases: Bool) {
-        guard var existing = apps.first(where: { $0.id == id })?.config else { return }
+    /// Shows the change immediately, then persists it off the main actor and reverts it if the write fails.
+    @discardableResult
+    public func updateSettings(id: String, assetFilterRegex: String?, includePrereleases: Bool) -> Task<Void, Never> {
         let trimmed = assetFilterRegex?.trimmingCharacters(in: .whitespacesAndNewlines)
-        existing.assetFilterRegex = (trimmed?.isEmpty == false) ? trimmed : nil
-        existing.includePrereleases = includePrereleases
-        do {
-            try container.store.upsertGitReleaseApp(existing)
-            Task { await onReposMutated?() }
-        } catch {
-            alerts.errorMessage = "Failed to update repo settings: \(error.localizedDescription)"
+        let regex = (trimmed?.isEmpty == false) ? trimmed : nil
+        let store = container.store
+        return persist(
+            .settings(assetFilterRegex: regex, includePrereleases: includePrereleases),
+            id: id,
+            failureMessage: "Failed to update repo settings"
+        ) {
+            try await store.updateGitReleaseSettings(
+                id: id,
+                assetFilterRegex: regex,
+                includePrereleases: includePrereleases
+            )
+        }
+    }
+
+    private func persist(
+        _ edit: AppEdit,
+        id: String,
+        failureMessage: String,
+        write: @escaping @Sendable () async throws -> Void
+    ) -> Task<Void, Never> {
+        let token = pendingAppEdits.begin(edit, for: id)
+        publishApps()
+        let write = container.mutations.enqueue(write)
+        return Task {
+            let result = await write.result
+            pendingAppEdits.finish(token, for: id)
+            switch result {
+            case .success:
+                persistedApps = persistedApps.compactMap { $0.id == id ? Self.applying(edit, to: $0) : $0 }
+                publishApps()
+                if case .deleted = edit {
+                    forgetDeletedApp(id: id)
+                }
+                await onReposMutated?()
+            case let .failure(error):
+                publishApps()
+                alerts.errorMessage = "\(failureMessage): \(error.localizedDescription)"
+            }
+        }
+    }
+
+    private func publishApps() {
+        let updated = persistedApps.compactMap { app in
+            pendingAppEdits[app.id].map { Self.applying($0, to: app) } ?? app
+        }
+        if updated != apps {
+            apps = updated
+        }
+    }
+
+    private func forgetDeletedApp(id: String) {
+        if selectedAppId == id {
+            selectedAppId = nil
+        }
+        rankedAssetsByAppId.removeValue(forKey: id)
+        rankingCacheKeyByAppId.removeValue(forKey: id)
+        releaseRefreshStateByAppId.removeValue(forKey: id)
+    }
+
+    private static func applying(_ edit: AppEdit, to app: StoredGitReleaseApp) -> StoredGitReleaseApp? {
+        switch edit {
+        case .deleted:
+            return nil
+        case let .settings(assetFilterRegex, includePrereleases):
+            var config = app.config
+            config.assetFilterRegex = assetFilterRegex
+            config.includePrereleases = includePrereleases
+            return StoredGitReleaseApp(
+                config: config,
+                etag: app.etag,
+                latestRelease: app.latestRelease,
+                recentReleases: app.recentReleases,
+                lastCheckedAt: app.lastCheckedAt
+            )
         }
     }
 

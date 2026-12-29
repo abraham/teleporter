@@ -49,7 +49,11 @@ let package = Package(
         ),
         .testTarget(
             name: "TeleporterPresentationTests",
-            dependencies: ["TeleporterPresentation", "TeleporterCore"],
+            dependencies: [
+                "TeleporterPresentation",
+                "TeleporterCore",
+                .product(name: "GRDB", package: "GRDB.swift"),
+            ],
             path: "Tests/TeleporterPresentationTests"
         ),
     ]

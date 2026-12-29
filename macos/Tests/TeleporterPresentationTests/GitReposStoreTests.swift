@@ -68,7 +68,7 @@ struct GitReposStoreTests {
         #expect(preview.latestRelease?.tagName == "v1.0.0")
         #expect(preview.recommendedAsset?.id == "a1")
 
-        let cfg = try store.commitRepo(
+        let cfg = try await store.commitRepo(
             from: preview,
             displayName: "Sample App",
             selectedAssetId: "a1",
@@ -131,7 +131,7 @@ struct GitReposStoreTests {
             owner: "o",
             repo: "r"
         )
-        try container.store.upsertGitReleaseApp(gitlab)
+        try await container.store.upsertGitReleaseApp(gitlab)
         await store.reload()
         await store.refreshRepo(id: "gl-unsupported")
         #expect(alerts.statusMessage == "Only github.com repositories are supported in v1.")

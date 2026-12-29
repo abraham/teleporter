@@ -26,14 +26,14 @@ struct UpdatesStoreAndAppStateTests {
             adbExecutor: adbExec
         )
         let repo = FDroidRepoConfig(id: "fd", name: "F-Droid", url: "https://fixtures.teleporter.studio/repo", fingerprintSha256: signerA)
-        try container.store.upsertFDroidRepo(repo)
+        try await container.store.upsertFDroidRepo(repo)
         let v2 = FDroidPackageVersion(
             packageName: "studio.teleporter.fixtureapp", versionCode: 2, versionName: "1.1.0",
             apkPath: "/v2.apk", sha256: v2Info.fileSha256, size: v2Info.fileSize,
             minSdkVersion: 29, targetSdkVersion: 36, maxSdkVersion: nil,
             signerSha256s: [signerA], nativeCode: [], added: nil, whatsNew: "Bug fixes"
         )
-        try container.store.saveFDroidIndex(
+        try await container.store.saveFDroidIndex(
             FDroidRepositoryIndex(
                 format: .v2,
                 name: "F-Droid",
@@ -73,13 +73,13 @@ struct UpdatesStoreAndAppStateTests {
         #expect(updatesStore.selectedUpdate == available)
 
         // 2. Ignoring removes it from eligible updates, resuming restores it
-        updatesStore.ignoreUpdates(for: "studio.teleporter.fixtureapp")
+        await updatesStore.ignoreUpdates(for: "studio.teleporter.fixtureapp").value
         await updatesStore.reloadIgnoredPackages()
         #expect(updatesStore.ignoredPackages.contains("studio.teleporter.fixtureapp"))
         await updatesStore.recomputeReport(installedPackages: installed, deviceProperties: nil)
         #expect(updatesStore.report.eligibleUpdates.isEmpty)
 
-        updatesStore.setIgnored(false, for: "studio.teleporter.fixtureapp")
+        await updatesStore.setIgnored(false, for: "studio.teleporter.fixtureapp").value
         await updatesStore.recomputeReport(installedPackages: installed, deviceProperties: nil)
         #expect(updatesStore.report.eligibleUpdates.count == 1)
 
@@ -223,7 +223,7 @@ struct UpdatesStoreAndAppStateTests {
             id: "gh-test", provider: .github, displayName: "Git Fixture",
             repoUrl: "https://github.com/o/r", owner: "o", repo: "r"
         )
-        try container.store.upsertGitReleaseApp(gitCfg)
+        try await container.store.upsertGitReleaseApp(gitCfg)
         await state.reloadAllFromStore()
         let storedGit = try #require(state.gitRepos.apps.first(where: { $0.id == "gh-test" }))
         let rel = GitRelease(id: "1", tagName: "v1.0.0", name: "v1.0.0", body: "", isDraft: false, isPrerelease: false, publishedAt: nil, htmlURL: nil, assets: [])
@@ -259,7 +259,7 @@ struct UpdatesStoreAndAppStateTests {
             id: "gh-reject", provider: .github, displayName: "Reject Me",
             repoUrl: "https://github.com/o/reject", owner: "o", repo: "reject"
         )
-        try container.store.upsertGitReleaseApp(unpinnedCfg)
+        try await container.store.upsertGitReleaseApp(unpinnedCfg)
         await state.reloadAllFromStore()
         let storedReject = try #require(state.gitRepos.apps.first(where: { $0.id == "gh-reject" }))
         let rejectTask = Task {

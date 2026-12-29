@@ -428,7 +428,7 @@ struct EndToEndIntegrationTests {
             url: "\(server.baseURL.absoluteString)/fdroid/repo",
             fingerprintSha256: manifest.repoCertSha256
         )
-        try store.upsertFDroidRepo(fdroidRepo)
+        try await store.upsertFDroidRepo(fdroidRepo)
         let fdroidSync = try await FDroidRepoClient(
             transport: URLSessionHTTPTransport(allowInsecureLoopback: true),
             allowInsecureLoopback: true
@@ -437,10 +437,10 @@ struct EndToEndIntegrationTests {
             Issue.record("Expected F-Droid index update from local server")
             return
         }
-        try store.saveFDroidIndex(fdroidIndex, for: fdroidRepo.id, rawIndexV2Data: rawV2)
+        try await store.saveFDroidIndex(fdroidIndex, for: fdroidRepo.id, rawIndexV2Data: rawV2)
 
         let v1FDroid = try #require(
-            try store.versions(forPackage: manifest.packageName, repoId: fdroidRepo.id)
+            try await store.versions(forPackage: manifest.packageName, repoId: fdroidRepo.id)
                 .first(where: { $0.versionCode == 1 })
         )
         _ = try await coordinator.installFDroidVersion(
@@ -489,8 +489,8 @@ struct EndToEndIntegrationTests {
             owner: "teleporter-studio",
             repo: "fixture-app"
         )
-        try store.upsertGitReleaseApp(ghAppConfig)
-        try store.updateGitReleaseCache(id: ghAppConfig.id, etag: etag1, releases: [relV1])
+        try await store.upsertGitReleaseApp(ghAppConfig)
+        try await store.updateGitReleaseCache(id: ghAppConfig.id, etag: etag1, releases: [relV1])
 
         // Install GitHub v1.0.0 (already installed via F-Droid with same signer A -> auto-verified & pinned!).
         _ = try await coordinator.installGitReleaseAsset(
@@ -528,9 +528,9 @@ struct EndToEndIntegrationTests {
             Issue.record("Expected v1.1.0 release after ETag change")
             return
         }
-        try store.updateGitReleaseCache(id: ghAppConfig.id, etag: etag2, releases: v2Releases)
+        try await store.updateGitReleaseCache(id: ghAppConfig.id, etag: etag2, releases: v2Releases)
 
-        let diffBeforeUpdate = try UpdateDiffEngine(catalogStore: store).computeReport(
+        let diffBeforeUpdate = try await UpdateDiffEngine(catalogStore: store).computeReport(
             installedPackages: adbExec.snapshotInstalled(),
             deviceProperties: pixel17
         )
@@ -571,9 +571,9 @@ struct EndToEndIntegrationTests {
             Issue.record("Expected v2.0.0 release")
             return
         }
-        try store.updateGitReleaseCache(id: ghAppConfig.id, etag: etag3, releases: v3Releases)
+        try await store.updateGitReleaseCache(id: ghAppConfig.id, etag: etag3, releases: v3Releases)
 
-        let diffCompromised = try UpdateDiffEngine(catalogStore: store).computeReport(
+        let diffCompromised = try await UpdateDiffEngine(catalogStore: store).computeReport(
             installedPackages: adbExec.snapshotInstalled(),
             deviceProperties: pixel17
         )

@@ -29,7 +29,7 @@ struct CatalogStoreTests {
     }
 
     @Test("CatalogStore persists F-Droid index, supports FTS5 prefix/ranked search, filters, and cascading delete")
-    func fdroidCatalogAndFTS5Search() throws {
+    func fdroidCatalogAndFTS5Search() async throws {
         let db = try AppDatabase.inMemory()
         let store = CatalogStore(database: db)
 
@@ -39,7 +39,7 @@ struct CatalogStoreTests {
             url: "https://f-droid.org/repo",
             fingerprintSha256: String(repeating: "A", count: 64)
         )
-        try store.upsertFDroidRepo(repo)
+        try await store.upsertFDroidRepo(repo)
 
         let calcApp = FDroidApp(
             packageName: "com.darkempire78.opencalculator",
@@ -94,39 +94,39 @@ struct CatalogStoreTests {
             ]
         )
         let rawBlob = Data(#"{"repo":{"timestamp":1700086400000}}"#.utf8)
-        try store.saveFDroidIndex(index, for: repo.id, rawIndexV2Data: rawBlob)
+        try await store.saveFDroidIndex(index, for: repo.id, rawIndexV2Data: rawBlob)
 
         // Verify sync state persisted
-        let syncState = try #require(try store.fdroidSyncState(for: repo.id))
+        let syncState = try await #require(try store.fdroidSyncState(for: repo.id))
         #expect(syncState.timestamp == 1_700_086_400_000)
         #expect(syncState.rawIndexV2Data == rawBlob)
 
         // FTS5 prefix search ranks "OpenCalc" (summary/name match) ahead of "Quick Notes" (description-only match).
-        let calcMatches = try store.searchFDroidApps(query: "calculat")
+        let calcMatches = try await store.searchFDroidApps(query: "calculat")
         #expect(calcMatches.count == 2)
         #expect(calcMatches[0].packageName == "com.darkempire78.opencalculator")
         #expect(calcMatches[0].iconPath == "/icons-640/opencalc.png")
 
         // Punctuation/special characters in user query do not break FTS5 syntax.
-        let punctuated = try store.searchFDroidApps(query: #"open-source: "calculator" (android)!"#)
+        let punctuated = try await store.searchFDroidApps(query: #"open-source: "calculator" (android)!"#)
         #expect(punctuated.first?.packageName == "com.darkempire78.opencalculator")
-        let punctuationOnly = try store.searchFDroidApps(query: #"--- ::: """ ()"#)
+        let punctuationOnly = try await store.searchFDroidApps(query: #"--- ::: """ ()"#)
         #expect(punctuationOnly.count == 2)
 
         // Category filter + category listing.
-        #expect(try store.listCategories() == ["Science", "Utilities", "Writing"])
-        let writingOnly = try store.searchFDroidApps(query: "", category: "Writing")
+        #expect(try await store.listCategories() == ["Science", "Utilities", "Writing"])
+        let writingOnly = try await store.searchFDroidApps(query: "", category: "Writing")
         #expect(writingOnly.map(\.packageName) == ["org.example.notes"])
 
         // Version lookup.
-        let versions = try store.versions(forPackage: "com.darkempire78.opencalculator")
+        let versions = try await store.versions(forPackage: "com.darkempire78.opencalculator")
         #expect(versions.count == 1)
         #expect(versions[0].versionCode == 53)
         #expect(versions[0].permissions == ["android.permission.VIBRATE"])
         #expect(calcMatches[0].screenshots == ["/com.darkempire78.opencalculator/en-US/phoneScreenshots/1.png"])
 
         // Batch F-Droid match lookup for installed packages returns repo metadata and signers.
-        let matches = try store.fdroidMatches(forPackages: ["com.darkempire78.opencalculator", "org.unknown.pkg"])
+        let matches = try await store.fdroidMatches(forPackages: ["com.darkempire78.opencalculator", "org.unknown.pkg"])
         #expect(matches.count == 1)
         let calcMatch = try #require(matches["com.darkempire78.opencalculator"])
         #expect(calcMatch.repo.id == "fdroid-official")
@@ -136,26 +136,26 @@ struct CatalogStoreTests {
         // Disabling repo hides it from search without deleting cached data.
         var disabled = repo
         disabled.enabled = false
-        try store.upsertFDroidRepo(disabled)
-        #expect(try store.searchFDroidApps(query: "OpenCalc").isEmpty)
+        try await store.upsertFDroidRepo(disabled)
+        #expect(try await store.searchFDroidApps(query: "OpenCalc").isEmpty)
 
         // Re-enable then delete repo -> cascades to apps, versions, and FTS5 index.
-        try store.upsertFDroidRepo(repo)
-        #expect(try store.searchFDroidApps(query: "OpenCalc").count == 1)
-        try store.deleteFDroidRepo(id: repo.id)
-        #expect(try store.searchFDroidApps(query: "OpenCalc").isEmpty)
-        #expect(try store.versions(forPackage: "com.darkempire78.opencalculator").isEmpty)
+        try await store.upsertFDroidRepo(repo)
+        #expect(try await store.searchFDroidApps(query: "OpenCalc").count == 1)
+        try await store.deleteFDroidRepo(id: repo.id)
+        #expect(try await store.searchFDroidApps(query: "OpenCalc").isEmpty)
+        #expect(try await store.versions(forPackage: "com.darkempire78.opencalculator").isEmpty)
     }
 
     @Test("CatalogStore persists Git release cache, TOFU pins, and SyncConfig round-trip without losing caches")
-    func gitReleaseStoreAndSyncConfigRoundTrip() throws {
+    func gitReleaseStoreAndSyncConfigRoundTrip() async throws {
         let db = try AppDatabase.inMemory()
         let store = CatalogStore(database: db)
 
         let sampleURL = Self.fixturesDir.appendingPathComponent("sync-config.sample.json")
         let sampleConfig = try JSONDecoder().decode(SyncConfig.self, from: Data(contentsOf: sampleURL))
 
-        try store.importSyncConfig(sampleConfig)
+        try await store.importSyncConfig(sampleConfig)
 
         // Attach local caches (ETag + latest release on Git app, timestamp on F-Droid repo).
         let asset = GitReleaseAsset(
@@ -187,8 +187,8 @@ struct CatalogStoreTests {
             htmlURL: URL(string: "https://github.com/teleporter-studio/fixture-app/releases/tag/v1.0.0"),
             assets: [asset]
         )
-        try store.updateGitReleaseCache(id: "gh-fixture-app", etag: "\"etag-1\"", releases: [release, olderRelease])
-        try store.updateGitInstallPin(
+        try await store.updateGitReleaseCache(id: "gh-fixture-app", etag: "\"etag-1\"", releases: [release, olderRelease])
+        try await store.updateGitInstallPin(
             id: "gh-fixture-app",
             packageName: "studio.teleporter.fixtureapp",
             signerSha256: String(repeating: "d", count: 64),
@@ -197,7 +197,7 @@ struct CatalogStoreTests {
             versionCode: 2
         )
 
-        let storedGit = try #require(try store.gitReleaseApp(id: "gh-fixture-app"))
+        let storedGit = try await #require(try store.gitReleaseApp(id: "gh-fixture-app"))
         #expect(storedGit.etag == "\"etag-1\"")
         #expect(storedGit.latestRelease?.tagName == "v1.1.0-beta.1")
         #expect(storedGit.latestRelease?.isPrerelease == true)
@@ -207,41 +207,63 @@ struct CatalogStoreTests {
         #expect(storedGit.config.pinnedSignerSha256 == String(repeating: "D", count: 64))
 
         // 304 touch preserves cached releases while updating checked timestamp & ETag.
-        try store.updateGitReleaseCache(id: "gh-fixture-app", etag: "\"etag-2\"", release: nil)
-        let after304 = try #require(try store.gitReleaseApp(id: "gh-fixture-app"))
+        try await store.updateGitReleaseCache(id: "gh-fixture-app", etag: "\"etag-2\"", release: nil)
+        let after304 = try await #require(try store.gitReleaseApp(id: "gh-fixture-app"))
         #expect(after304.etag == "\"etag-2\"")
         #expect(after304.latestRelease?.tagName == "v1.1.0-beta.1")
         #expect(after304.recentReleases.map(\.tagName) == ["v1.1.0-beta.1", "v1.0.0"])
 
         // Test setIgnored, pinSource, and importSyncConfig deletions.
-        try store.setIgnored(true, packageName: "org.example.mute")
-        try store.setIgnored(false, packageName: "com.example.ignored")
-        #expect(try store.listIgnoredPackages() == ["org.example.mute"])
+        try await store.setIgnored(true, packageName: "org.example.mute")
+        try await store.setIgnored(false, packageName: "com.example.ignored")
+        #expect(try await store.listIgnoredPackages() == ["org.example.mute"])
 
-        try store.pinSource("fdroid-official", forPackage: "org.example.pinned")
-        #expect(try store.listPinnedPackageSources()["org.example.pinned"] == "fdroid-official")
-        try store.pinSource(nil, forPackage: "org.example.pinned")
-        #expect(try store.listPinnedPackageSources()["org.example.pinned"] == nil)
+        try await store.pinSource("fdroid-official", forPackage: "org.example.pinned")
+        #expect(try await store.listPinnedPackageSources()["org.example.pinned"] == "fdroid-official")
+        try await store.pinSource(nil, forPackage: "org.example.pinned")
+        #expect(try await store.listPinnedPackageSources()["org.example.pinned"] == nil)
 
         // Export SyncConfig and re-import -> local ETag cache must be preserved for existing source ID.
-        let exported = try store.exportSyncConfig()
+        let exported = try await store.exportSyncConfig()
         #expect(exported.fdroidRepos.count == 1)
         #expect(exported.gitReleaseApps.count == 1)
         #expect(exported.gitReleaseApps[0].lastInstalledTag == "v1.1.0-beta.1")
 
-        try store.importSyncConfig(exported)
-        let afterReimport = try #require(try store.gitReleaseApp(id: "gh-fixture-app"))
+        try await store.importSyncConfig(exported)
+        let afterReimport = try await #require(try store.gitReleaseApp(id: "gh-fixture-app"))
         #expect(afterReimport.etag == "\"etag-2\"")
         #expect(afterReimport.latestRelease?.isPrerelease == true)
 
         // Importing an empty config removes old repos and tracked Git apps cleanly.
-        try store.importSyncConfig(SyncConfig(updatedAt: "2026-12-04T12:30:00Z"))
-        #expect(try store.listFDroidRepos().isEmpty)
-        #expect(try store.listGitReleaseApps().isEmpty)
+        try await store.importSyncConfig(SyncConfig(updatedAt: "2026-12-04T12:30:00Z"))
+        #expect(try await store.listFDroidRepos().isEmpty)
+        #expect(try await store.listGitReleaseApps().isEmpty)
+    }
+
+    @Test("Editing Git release settings preserves the persisted signer pin")
+    func gitReleaseSettingsPreserveInstallPin() async throws {
+        let store = CatalogStore(database: try AppDatabase.inMemory())
+        try await store.upsertGitReleaseApp(GitReleaseAppConfig(
+            id: "gh", provider: .github, displayName: "App",
+            repoUrl: "https://github.com/o/r", owner: "o", repo: "r"
+        ))
+        let signer = String(repeating: "A", count: 64)
+        try await store.updateGitInstallPin(
+            id: "gh", packageName: "org.example.app", signerSha256: signer,
+            tag: "v1", releaseId: "1", versionCode: 1
+        )
+
+        try await store.updateGitReleaseSettings(id: "gh", assetFilterRegex: "arm64", includePrereleases: true)
+
+        let config = try #require(try await store.gitReleaseApp(id: "gh")?.config)
+        #expect(config.assetFilterRegex == "arm64")
+        #expect(config.includePrereleases)
+        #expect(config.pinnedPackageName == "org.example.app")
+        #expect(config.pinnedSignerSha256 == signer)
     }
 
     @Test("AppDatabase.open(at:) creates WAL DatabasePool on disk and persists across reopen")
-    func diskWALDatabasePersistence() throws {
+    func diskWALDatabasePersistence() async throws {
         let dir = FileManager.default.temporaryDirectory
             .appendingPathComponent("teleporter-db-test-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: dir) }
@@ -250,7 +272,7 @@ struct CatalogStoreTests {
         do {
             let db = try AppDatabase.open(at: dbURL)
             let store = CatalogStore(database: db)
-            try store.upsertGitReleaseApp(
+            try await store.upsertGitReleaseApp(
                 GitReleaseAppConfig(
                     id: "gh-1",
                     provider: .github,
@@ -264,9 +286,9 @@ struct CatalogStoreTests {
 
         let reopened = try AppDatabase.open(at: dbURL)
         let store = CatalogStore(database: reopened)
-        #expect(try store.listGitReleaseApps().map(\.id) == ["gh-1"])
-        try store.deleteGitReleaseApp(id: "gh-1")
-        #expect(try store.listGitReleaseApps().isEmpty)
+        #expect(try await store.listGitReleaseApps().map(\.id) == ["gh-1"])
+        try await store.deleteGitReleaseApp(id: "gh-1")
+        #expect(try await store.listGitReleaseApps().isEmpty)
     }
 
     @Test("IconCache serves memory and disk cache hits, enforces max size, and prunes oldest files")
@@ -362,7 +384,7 @@ struct CatalogStoreTests {
             url: "https://f-droid.org/repo",
             fingerprintSha256: String(repeating: "A", count: 64)
         )
-        try store.upsertFDroidRepo(repo)
+        try await store.upsertFDroidRepo(repo)
         let index = FDroidRepositoryIndex(
             format: .v2,
             name: "Async Repo",
@@ -385,10 +407,10 @@ struct CatalogStoreTests {
                 )
             ]
         )
-        try await store.saveFDroidIndexAsync(index, for: repo.id, rawIndexV2Data: nil)
-        let found = try await store.searchFDroidAppsAsync(query: "Async")
+        try await store.saveFDroidIndex(index, for: repo.id, rawIndexV2Data: nil)
+        let found = try await store.searchFDroidApps(query: "Async")
         #expect(found.map(\.packageName) == ["org.example.async"])
-        let cats = try await store.listCategoriesAsync(repoId: repo.id)
+        let cats = try await store.listCategories(repoId: repo.id)
         #expect(cats == ["Internet"])
     }
 }

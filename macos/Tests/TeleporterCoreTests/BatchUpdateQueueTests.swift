@@ -144,9 +144,9 @@ struct BatchUpdateQueueTests {
             repoUrl: "https://github.com/o/missing", owner: "o", repo: "missing",
             pinnedPackageName: "studio.teleporter.fixtureapp", pinnedSignerSha256: signerA
         )
-        try store.upsertGitReleaseApp(gitOKCfg)
-        try store.upsertGitReleaseApp(gitBadCfg)
-        try store.upsertGitReleaseApp(gitMissingCfg)
+        try await store.upsertGitReleaseApp(gitOKCfg)
+        try await store.upsertGitReleaseApp(gitBadCfg)
+        try await store.upsertGitReleaseApp(gitMissingCfg)
 
         let relOK = GitRelease(id: "2", tagName: "v1.1.0", name: "v1.1.0", body: "", isDraft: false, isPrerelease: false, publishedAt: nil, htmlURL: nil, assets: [])
         let relBad = GitRelease(id: "3", tagName: "v2.0.0", name: "v2.0.0", body: "", isDraft: false, isPrerelease: false, publishedAt: nil, htmlURL: nil, assets: [])
@@ -202,8 +202,8 @@ struct BatchUpdateQueueTests {
         #expect(await adbExec.tracker.installCount == 2)
 
         // Verify SQLite pin updated for gh-ok, untouched for gh-bad.
-        #expect(try store.gitReleaseApp(id: "gh-ok")?.config.lastInstalledVersionCode == 2)
-        #expect(try store.gitReleaseApp(id: "gh-bad")?.config.lastInstalledVersionCode == nil)
+        #expect(try await store.gitReleaseApp(id: "gh-ok")?.config.lastInstalledVersionCode == 2)
+        #expect(try await store.gitReleaseApp(id: "gh-bad")?.config.lastInstalledVersionCode == nil)
 
         // Retry Failed: fix the flaky download URL and retry only summary.failedUpdates.
         let retryDownloader = BatchMockDownloader(dataByURL: [urlMissing: v2Data, urlGitCompromised: v3WrongData])

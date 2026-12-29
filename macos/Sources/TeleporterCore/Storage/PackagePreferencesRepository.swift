@@ -2,24 +2,22 @@ import Foundation
 import GRDB
 
 public protocol PackagePreferencesRepositoryProtocol: Sendable {
-    func setIgnored(_ ignored: Bool, packageName: String, updatedAt: Date) throws
-    func listIgnoredPackages() throws -> [String]
-    func listIgnoredPackagesAsync() async throws -> [String]
-    func pinSource(_ sourceId: String?, forPackage packageName: String, updatedAt: Date) throws
-    func listPinnedPackageSources() throws -> [String: String]
-    func listPinnedPackageSourcesAsync() async throws -> [String: String]
+    func setIgnored(_ ignored: Bool, packageName: String, updatedAt: Date) async throws
+    func listIgnoredPackages() async throws -> [String]
+    func pinSource(_ sourceId: String?, forPackage packageName: String, updatedAt: Date) async throws
+    func listPinnedPackageSources() async throws -> [String: String]
 }
 
 /// GRDB-backed repository for per-package update ignores and explicit source pins.
-public struct PackagePreferencesRepository: PackagePreferencesRepositoryProtocol {
+struct PackagePreferencesRepository: PackagePreferencesRepositoryProtocol {
     private let database: AppDatabase
 
-    public init(database: AppDatabase) {
+    init(database: AppDatabase) {
         self.database = database
     }
 
-    public func setIgnored(_ ignored: Bool, packageName: String, updatedAt: Date = Date()) throws {
-        try database.writer.write { db in
+    func setIgnored(_ ignored: Bool, packageName: String, updatedAt: Date = Date()) async throws {
+        try await database.write { db in
             if ignored {
                 try db.execute(
                     sql: "INSERT OR IGNORE INTO ignored_packages (package_name) VALUES (?)",
@@ -35,20 +33,14 @@ public struct PackagePreferencesRepository: PackagePreferencesRepositoryProtocol
         }
     }
 
-    public func listIgnoredPackages() throws -> [String] {
-        try database.writer.read { db in
+    func listIgnoredPackages() async throws -> [String] {
+        try await database.read { db in
             try String.fetchAll(db, sql: "SELECT package_name FROM ignored_packages ORDER BY package_name ASC")
         }
     }
 
-    public func listIgnoredPackagesAsync() async throws -> [String] {
-        try await database.writer.read { db in
-            try String.fetchAll(db, sql: "SELECT package_name FROM ignored_packages ORDER BY package_name ASC")
-        }
-    }
-
-    public func pinSource(_ sourceId: String?, forPackage packageName: String, updatedAt: Date = Date()) throws {
-        try database.writer.write { db in
+    func pinSource(_ sourceId: String?, forPackage packageName: String, updatedAt: Date = Date()) async throws {
+        try await database.write { db in
             if let sourceId {
                 try db.execute(
                     sql: """
@@ -68,14 +60,8 @@ public struct PackagePreferencesRepository: PackagePreferencesRepositoryProtocol
         }
     }
 
-    public func listPinnedPackageSources() throws -> [String: String] {
-        try database.writer.read { db in
-            try Self.fetchPinnedSources(in: db)
-        }
-    }
-
-    public func listPinnedPackageSourcesAsync() async throws -> [String: String] {
-        try await database.writer.read { db in
+    func listPinnedPackageSources() async throws -> [String: String] {
+        try await database.read { db in
             try Self.fetchPinnedSources(in: db)
         }
     }

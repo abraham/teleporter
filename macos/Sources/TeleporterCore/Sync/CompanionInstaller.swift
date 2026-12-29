@@ -127,7 +127,7 @@ public struct CompanionInstallerService: Sendable {
             return .upToDate(installed: installed, latestTag: nil)
         }
 
-        let existingCfg = try? catalogStore.gitReleaseApp(id: Self.trackedAppId)?.config
+        let existingCfg = try? await catalogStore.gitReleaseApp(id: Self.trackedAppId)?.config
         let isNewer: Bool = {
             if let lastId = existingCfg?.lastInstalledReleaseId, lastId == release.id {
                 return false
@@ -171,10 +171,10 @@ public struct CompanionInstallerService: Sendable {
             throw CompanionInstallError.noReleaseWithCompanionAPK
         }
 
-        let existingCfg = try? catalogStore.gitReleaseApp(id: Self.trackedAppId)?.config
+        let existingCfg = try? await catalogStore.gitReleaseApp(id: Self.trackedAppId)?.config
         let cfg = source.asGitReleaseAppConfig(existing: existingCfg)
-        try catalogStore.upsertGitReleaseApp(cfg)
-        try catalogStore.updateGitReleaseCache(id: cfg.id, etag: etag, release: release)
+        try await catalogStore.upsertGitReleaseApp(cfg)
+        try await catalogStore.updateGitReleaseCache(id: cfg.id, etag: etag, release: release)
 
         return try await installCoordinator.installGitReleaseAsset(
             app: cfg,
