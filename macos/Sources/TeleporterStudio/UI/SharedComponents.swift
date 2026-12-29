@@ -776,60 +776,72 @@ struct MarkdownNotesView: View {
         case paragraph(text: String)
     }
 
+    /// Laying out hundreds of blocks at once blocks the main thread for a noticeable time, so long notes build only
+    /// the visible ones. Short notes stay eager because lazy stacks scroll less cheaply and estimate their height.
+    private static let maxEagerBlocks = 50
+
     var body: some View {
         let blocks = Self.parseBlocks(from: markdown)
 
-        VStack(alignment: .leading, spacing: 6) {
-            ForEach(Array(blocks.enumerated()), id: \.offset) { _, block in
-                switch block {
-                case let .heading(level, text):
-                    inlineText(text)
-                        .font(headingFont(for: level))
-                        .padding(.top, level <= 2 ? 6 : 4)
-                case let .bullet(text):
-                    HStack(alignment: .firstTextBaseline, spacing: 6) {
-                        Text("•")
-                            .foregroundStyle(.secondary)
-                        inlineText(text)
-                            .font(.body)
-                    }
-                case let .ordered(number, text):
-                    HStack(alignment: .firstTextBaseline, spacing: 6) {
-                        Text("\(number).")
-                            .font(.body.monospacedDigit())
-                            .foregroundStyle(.secondary)
-                        inlineText(text)
-                            .font(.body)
-                    }
-                case let .blockquote(text):
-                    HStack(alignment: .top, spacing: 8) {
-                        RoundedRectangle(cornerRadius: 1.5)
-                            .fill(Color.secondary.opacity(0.4))
-                            .frame(width: 3)
-                        inlineText(text)
-                            .font(.callout)
-                            .foregroundStyle(.secondary)
-                    }
-                    .padding(.vertical, 2)
-                case let .codeBlock(code):
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        Text(code)
-                            .font(.caption.monospaced())
-                            .padding(8)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                    }
-                    .background(Color.secondary.opacity(0.10), in: RoundedRectangle(cornerRadius: 6))
-                case .divider:
-                    Divider()
-                        .padding(.vertical, 2)
-                case let .paragraph(text):
-                    inlineText(text)
-                        .font(.body)
-                }
+        Group {
+            if blocks.count > Self.maxEagerBlocks {
+                LazyVStack(alignment: .leading, spacing: 6) { rows(for: blocks) }
+            } else {
+                VStack(alignment: .leading, spacing: 6) { rows(for: blocks) }
             }
         }
         .textSelection(.enabled)
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func rows(for blocks: [Block]) -> some View {
+        ForEach(Array(blocks.enumerated()), id: \.offset) { _, block in
+            switch block {
+            case let .heading(level, text):
+                inlineText(text)
+                    .font(headingFont(for: level))
+                    .padding(.top, level <= 2 ? 6 : 4)
+            case let .bullet(text):
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    Text("•")
+                        .foregroundStyle(.secondary)
+                    inlineText(text)
+                        .font(.body)
+                }
+            case let .ordered(number, text):
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    Text("\(number).")
+                        .font(.body.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                    inlineText(text)
+                        .font(.body)
+                }
+            case let .blockquote(text):
+                HStack(alignment: .top, spacing: 8) {
+                    RoundedRectangle(cornerRadius: 1.5)
+                        .fill(Color.secondary.opacity(0.4))
+                        .frame(width: 3)
+                    inlineText(text)
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                }
+                .padding(.vertical, 2)
+            case let .codeBlock(code):
+                ScrollView(.horizontal, showsIndicators: false) {
+                    Text(code)
+                        .font(.caption.monospaced())
+                        .padding(8)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .background(Color.secondary.opacity(0.10), in: RoundedRectangle(cornerRadius: 6))
+            case .divider:
+                Divider()
+                    .padding(.vertical, 2)
+            case let .paragraph(text):
+                inlineText(text)
+                    .font(.body)
+            }
+        }
     }
 
     private func headingFont(for level: Int) -> Font {
