@@ -35,7 +35,7 @@ struct PackagePreferencesRepository: PackagePreferencesRepositoryProtocol {
 
     func listIgnoredPackages() async throws -> [String] {
         try await database.read { db in
-            try String.fetchAll(db, sql: "SELECT package_name FROM ignored_packages ORDER BY package_name ASC")
+            try Self.fetchIgnoredPackages(in: db)
         }
     }
 
@@ -66,7 +66,11 @@ struct PackagePreferencesRepository: PackagePreferencesRepositoryProtocol {
         }
     }
 
-    private static func fetchPinnedSources(in db: Database) throws -> [String: String] {
+    static func fetchIgnoredPackages(in db: Database) throws -> [String] {
+        try String.fetchAll(db, sql: "SELECT package_name FROM ignored_packages ORDER BY package_name ASC")
+    }
+
+    static func fetchPinnedSources(in db: Database) throws -> [String: String] {
         let rows = try Row.fetchAll(db, sql: "SELECT package_name, source_id FROM pinned_package_sources")
         var map: [String: String] = [:]
         for row in rows {

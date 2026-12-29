@@ -2,6 +2,7 @@ package studio.teleporter.companion.sync
 
 import java.net.URI
 import java.nio.charset.StandardCharsets
+import java.security.MessageDigest
 import java.time.Instant
 import java.util.Base64
 import kotlinx.serialization.encodeToString
@@ -28,6 +29,9 @@ object SyncProtocolCodec {
     const val METHOD_PUSH_CONFIG = "pushConfig"
     const val METHOD_GET_INSTALLED_PACKAGES = "getInstalledPackages"
     const val METHOD_START_SOCKET_SERVER = "startSocketServer"
+
+    const val EXTRA_EXPECTED_REVISION = "expectedRevision"
+    const val ERROR_CONFIG_CHANGED = "configChanged"
 
     private val PACKAGE_NAME_REGEX = Regex("^[a-zA-Z][a-zA-Z0-9_]*(\\.[a-zA-Z][a-zA-Z0-9_]*)+$")
     private val SHA256_HEX_REGEX = Regex("^[0-9A-Fa-f]{64}$")
@@ -68,6 +72,24 @@ object SyncProtocolCodec {
 
     fun encodeConfig(config: SyncConfig): String =
         encodeBase64Url(strictConfigJson.encodeToString(SyncConfig.serializer(), config))
+
+    /**
+     * Identifies the content of [config], ignoring `updatedAt` and collection order. Opaque to Teleporter Studio,
+     * which echoes it back in `pushConfig` so a push based on outdated settings can be rejected.
+     */
+    fun configRevision(config: SyncConfig): String {
+        val canonical = config.copy(
+            updatedAt = "",
+            fdroidRepos = config.fdroidRepos.sortedBy { it.id },
+            gitReleaseApps = config.gitReleaseApps.sortedBy { it.id },
+            ignoredPackages = config.ignoredPackages.sorted(),
+            pinnedPackageSources = config.pinnedPackageSources.toSortedMap(),
+        )
+        val json = strictConfigJson.encodeToString(SyncConfig.serializer(), canonical)
+        return MessageDigest.getInstance("SHA-256")
+            .digest(json.toByteArray(StandardCharsets.UTF_8))
+            .joinToString("") { "%02x".format(it) }
+    }
 
     fun decodeConfig(base64Url: String): SyncConfig {
         val rawJson = decodeBase64Url(base64Url)

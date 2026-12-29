@@ -37,6 +37,7 @@ class SyncRequestHandler(
                 SyncSocketResponse(
                     ok = true,
                     configBase64 = SyncProtocolCodec.encodeConfig(config),
+                    configRevision = SyncProtocolCodec.configRevision(config),
                 )
             } catch (e: CancellationException) {
                 throw e
@@ -52,15 +53,22 @@ class SyncRequestHandler(
             } else {
                 try {
                     val config = SyncProtocolCodec.decodeConfig(arg)
-                    repository.importSyncConfig(config)
-                    reconcileAndRefreshInstalledApps()
-                    refreshFDroidMatchedSources()
-                    refreshNotifications(repository.getAvailableUpdates())
-                    recordLastMacSync()
-                    SyncSocketResponse(
-                        ok = true,
-                        appliedUpdatedAt = config.updatedAt,
-                    )
+                    if (repository.importSyncConfig(config, request.expectedRevision)) {
+                        reconcileAndRefreshInstalledApps()
+                        refreshFDroidMatchedSources()
+                        refreshNotifications(repository.getAvailableUpdates())
+                        recordLastMacSync()
+                        SyncSocketResponse(
+                            ok = true,
+                            appliedUpdatedAt = config.updatedAt,
+                        )
+                    } else {
+                        SyncSocketResponse(
+                            ok = false,
+                            error = "Settings changed on the phone since the last pullConfig",
+                            errorCode = SyncProtocolCodec.ERROR_CONFIG_CHANGED,
+                        )
+                    }
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {

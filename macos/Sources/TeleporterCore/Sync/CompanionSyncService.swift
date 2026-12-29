@@ -44,65 +44,83 @@ public struct CompanionSyncService: Sendable {
         self.syncState = store
     }
 
+    /// How many times to pull and merge again when the phone's settings keep changing mid-sync.
+    private static let maxAttempts = 3
+
     /// Pulls Companion's config, performs a deletion-safe 3-way merge against local state
     /// and the device's last-synced baseline, persists changes locally, pushes when needed, and
-    /// updates the saved per-device sync baseline.
+    /// updates the saved per-device sync baseline. Starts over if the phone's settings change before the push lands.
     public func reconcileAndSync(
         serial: String,
         now: Date = Date()
     ) async throws -> SyncReconcileResult {
-        let base = try await syncState.lastSyncedConfig(forDeviceSerial: serial)
-        let local = try await syncState.exportSyncConfig(updatedAt: nil)
-        let remote = try await transport.pullConfig(serial: serial)
+        var attempt = 1
+        var didChangeLocal = false
+        var conflicts: [SyncConflict] = []
 
-        if local.hasSameContent(as: remote) {
-            let localDate = SyncTimestampParser.parse(local.updatedAt) ?? .distantPast
-            let remoteDate = SyncTimestampParser.parse(remote.updatedAt) ?? .distantPast
-            let canonicalTimestamp = (localDate >= remoteDate) ? local.updatedAt : remote.updatedAt
-            let syncedSnapshot = SyncConfig(
-                schemaVersion: 1,
-                updatedAt: canonicalTimestamp,
-                fdroidRepos: local.fdroidRepos,
-                gitReleaseApps: local.gitReleaseApps,
-                ignoredPackages: local.ignoredPackages,
-                pinnedPackageSources: local.pinnedPackageSources
-            )
-            try await syncState.saveLastSyncedConfig(syncedSnapshot, forDeviceSerial: serial)
+        while true {
+            let base = try await syncState.lastSyncedConfig(forDeviceSerial: serial)
+            let pulled = try await transport.pullConfig(serial: serial)
+            let remote = pulled.config
+
+            // Merge against the configuration as it is now, not as it was before the pull, so edits made
+            // while waiting on the phone are part of the merge instead of being overwritten by it.
+            let (local, mergeResult) = try await syncState.updateSyncConfig { local in
+                guard !local.hasSameContent(as: remote) else {
+                    return (config: nil, result: (local, SyncMergeResult?.none))
+                }
+                let mergeResult = SyncConfigReconciler.mergeDetailed(local: local, remote: remote, base: base, now: now)
+                return (config: mergeResult.merged, result: (local, mergeResult))
+            }
+
+            guard let mergeResult else {
+                let localDate = SyncTimestampParser.parse(local.updatedAt) ?? .distantPast
+                let remoteDate = SyncTimestampParser.parse(remote.updatedAt) ?? .distantPast
+                var syncedSnapshot = local
+                syncedSnapshot.updatedAt = (localDate >= remoteDate) ? local.updatedAt : remote.updatedAt
+                try await syncState.saveLastSyncedConfig(syncedSnapshot, forDeviceSerial: serial)
+                return SyncReconcileResult(
+                    mergedConfig: syncedSnapshot,
+                    appliedUpdatedAt: syncedSnapshot.updatedAt,
+                    didChangeLocal: didChangeLocal,
+                    didPushRemote: false,
+                    conflicts: conflicts
+                )
+            }
+
+            let merged = mergeResult.merged
+            didChangeLocal = didChangeLocal || !merged.hasSameContent(as: local)
+            conflicts += mergeResult.conflicts
+            let didPushRemote = !merged.hasSameContent(as: remote)
+
+            let appliedAt: String
+            if didPushRemote || remote.updatedAt != merged.updatedAt {
+                // Local settings now include everything in `remote`, so it is the common ancestor for the next merge
+                // if this push is rejected or never arrives.
+                try await syncState.saveLastSyncedConfig(remote, forDeviceSerial: serial)
+                do {
+                    appliedAt = try await transport.pushConfig(
+                        serial: serial,
+                        config: merged,
+                        expectedRevision: pulled.revision
+                    )
+                } catch CompanionSyncError.configChangedOnCompanion where attempt < Self.maxAttempts {
+                    attempt += 1
+                    continue
+                }
+            } else {
+                appliedAt = remote.updatedAt
+            }
+            try await syncState.saveLastSyncedConfig(merged, forDeviceSerial: serial)
+
             return SyncReconcileResult(
-                mergedConfig: syncedSnapshot,
-                appliedUpdatedAt: canonicalTimestamp,
-                didChangeLocal: false,
-                didPushRemote: false,
-                conflicts: []
+                mergedConfig: merged,
+                appliedUpdatedAt: appliedAt,
+                didChangeLocal: didChangeLocal,
+                didPushRemote: didPushRemote,
+                conflicts: conflicts
             )
         }
-
-        let mergeResult = SyncConfigReconciler.mergeDetailed(
-            local: local,
-            remote: remote,
-            base: base,
-            now: now
-        )
-        let merged = mergeResult.merged
-        let didChangeLocal = !merged.hasSameContent(as: local)
-        let didPushRemote = !merged.hasSameContent(as: remote)
-
-        try await syncState.importSyncConfig(merged)
-        let appliedAt: String
-        if didPushRemote || remote.updatedAt != merged.updatedAt {
-            appliedAt = try await transport.pushConfig(serial: serial, config: merged)
-        } else {
-            appliedAt = remote.updatedAt
-        }
-        try await syncState.saveLastSyncedConfig(merged, forDeviceSerial: serial)
-
-        return SyncReconcileResult(
-            mergedConfig: merged,
-            appliedUpdatedAt: appliedAt,
-            didChangeLocal: didChangeLocal,
-            didPushRemote: didPushRemote,
-            conflicts: mergeResult.conflicts
-        )
     }
 }
 

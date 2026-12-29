@@ -41,10 +41,16 @@ class SyncContentProvider : ContentProvider() {
         }
 
         val response = runBlocking {
-            container.syncRequestHandler.handle(SyncSocketRequest(method = method, arg = arg))
+            container.syncRequestHandler.handle(
+                SyncSocketRequest(
+                    method = method,
+                    arg = arg,
+                    expectedRevision = extras?.getString(SyncProtocolCodec.EXTRA_EXPECTED_REVISION),
+                ),
+            )
         }
         if (!response.ok) {
-            return errorBundle(response.error ?: "Sync request failed")
+            return errorBundle(response.error ?: "Sync request failed", response.errorCode)
         }
 
         return when (method) {
@@ -63,6 +69,7 @@ class SyncContentProvider : ContentProvider() {
                     Bundle().apply {
                         putBoolean("ok", true)
                         putString("configBase64", encoded)
+                        putString("configRevision", response.configRevision)
                     }
                 }
             }
@@ -142,8 +149,9 @@ class SyncContentProvider : ContentProvider() {
         }
     }
 
-    private fun errorBundle(message: String): Bundle = Bundle().apply {
+    private fun errorBundle(message: String, code: String? = null): Bundle = Bundle().apply {
         putBoolean("ok", false)
         putString("error", message)
+        if (code != null) putString("errorCode", code)
     }
 }

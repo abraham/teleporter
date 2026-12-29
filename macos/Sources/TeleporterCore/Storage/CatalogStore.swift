@@ -17,19 +17,10 @@ public struct CatalogStore:
     private let syncState: SyncStateRepository
 
     public init(database: AppDatabase, allowInsecureLoopback: Bool = false) {
-        let fdroidRepo = FDroidCatalogRepository(database: database)
-        let gitRepo = GitReleaseRepository(database: database)
-        let prefsRepo = PackagePreferencesRepository(database: database)
-        self.fdroid = fdroidRepo
-        self.gitReleases = gitRepo
-        self.packagePreferences = prefsRepo
-        self.syncState = SyncStateRepository(
-            database: database,
-            fdroid: fdroidRepo,
-            gitReleases: gitRepo,
-            packagePreferences: prefsRepo,
-            allowInsecureLoopback: allowInsecureLoopback
-        )
+        self.fdroid = FDroidCatalogRepository(database: database)
+        self.gitReleases = GitReleaseRepository(database: database)
+        self.packagePreferences = PackagePreferencesRepository(database: database)
+        self.syncState = SyncStateRepository(database: database, allowInsecureLoopback: allowInsecureLoopback)
     }
 
     // MARK: - F-Droid Catalog
@@ -205,7 +196,13 @@ public struct CatalogStore:
         try await syncState.exportSyncConfig(updatedAt: updatedAt)
     }
 
-    public func importSyncConfig(_ config: SyncConfig) async throws {
+    public func updateSyncConfig<Result: Sendable>(
+        _ update: @escaping @Sendable (SyncConfig) throws -> (config: SyncConfig?, result: Result)
+    ) async throws -> Result {
+        try await syncState.updateSyncConfig(update)
+    }
+
+    func importSyncConfig(_ config: SyncConfig) async throws {
         try await syncState.importSyncConfig(config)
     }
 }

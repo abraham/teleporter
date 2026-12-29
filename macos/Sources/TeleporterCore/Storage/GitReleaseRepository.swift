@@ -107,7 +107,7 @@ struct GitReleaseRepository: GitReleaseRepositoryProtocol {
 
     func listGitReleaseApps() async throws -> [StoredGitReleaseApp] {
         try await database.read { db in
-            try Self.fetchAll(in: db)
+            try Self.fetchGitReleaseApps(in: db)
         }
     }
 
@@ -267,7 +267,7 @@ struct GitReleaseRepository: GitReleaseRepositoryProtocol {
         }
     }
 
-    private static func fetchAll(in db: Database) throws -> [StoredGitReleaseApp] {
+    static func fetchGitReleaseApps(in db: Database) throws -> [StoredGitReleaseApp] {
         let rows = try Row.fetchAll(db, sql: "SELECT * FROM git_release_apps ORDER BY display_name ASC")
         return rows.map(Self.decodeStoredGitApp)
     }

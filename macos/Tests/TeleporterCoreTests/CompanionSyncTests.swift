@@ -365,6 +365,54 @@ struct CompanionSyncTests {
         #expect(try await store.gitReleaseApp(id: "gh-c")?.config.assetFilterRegex == ".*-foss\\.apk$")
     }
 
+    @Test("Companion's config revision is echoed on push, reports conflicts, and is never passed to adb when unsafe")
+    func configRevisionOverContentCall() async throws {
+        let config = SyncConfig(updatedAt: "2026-12-04T10:00:00Z")
+        let encoded = ADBContentBundleParser.base64UrlEncode(try JSONEncoder().encode(config))
+        func makeExecutor(revisionField: String) -> MockSyncADBExecutor {
+            MockSyncADBExecutor { args in
+                if args.suffix(3) == ["dumpsys", "package", "providers"] {
+                    return ADBProcessResult(exitCode: 0, stdout: """
+                        [studio.teleporter.companion.sync]:
+                          Provider{abc123 studio.teleporter.companion/.sync.SyncContentProvider}
+                        """)
+                }
+                if args.contains("pullConfig") {
+                    return ADBProcessResult(exitCode: 0, stdout: "Result: Bundle[{ok=true, configBase64=\(encoded)\(revisionField)}]\n")
+                }
+                if let extra = args.firstIndex(of: "--extra"), args[extra + 1] != "expectedRevision:s:abc123" {
+                    return ADBProcessResult(exitCode: 0, stdout: "Result: Bundle[{errorCode=configChanged, ok=false, error=changed}]\n")
+                }
+                return ADBProcessResult(exitCode: 0, stdout: "Result: Bundle[{ok=true, appliedUpdatedAt=t}]\n")
+            }
+        }
+
+        let exec = makeExecutor(revisionField: ", configRevision=abc123")
+        let client = CompanionSyncClient(executor: exec)
+        let pulled = try await client.pullConfig(serial: "P")
+        #expect(pulled.revision == "abc123")
+        _ = try await client.pushConfig(serial: "P", config: config, expectedRevision: pulled.revision)
+        #expect(exec.commands.last?.suffix(2) == ["--extra", "expectedRevision:s:abc123"])
+        await #expect(throws: CompanionSyncError.configChangedOnCompanion) {
+            _ = try await client.pushConfig(serial: "P", config: config, expectedRevision: "outdated")
+        }
+
+        // An older Companion reports no revision, so the push carries none.
+        let oldExec = makeExecutor(revisionField: "")
+        let oldClient = CompanionSyncClient(executor: oldExec)
+        let oldPull = try await oldClient.pullConfig(serial: "P")
+        #expect(oldPull.revision == nil)
+        _ = try await oldClient.pushConfig(serial: "P", config: config, expectedRevision: oldPull.revision)
+        #expect(oldExec.commands.last?.contains("--extra") == false)
+
+        for unsafe in ["a;reboot", "$(id)", "a b", String(repeating: "a", count: 129)] {
+            let hostile = CompanionSyncClient(executor: makeExecutor(revisionField: ", configRevision=\(unsafe)"))
+            await #expect(throws: CompanionSyncError.decodingFailed("Invalid configRevision")) {
+                _ = try await hostile.pullConfig(serial: "P")
+            }
+        }
+    }
+
     @Test("CompanionSyncClient falls back to adb forward localabstract:teleporter_sync for >256KB payloads and always removes forwards")
     func adbForwardSocketFallbackAndCleanup() async throws {
         // 1. Framing round-trip and validation
@@ -469,7 +517,7 @@ struct CompanionSyncTests {
             #expect(req.sessionToken == testSessionToken)
             switch req.method {
             case "pullConfig":
-                return SyncSocketResponse(ok: true, configBase64: largeConfigB64, sessionToken: testSessionToken)
+                return SyncSocketResponse(ok: true, configBase64: largeConfigB64, sessionToken: testSessionToken, configRevision: "rev-large")
             case "getInstalledPackages":
                 return SyncSocketResponse(ok: true, packagesBase64: largePkgsB64, sessionToken: testSessionToken)
             case "pushConfig":
@@ -477,6 +525,9 @@ struct CompanionSyncTests {
                     .flatMap(ADBContentBundleParser.base64UrlDecode)
                     .flatMap { try? JSONDecoder().decode(SyncConfig.self, from: $0) }
                 #expect(decoded == largeConfig)
+                guard req.expectedRevision == "rev-large" else {
+                    return SyncSocketResponse(ok: false, error: "changed", sessionToken: testSessionToken, errorCode: "configChanged")
+                }
                 return SyncSocketResponse(ok: true, appliedUpdatedAt: largeConfig.updatedAt, sessionToken: testSessionToken)
             default:
                 return SyncSocketResponse(ok: false, error: "unknown")
@@ -492,7 +543,7 @@ struct CompanionSyncTests {
 
         // pullConfig fallback
         let pulled = try await client.pullConfig(serial: "PIXEL99")
-        #expect(pulled == largeConfig)
+        #expect(pulled == PulledSyncConfig(config: largeConfig, revision: "rev-large"))
 
         // getInstalledPackages fallback
         let pkgs = try await client.getInstalledPackages(serial: "PIXEL99")
@@ -500,7 +551,7 @@ struct CompanionSyncTests {
         #expect(pkgs[0].packageName == "org.example.big")
 
         // pushConfig fallback (> threshold -> startSocketServer + adb forward, never --arg via content call)
-        let applied = try await client.pushConfig(serial: "PIXEL99", config: largeConfig)
+        let applied = try await client.pushConfig(serial: "PIXEL99", config: largeConfig, expectedRevision: pulled.revision)
         #expect(applied == largeConfig.updatedAt)
         #expect(!exec.commands.contains(where: { $0.contains("pushConfig") && $0.contains("--arg") }))
         #expect(exec.commands.contains(where: { $0.contains("startSocketServer") }))
@@ -509,6 +560,10 @@ struct CompanionSyncTests {
         let removeForwardCount = exec.commands.filter { $0 == ["-s", "PIXEL99", "forward", "--remove", "tcp:54321"] }.count
         #expect(addForwardCount == 3)
         #expect(removeForwardCount == 3)
+
+        await #expect(throws: CompanionSyncError.configChangedOnCompanion) {
+            _ = try await client.pushConfig(serial: "PIXEL99", config: largeConfig, expectedRevision: "rev-old")
+        }
 
         // Error during socket exchange still removes the ADB forward cleanly.
         let failingClient = CompanionSyncClient(
@@ -522,7 +577,7 @@ struct CompanionSyncTests {
             _ = try await failingClient.pullConfig(serial: "PIXEL99")
         }
         let removeCountAfterError = exec.commands.filter { $0 == ["-s", "PIXEL99", "forward", "--remove", "tcp:54321"] }.count
-        #expect(removeCountAfterError == 4)
+        #expect(removeCountAfterError == 5)
 
         // Mismatched response sessionToken is rejected even if ok=true.
         let badTokenClient = CompanionSyncClient(
