@@ -2,6 +2,15 @@ import Foundation
 import Observation
 import TeleporterCore
 
+/// What is known about the selected phone's updates.
+public enum UpdateCheckStatus: Equatable, Sendable {
+    case notChecked
+    case checking
+    case failed
+    case upToDate
+    case available(Int)
+}
+
 /// Computes each phone's available updates, runs its Update All batch, and owns ignored-package preferences.
 /// `report` and `batchProgress` describe the selected phone.
 @MainActor
@@ -30,6 +39,32 @@ public final class UpdatesStore {
     public var report: UpdateDiffReport { activeSession?.report ?? UpdateDiffReport() }
     public var reportState: AsyncLoadState<UpdateDiffReport> { activeSession?.reportState ?? .initial }
     public var batchProgress: BatchUpdateProgress? { activeSession?.batchProgress }
+
+    /// Whether the selected phone has a batch in progress. Another one can't start until it ends.
+    public var isBatchRunning: Bool {
+        activeSession.map { runningBatches[$0.serial] != nil } ?? false
+    }
+
+    /// Nil when no phone is ready. An empty `report` alone doesn't mean up to date: it is also empty
+    /// before the first check and after a failed one.
+    public var checkStatus: UpdateCheckStatus? {
+        guard let session = activeSession else { return nil }
+        let count = session.report.eligibleUpdates.count
+        if count > 0 { return .available(count) }
+        // The report is computed from the inspected apps, so the inspection is considered first.
+        return Self.unfinishedStatus(of: session.inspectionState)
+            ?? Self.unfinishedStatus(of: session.reportState)
+            ?? .upToDate
+    }
+
+    private static func unfinishedStatus<Value>(of state: AsyncLoadState<Value>) -> UpdateCheckStatus? {
+        switch state {
+        case .initial: return .notChecked
+        case .loading: return .checking
+        case .error: return .failed
+        case .success: return nil
+        }
+    }
 
     public var selectedUpdate: AvailableUpdate? {
         guard let id = selectedUpdateId else { return nil }

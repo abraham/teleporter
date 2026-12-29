@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 import Testing
 import TeleporterCore
 import TeleporterPresentation
@@ -381,6 +382,71 @@ struct UpdatesStoreAndAppStateTests {
         state.shutdown()
     }
 
+    @Test("Updates are blocked while the selected phone runs a batch, but not on another phone")
+    func updateAvailabilityDuringBatch() async throws {
+        let gate = Gate()
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("teleporter-blocked-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+        let state = AppState(
+            container: try PresentationTestFixtures.makeContainer(tempDir: tempDir, apkDownloader: GatedDownloader(gate: gate)),
+            autoLoad: false
+        )
+        #expect(!state.canUpdate)
+
+        state.device.connectedDevices = ["PHONE_A", "PHONE_B"].map { ADBDevice(serial: $0, state: .device, model: "Pixel_9") }
+        state.device.selectedDeviceSerial = "PHONE_A"
+        #expect(state.canUpdate)
+        #expect(!state.canUpdateAll)
+
+        let batch = Task { await state.runBatchUpdates([makeUpdate("org.example.app")]) }
+        await PresentationTestFixtures.waitUntil { state.updates.isBatchRunning }
+        #expect(!state.canUpdate)
+        #expect(state.updateBlockedReason != nil)
+
+        state.device.selectedDeviceSerial = "PHONE_B"
+        #expect(state.canUpdate)
+
+        state.device.selectedDeviceSerial = "PHONE_A"
+        #expect(!state.canUpdate)
+        gate.open()
+        await batch.value
+        #expect(state.canUpdate)
+        state.shutdown()
+    }
+
+    @Test("Apps are reported up to date only after a check succeeds")
+    func updateCheckStatus() async throws {
+        let gate = Gate()
+        let adbExec = GatedADBExecutor(gate: gate)
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("teleporter-status-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+        let state = AppState(
+            container: try PresentationTestFixtures.makeContainer(tempDir: tempDir, adbExecutor: adbExec),
+            autoLoad: false
+        )
+        #expect(state.updates.checkStatus == nil)
+
+        state.device.connectedDevices = [ADBDevice(serial: "PHONE_A", state: .device, model: "Pixel_9")]
+        #expect(state.updates.checkStatus == .notChecked)
+
+        let firstCheck = Task { await state.device.refreshSelectedDeviceDetails() }
+        await PresentationTestFixtures.waitUntil { state.updates.checkStatus == .checking }
+        #expect(state.updates.checkStatus == .checking)
+        adbExec.setFailing(true)
+        gate.open()
+        await firstCheck.value
+        #expect(state.updates.checkStatus == .failed)
+
+        adbExec.setFailing(false)
+        await state.device.refreshSelectedDeviceDetails()
+        #expect(state.updates.checkStatus == .upToDate)
+
+        let session = try #require(state.device.activeSession)
+        session.report = UpdateDiffReport(eligibleUpdates: [makeUpdate("org.example.app")])
+        #expect(state.updates.checkStatus == .available(1))
+        state.shutdown()
+    }
+
     @Test("Phones can run batches at the same time, each on its own device")
     func parallelBatches() async throws {
         let (apk, info) = try PresentationTestFixtures.loadAPK("sample-app-v2.apk")
@@ -424,5 +490,52 @@ struct UpdatesStoreAndAppStateTests {
             #expect(adbExec.commands.filter { $0.starts(with: ["-s", serial, "install"]) }.count == 1)
         }
         state.shutdown()
+    }
+}
+
+/// Holds mocked work until the test opens it.
+private final class Gate: Sendable {
+    private let isOpen = Mutex(false)
+
+    func open() { isOpen.withLock { $0 = true } }
+
+    func wait() async throws {
+        while !isOpen.withLock({ $0 }) {
+            try await Task.sleep(for: .milliseconds(2))
+        }
+    }
+}
+
+private struct GatedDownloader: APKStreamingDownloader {
+    let gate: Gate
+
+    func download(
+        from url: URL,
+        to destinationURL: URL,
+        onProgress: @escaping @Sendable (APKDownloadProgress) -> Void
+    ) async throws -> String {
+        try await gate.wait()
+        throw APKDownloadError.httpError(url: url.absoluteString, statusCode: 404)
+    }
+}
+
+private final class GatedADBExecutor: ADBExecuting, Sendable {
+    private let gate: Gate
+    private let isFailing = Mutex(false)
+
+    init(gate: Gate) { self.gate = gate }
+
+    func setFailing(_ failing: Bool) { isFailing.withLock { $0 = failing } }
+
+    func run(arguments: [String]) async throws -> ADBProcessResult {
+        try await gate.wait()
+        if isFailing.withLock({ $0 }) { throw URLError(.cannotConnectToHost) }
+        if arguments.suffix(2) == ["shell", "getprop"] {
+            return ADBProcessResult(exitCode: 0, stdout: "[ro.build.version.sdk]: [36]\n[ro.product.cpu.abilist]: [arm64-v8a]\n")
+        }
+        if arguments.contains("ping") {
+            return ADBProcessResult(exitCode: 1, stdout: "", stderr: "Could not find provider")
+        }
+        return ADBProcessResult(exitCode: 0, stdout: "")
     }
 }
