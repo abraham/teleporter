@@ -761,27 +761,17 @@ struct RemoteScreenshotView: View {
     }
 }
 
-/// Renders GitHub/F-Droid Markdown release notes natively with headings, bullet/numbered lists,
-/// fenced code blocks, blockquotes, dividers, and inline formatting.
+/// Renders GitHub release notes and F-Droid descriptions (Markdown, HTML, or both) natively with headings,
+/// bullet/numbered lists, fenced code blocks, blockquotes, dividers, and inline formatting.
 struct MarkdownNotesView: View {
     let markdown: String
-
-    private enum Block {
-        case heading(level: Int, text: String)
-        case bullet(text: String)
-        case ordered(number: String, text: String)
-        case blockquote(text: String)
-        case codeBlock(text: String)
-        case divider
-        case paragraph(text: String)
-    }
 
     /// Laying out hundreds of blocks at once blocks the main thread for a noticeable time, so long notes build only
     /// the visible ones. Short notes stay eager because lazy stacks scroll less cheaply and estimate their height.
     private static let maxEagerBlocks = 50
 
     var body: some View {
-        let blocks = Self.parseBlocks(from: markdown)
+        let blocks = NotesParser.blocks(from: markdown)
 
         Group {
             if blocks.count > Self.maxEagerBlocks {
@@ -794,7 +784,7 @@ struct MarkdownNotesView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    private func rows(for blocks: [Block]) -> some View {
+    private func rows(for blocks: [NotesBlock]) -> some View {
         ForEach(Array(blocks.enumerated()), id: \.offset) { _, block in
             switch block {
             case let .heading(level, text):
@@ -854,98 +844,7 @@ struct MarkdownNotesView: View {
     }
 
     private func inlineText(_ text: String) -> Text {
-        if let attributed = try? AttributedString(
-            markdown: text,
-            options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)
-        ) {
-            return Text(attributed)
-        }
-        return Text(text)
-    }
-
-    private static func parseBlocks(from markdown: String) -> [Block] {
-        let lines = markdown
-            .replacingOccurrences(of: "\r\n", with: "\n")
-            .split(separator: "\n", omittingEmptySubsequences: false)
-            .map(String.init)
-
-        var blocks: [Block] = []
-        var inCodeFence = false
-        var codeLines: [String] = []
-        var quoteLines: [String] = []
-
-        func flushQuote() {
-            if !quoteLines.isEmpty {
-                blocks.append(.blockquote(text: quoteLines.joined(separator: "\n")))
-                quoteLines.removeAll()
-            }
-        }
-
-        for line in lines {
-            let trimmed = line.trimmingCharacters(in: .whitespaces)
-
-            if trimmed.hasPrefix("```") {
-                flushQuote()
-                if inCodeFence {
-                    blocks.append(.codeBlock(text: codeLines.joined(separator: "\n")))
-                    codeLines.removeAll()
-                    inCodeFence = false
-                } else {
-                    inCodeFence = true
-                }
-                continue
-            }
-
-            if inCodeFence {
-                codeLines.append(line)
-                continue
-            }
-
-            if trimmed.hasPrefix("> ") || trimmed == ">" {
-                let content = trimmed == ">" ? "" : String(trimmed.dropFirst(2))
-                quoteLines.append(content)
-                continue
-            } else {
-                flushQuote()
-            }
-
-            if trimmed.isEmpty {
-                continue
-            } else if trimmed == "---" || trimmed == "***" || trimmed == "___" {
-                blocks.append(.divider)
-            } else if trimmed.hasPrefix("#### ") {
-                blocks.append(.heading(level: 4, text: String(trimmed.dropFirst(5))))
-            } else if trimmed.hasPrefix("### ") {
-                blocks.append(.heading(level: 3, text: String(trimmed.dropFirst(4))))
-            } else if trimmed.hasPrefix("## ") {
-                blocks.append(.heading(level: 2, text: String(trimmed.dropFirst(3))))
-            } else if trimmed.hasPrefix("# ") {
-                blocks.append(.heading(level: 1, text: String(trimmed.dropFirst(2))))
-            } else if trimmed.hasPrefix("- ") || trimmed.hasPrefix("* ") || trimmed.hasPrefix("+ ") {
-                blocks.append(.bullet(text: String(trimmed.dropFirst(2))))
-            } else if let ordered = parseOrderedItem(trimmed) {
-                blocks.append(.ordered(number: ordered.number, text: ordered.text))
-            } else {
-                blocks.append(.paragraph(text: trimmed))
-            }
-        }
-
-        flushQuote()
-        if inCodeFence && !codeLines.isEmpty {
-            blocks.append(.codeBlock(text: codeLines.joined(separator: "\n")))
-        }
-
-        return blocks
-    }
-
-    private static func parseOrderedItem(_ line: String) -> (number: String, text: String)? {
-        guard let dotIndex = line.firstIndex(of: ".") else { return nil }
-        let prefix = line[..<dotIndex]
-        guard !prefix.isEmpty, prefix.allSatisfy(\.isNumber) else { return nil }
-        let afterDot = line.index(after: dotIndex)
-        guard afterDot < line.endIndex, line[afterDot] == " " else { return nil }
-        let textStart = line.index(after: afterDot)
-        return (String(prefix), String(line[textStart...]))
+        Text(NotesParser.attributedText(from: text))
     }
 }
 
