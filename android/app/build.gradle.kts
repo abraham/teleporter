@@ -19,8 +19,8 @@ android {
         applicationId = "studio.teleporter.companion"
         minSdk = 29
         targetSdk = 36
-        versionCode = System.getenv("TELEPORTER_VERSION_CODE")?.toIntOrNull() ?: 400
-        versionName = System.getenv("TELEPORTER_VERSION_NAME")?.takeIf { it.isNotBlank() } ?: "0.4.0"
+        versionCode = System.getenv("TELEPORTER_VERSION_CODE")?.toIntOrNull() ?: 500
+        versionName = System.getenv("TELEPORTER_VERSION_NAME")?.takeIf { it.isNotBlank() } ?: "0.5.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 

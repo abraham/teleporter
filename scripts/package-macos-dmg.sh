@@ -9,7 +9,7 @@ set -euo pipefail
 #   MACOS_SIGNING_IDENTITY   Name or SHA-1 of the signing certificate (ad-hoc `-` if unset)
 #   BUILD_NUMBER             CFBundleVersion (defaults to version)
 
-VERSION="${1:-0.4.0}"
+VERSION="${1:-0.5.0}"
 VERSION="${VERSION#v}"
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 OUT_DIR="${2:-$ROOT_DIR/dist/macos}"
