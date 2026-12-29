@@ -35,8 +35,7 @@ xattr -dr com.apple.quarantine "/Applications/Teleporter Studio.app"
 - `shared/` — Sync config JSON schema, local ADB sync protocol spec, and signed test fixtures
 - `Casks/` — Homebrew Cask (`teleporter-studio.rb`)
 - `scripts/` — Packaging, cask update, and fixture generation scripts
-
-See [PLAN.md](./PLAN.md) for the full architecture, security model, and roadmap.
+- `site/` — [teleporter.studio](https://teleporter.studio) website (plain HTML, CSS, and JavaScript)
 
 ## Development
 
@@ -53,6 +52,9 @@ swift scripts/generate-macos-icon.swift
 
 # Android build & tests (JDK 17)
 ./android/gradlew -p android :core:test testDebugUnitTest assembleDebug
+
+# Serve the website at http://localhost:8080
+npm start
 
 # Validate shared protocol schema & signed fixtures
 python3 scripts/validate-fixtures.py
