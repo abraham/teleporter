@@ -70,24 +70,20 @@ struct ContentView: View {
             )
         }
         .confirmationDialog(
-            "Uninstall \(alerts.pendingUninstallPackage ?? "App")?",
+            "Uninstall \(alerts.pendingUninstall?.packageName ?? "App")?",
             isPresented: Binding(
-                get: { alerts.pendingUninstallPackage != nil },
-                set: { if !$0 { alerts.pendingUninstallPackage = nil } }
+                get: { alerts.pendingUninstall != nil },
+                set: { if !$0 { alerts.pendingUninstall = nil } }
             ),
-            titleVisibility: .visible
-        ) {
-            if let pkg = alerts.pendingUninstallPackage {
-                Button("Uninstall (Erases App Data)", role: .destructive) {
-                    alerts.pendingUninstallPackage = nil
-                    Task { await state.uninstallPackage(pkg) }
-                }
+            titleVisibility: .visible,
+            presenting: alerts.pendingUninstall
+        ) { pending in
+            Button("Uninstall (Erases App Data)", role: .destructive) {
+                Task { await state.uninstallPackage(pending.packageName, deviceSerial: pending.deviceSerial) }
             }
-            Button("Cancel", role: .cancel) {
-                alerts.pendingUninstallPackage = nil
-            }
-        } message: {
-            Text("Uninstalling this app from your Android device will permanently delete its local data.")
+            Button("Cancel", role: .cancel) {}
+        } message: { pending in
+            Text("Uninstalling this app from \(pending.deviceName) will permanently delete its local data.")
         }
         .frame(minWidth: 960, minHeight: 620)
         .onAppear {

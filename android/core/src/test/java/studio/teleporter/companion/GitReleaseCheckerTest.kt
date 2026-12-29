@@ -248,6 +248,19 @@ class GitReleaseCheckerTest {
             GitCachedUpdateEvaluation.SignatureMismatch,
             GitUpdateEvaluator.evaluateVersionAndSigner(app, installedPlay, "2", "v1.1.0"),
         )
+
+        // The last install may have been made on another phone, which says nothing about an older copy on this one.
+        val installedElsewhere = app.copy(
+            lastInstalledTag = "nightly-2", lastInstalledReleaseId = "2", lastInstalledVersionCode = 2,
+        )
+        assertEquals(
+            GitCachedUpdateEvaluation.UpdateAvailable,
+            GitUpdateEvaluator.evaluateVersionAndSigner(installedElsewhere, installedOld, "2", "nightly-2"),
+        )
+        assertEquals(
+            GitCachedUpdateEvaluation.UpToDate,
+            GitUpdateEvaluator.evaluateVersionAndSigner(installedElsewhere, installedSame, "2", "nightly-2"),
+        )
     }
 
     @Test

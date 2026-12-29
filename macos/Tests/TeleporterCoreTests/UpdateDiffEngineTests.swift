@@ -309,4 +309,31 @@ struct UpdateDiffEngineTests {
         #expect(report.eligibleUpdates.count == 1)
         #expect(report.eligibleUpdates[0].source.sourceId == "fdroid-official")
     }
+
+    @Test("An install recorded on another phone does not hide this phone's update")
+    func lastInstallFromAnotherPhone() async throws {
+        let store = CatalogStore(database: try AppDatabase.inMemory())
+        let signer = String(repeating: "A", count: 64)
+        try await store.upsertGitReleaseApp(GitReleaseAppConfig(
+            id: "gh-shared", provider: .github, displayName: "Shared",
+            repoUrl: "https://github.com/o/shared", owner: "o", repo: "shared",
+            pinnedPackageName: "org.git.shared", pinnedSignerSha256: signer,
+            lastInstalledTag: "nightly-15", lastInstalledReleaseId: "15", lastInstalledVersionCode: 15
+        ))
+        try await store.updateGitReleaseCache(id: "gh-shared", etag: nil, release: GitRelease(
+            id: "15", tagName: "nightly-15", name: "nightly-15", body: "",
+            isDraft: false, isPrerelease: false, publishedAt: nil, htmlURL: nil,
+            assets: [GitReleaseAsset(id: "a", name: "app.apk", size: 1, downloadURL: URL(string: "https://example.com/a.apk")!)]
+        ))
+        func updates(installedCode: Int64) async throws -> [String] {
+            let installed = InstalledPackageInfo(
+                packageName: "org.git.shared", versionCode: installedCode, versionName: "nightly", signerSha256s: [signer]
+            )
+            return try await UpdateDiffEngine(catalogStore: store)
+                .computeReport(installedPackages: [installed.packageName: installed], deviceProperties: pixel17)
+                .eligibleUpdates.map(\.availableVersionLabel)
+        }
+        #expect(try await updates(installedCode: 10) == ["nightly-15"])
+        #expect(try await updates(installedCode: 15).isEmpty)
+    }
 }

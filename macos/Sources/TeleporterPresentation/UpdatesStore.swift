@@ -12,11 +12,14 @@ public final class UpdatesStore {
     public private(set) var ignoredPackages: Set<String> = []
     public private(set) var ignoredPackagesState: AsyncLoadState<Set<String>> = .initial
     public var batchProgress: BatchUpdateProgress?
+    /// The device the current or most recent batch ran on.
+    public private(set) var batchDeviceSerial: String?
 
     public var onIgnoredPackagesChanged: (@MainActor () async -> Void)?
 
     private let container: AppContainer
     private let alerts: InstallAlertsStore
+    private var reportGeneration = 0
     private var batchCancellation: BatchUpdateCancellation?
     private var persistedIgnoredPackages: Set<String> = []
     private var pendingIgnoreEdits = PendingEdits<Bool>()
@@ -60,6 +63,8 @@ public final class UpdatesStore {
         installedPackages: [String: InstalledPackageInfo],
         deviceProperties: AndroidDeviceProperties?
     ) async {
+        reportGeneration += 1
+        let generation = reportGeneration
         guard !installedPackages.isEmpty else {
             report = UpdateDiffReport()
             if deviceProperties != nil {
@@ -75,14 +80,32 @@ public final class UpdatesStore {
                 installedPackages: installedPackages,
                 deviceProperties: deviceProperties
             )
+            guard generation == reportGeneration else { return }
             report = computed
             reportState.succeed(computed)
         } catch is CancellationError {
             return
         } catch {
+            guard generation == reportGeneration else { return }
             let message = "Failed to compute updates: \(error.localizedDescription)"
             reportState.fail(message)
             alerts.errorMessage = message
+        }
+    }
+
+    /// Forgets the previous device's updates. Its finished batch stays available for retrying after a reconnect,
+    /// until a different device takes its place.
+    public func selectedDeviceChanged(to serial: String?) {
+        reportGeneration += 1
+        report = UpdateDiffReport()
+        reportState.reset()
+        discardFinishedBatch(unlessFor: serial)
+    }
+
+    /// Drops a finished batch once a different device is selected.
+    func discardFinishedBatch(unlessFor serial: String?) {
+        if let serial, serial != batchDeviceSerial, batchProgress?.isRunning != true {
+            batchProgress = nil
         }
     }
 
@@ -170,6 +193,7 @@ public final class UpdatesStore {
         let queue = container.makeBatchUpdateQueue(overrideADBPath: overrideADBPath)
         let cancellation = BatchUpdateCancellation()
         batchCancellation = cancellation
+        batchDeviceSerial = device.serial
 
         let summary = await queue.run(
             updates: updates,

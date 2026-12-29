@@ -29,7 +29,10 @@ public final class DeviceStore {
     public var connectedDevices: [ADBDevice] = []
     public var selectedDeviceSerial: String? {
         didSet {
-            if !suppressDeviceSelectionRefresh && oldValue != selectedDeviceSerial {
+            guard oldValue != selectedDeviceSerial else { return }
+            clearDeviceDetails()
+            onSelectedDeviceChanged?()
+            if !suppressDeviceSelectionRefresh {
                 scheduleSelectedDeviceRefresh()
             }
         }
@@ -49,6 +52,8 @@ public final class DeviceStore {
     public private(set) var companionAvailabilityState: AsyncLoadState<CompanionAvailability> = .initial
     public private(set) var companionSyncState: AsyncLoadState<SyncReconcileResult> = .initial
 
+    /// Called as soon as another device is selected or the selected one disconnects, before its details are loaded.
+    public var onSelectedDeviceChanged: (@MainActor () -> Void)?
     public var onDeviceContextChanged: (@MainActor () async -> Void)?
     public var onLocalConfigChangedFromCompanion: (@MainActor () async -> Void)?
 
@@ -135,12 +140,7 @@ public final class DeviceStore {
                 guard let self, !Task.isCancelled else { return }
                 Self.logger.warning("ADB device tracking stopped: \(error.localizedDescription, privacy: .public)")
                 self.connectedDevices = []
-                self.deviceProperties = nil
-                self.installedPackages = [:]
-                self.installedFDroidMatches = [:]
-                self.deviceInspectionState.reset()
-                self.companionAvailabilityState.reset()
-                self.companionSyncState.reset()
+                self.clearDeviceDetails()
             }
         }
     }
@@ -157,14 +157,7 @@ public final class DeviceStore {
         let generation = activeRefreshGeneration
 
         guard let device = selectedDevice, device.state.isReady else {
-            deviceProperties = nil
-            companionPing = nil
-            companionAvailability = nil
-            installedPackages = [:]
-            installedFDroidMatches = [:]
-            deviceInspectionState.reset()
-            companionAvailabilityState.reset()
-            companionSyncState.reset()
+            clearDeviceDetails()
             await onDeviceContextChanged?()
             return
         }
@@ -247,6 +240,25 @@ public final class DeviceStore {
         }
     }
 
+    /// Forgets everything about the previous device, so none of it can be mistaken for the current one.
+    private func clearDeviceDetails() {
+        activeRefreshGeneration += 1
+        isLoadingDevice = false
+        deviceProperties = nil
+        companionPing = nil
+        companionAvailability = nil
+        installedPackages = [:]
+        installedFDroidMatches = [:]
+        deviceInspectionState.reset()
+        companionAvailabilityState.reset()
+        companionSyncState.reset()
+    }
+
+    /// Returns the device with this serial if it is still connected and ready.
+    public func readyDevice(serial: String) -> ADBDevice? {
+        connectedDevices.first { $0.serial == serial && $0.state.isReady }
+    }
+
     public func refreshInstalledFDroidMatches() async {
         let packageNames = Array(installedPackages.keys)
         guard !packageNames.isEmpty else {
@@ -257,7 +269,7 @@ public final class DeviceStore {
     }
 
     public func refreshCompanionAvailability() async {
-        guard selectedDevice?.state.isReady == true else {
+        guard let device = selectedDevice, device.state.isReady else {
             companionAvailability = nil
             companionAvailabilityState.reset()
             return
@@ -273,9 +285,11 @@ public final class DeviceStore {
                 installed: installedCompanion,
                 supportedABIs: activeSupportedABIs
             )
+            guard selectedDevice?.serial == device.serial else { return }
             companionAvailability = availability
             companionAvailabilityState.succeed(availability)
         } catch {
+            guard selectedDevice?.serial == device.serial else { return }
             companionAvailability = nil
             companionAvailabilityState.fail("Could not check Companion updates: \(error.localizedDescription)")
         }
@@ -324,7 +338,11 @@ public final class DeviceStore {
         } catch let err as APKInstallError where err == .tofuRejected {
             alerts.statusMessage = nil
         } catch {
-            alerts.presentError(error, packageName: CompanionSyncClient.companionPackageName)
+            alerts.presentError(
+                error,
+                packageName: CompanionSyncClient.companionPackageName,
+                deviceSerial: device.serial
+            )
         }
     }
 
@@ -361,7 +379,9 @@ public final class DeviceStore {
         let syncClient = container.makeCompanionSyncClient(effectiveADBOverridePath)
         do {
             let result = try await syncClient.reconcileAndSync(serial: device.serial, store: container.store)
-            companionSyncState.succeed(result)
+            if selectedDevice?.serial == device.serial {
+                companionSyncState.succeed(result)
+            }
             if result.didChangeLocal || !silent {
                 await onLocalConfigChangedFromCompanion?()
             }
@@ -370,7 +390,9 @@ public final class DeviceStore {
             }
         } catch {
             let message = "Companion sync failed: \(error)"
-            companionSyncState.fail(message)
+            if selectedDevice?.serial == device.serial {
+                companionSyncState.fail(message)
+            }
             if silent {
                 Self.logger.warning("Automatic Companion sync failed: \(String(describing: error), privacy: .public)")
             } else {

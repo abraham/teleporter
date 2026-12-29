@@ -30,11 +30,13 @@ object GitUpdateEvaluator {
             return GitCachedUpdateEvaluation.SignatureMismatch
         }
 
-        if (app.lastInstalledReleaseId != null && app.lastInstalledReleaseId == candidateReleaseId) {
+        val lastInstallApplies = app.lastInstallAppliesTo(installed)
+        val lastInstalledTag = app.lastInstalledTag.takeIf { lastInstallApplies }
+        if (lastInstallApplies && app.lastInstalledReleaseId != null && app.lastInstalledReleaseId == candidateReleaseId) {
             return GitCachedUpdateEvaluation.UpToDate
         }
-        if (app.lastInstalledTag != null &&
-            VersionComparator.normalizeTag(app.lastInstalledTag) == VersionComparator.normalizeTag(candidateTagName)
+        if (lastInstalledTag != null &&
+            VersionComparator.normalizeTag(lastInstalledTag) == VersionComparator.normalizeTag(candidateTagName)
         ) {
             return GitCachedUpdateEvaluation.UpToDate
         }
@@ -45,7 +47,7 @@ object GitUpdateEvaluator {
             if (installedSemVer != null && candidateSemVer <= installedSemVer) {
                 return GitCachedUpdateEvaluation.UpToDate
             }
-            val lastTagSemVer = app.lastInstalledTag?.let { VersionComparator.parse(it) }
+            val lastTagSemVer = lastInstalledTag?.let { VersionComparator.parse(it) }
             if (lastTagSemVer != null && candidateSemVer <= lastTagSemVer) {
                 return GitCachedUpdateEvaluation.UpToDate
             }

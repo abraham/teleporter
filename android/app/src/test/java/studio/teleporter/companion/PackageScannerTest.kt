@@ -180,5 +180,11 @@ class PackageScannerTest {
             listOf("org.fdroid.updated", "org.removed.app", "org.git.bumped", "org.git.tagmatched"),
             toClear,
         )
+
+        val installedOnAnotherPhone = gitApps.map { it.copy(lastInstalledVersionCode = 120) }
+        assertEquals(
+            listOf("org.fdroid.updated", "org.removed.app", "org.git.bumped"),
+            PendingUpdateReconciler.packagesToClear(pending, installed, installedOnAnotherPhone),
+        )
     }
 }

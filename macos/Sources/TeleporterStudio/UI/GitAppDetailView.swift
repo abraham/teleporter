@@ -154,7 +154,7 @@ struct GitAppDetailView: View {
                 },
                 onUninstall: {
                     if let pkg = app.config.pinnedPackageName {
-                        state.alerts.pendingUninstallPackage = pkg
+                        state.requestUninstall(pkg)
                     }
                 },
                 onOpenUSBGuide: {

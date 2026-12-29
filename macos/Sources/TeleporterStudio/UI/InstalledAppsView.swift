@@ -117,13 +117,13 @@ struct InstalledAppsView: View {
                 state.updates.setIgnored(ignored, for: item.package.packageName)
             },
             onUninstall: {
-                state.alerts.pendingUninstallPackage = item.package.packageName
+                state.requestUninstall(item.package.packageName)
             }
         )
         .tag(item.package.packageName)
         .swipeActions(edge: .trailing, allowsFullSwipe: false) {
             Button("Uninstall", role: .destructive) {
-                state.alerts.pendingUninstallPackage = item.package.packageName
+                state.requestUninstall(item.package.packageName)
             }
             Button(isIgnored ? "Resume" : "Ignore") {
                 state.updates.setIgnored(!isIgnored, for: item.package.packageName)
@@ -285,7 +285,7 @@ struct InstalledAppDetailView: View {
                     }
 
                     Button("Uninstall", role: .destructive) {
-                        state.alerts.pendingUninstallPackage = pkg.packageName
+                        state.requestUninstall(pkg.packageName)
                     }
                     .disabled(state.device.selectedDevice?.state.isReady != true)
                 }

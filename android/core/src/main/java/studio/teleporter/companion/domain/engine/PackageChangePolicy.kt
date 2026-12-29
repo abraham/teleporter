@@ -75,7 +75,9 @@ object PendingUpdateReconciler {
             }
 
             val syncedGit = gitBySourceId[pending.sourceId]
-            val syncedTag = syncedGit?.lastInstalledTag
+            val syncedTag = syncedGit
+                ?.takeIf { installed != null && it.lastInstallAppliesTo(installed) }
+                ?.lastInstalledTag
             if (syncedTag != null &&
                 VersionComparator.normalizeTag(syncedTag) == VersionComparator.normalizeTag(pending.availableVersionLabel)
             ) {

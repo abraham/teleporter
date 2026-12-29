@@ -288,7 +288,7 @@ struct FDroidAppDetailView: View {
                     }
                 },
                 onUninstall: {
-                    state.alerts.pendingUninstallPackage = app.packageName
+                    state.requestUninstall(app.packageName)
                 },
                 onOpenUSBGuide: {
                     state.alerts.showingUSBOnboarding = true

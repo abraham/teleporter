@@ -92,6 +92,25 @@ public final class PendingTOFURequest: Identifiable {
     }
 }
 
+/// An uninstall waiting for confirmation, tied to the phone it was requested for.
+public struct PendingUninstall: Equatable, Sendable {
+    public let packageName: String
+    public let deviceSerial: String
+    public let deviceName: String
+
+    public init(packageName: String, deviceSerial: String, deviceName: String) {
+        self.packageName = packageName
+        self.deviceSerial = deviceSerial
+        self.deviceName = deviceName
+    }
+}
+
+/// How to recover from an install that needs the existing app removed, tied to the phone it failed on.
+public struct PendingReinstall {
+    public let deviceSerial: String
+    public let action: (@MainActor () async -> Void)?
+}
+
 /// Manages user-facing feedback banners, structured error diagnostics, active per-app install stages,
 /// uninstall confirmation prompts, and the FIFO TOFU signing-certificate approval queue.
 @MainActor
@@ -101,7 +120,7 @@ public final class InstallAlertsStore {
     public var errorMessage: String?
     public var activeDiagnostic: ErrorDiagnostic?
     public var showingUSBOnboarding = false
-    public var pendingUninstallPackage: String?
+    public var pendingUninstall: PendingUninstall?
     public var activeInstallStages: [String: APKInstallStage] = [:]
 
     public var pendingTOFURequest: PendingTOFURequest? {
@@ -113,7 +132,7 @@ public final class InstallAlertsStore {
     }
 
     private var tofuRequestQueue: [PendingTOFURequest] = []
-    private var pendingReinstallAction: (() async -> Void)?
+    private var pendingReinstall: PendingReinstall?
 
     public init() {}
 
@@ -129,21 +148,36 @@ public final class InstallAlertsStore {
     public func presentError(
         _ error: any Error,
         packageName: String? = nil,
-        reinstallAction: (() async -> Void)? = nil
+        deviceSerial: String,
+        reinstallAction: (@MainActor () async -> Void)? = nil
     ) {
         let diagnostic = ErrorDiagnosticMapper.map(error, packageName: packageName)
         activeDiagnostic = diagnostic
         errorMessage = diagnostic.message
         statusMessage = nil
-        if case .uninstallAndReinstall = diagnostic.recoveryAction, let reinstallAction {
-            pendingReinstallAction = reinstallAction
+        if case .uninstallAndReinstall = diagnostic.recoveryAction {
+            pendingReinstall = PendingReinstall(deviceSerial: deviceSerial, action: reinstallAction)
+        } else {
+            pendingReinstall = nil
         }
     }
 
-    public func takePendingReinstallAction() -> (() async -> Void)? {
-        let action = pendingReinstallAction
-        pendingReinstallAction = nil
-        return action
+    public func takePendingReinstall() -> PendingReinstall? {
+        let pending = pendingReinstall
+        pendingReinstall = nil
+        return pending
+    }
+
+    /// Withdraws prompts that would remove an app from a phone that is no longer selected.
+    public func cancelUninstallPrompts() {
+        if pendingUninstall != nil {
+            pendingUninstall = nil
+            statusMessage = "Uninstall cancelled because the device changed."
+        }
+        pendingReinstall = nil
+        if case .uninstallAndReinstall = activeDiagnostic?.recoveryAction {
+            activeDiagnostic = nil
+        }
     }
 
     public func requestTOFUApproval(displayName: String, decision: TOFUPinDecision) async -> Bool {

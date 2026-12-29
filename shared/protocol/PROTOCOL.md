@@ -57,6 +57,7 @@ Android Binder transactions have a 1 MB buffer ceiling. Because `sync-config.jso
   - **Mac:** the merge reads and saves local settings in one database transaction, after `pullConfig` returns.
   - **Android:** `pullConfig` returns `configRevision`, a hash of the settings content (excluding `updatedAt`) that Teleporter Studio treats as opaque and echoes as `expectedRevision` in `pushConfig`. Companion compares it with its current settings in the same transaction that applies the push. On a mismatch it writes nothing and returns `errorCode=configChanged`; Teleporter Studio then pulls and merges again, up to 3 attempts per sync, using the previously pulled settings as the merge baseline.
   - Both fields are optional, so `protocolVersion` stays `1`. If either app is too old to support them, the push is applied unconditionally.
+- **Several phones:** `lastInstalledTag`, `lastInstalledReleaseId`, and `lastInstalledVersionCode` record the latest install on _any_ synced phone. Before treating an app as up to date because of them, each side checks that the phone's installed `versionCode` is at least `lastInstalledVersionCode`.
 - **Secrets exclusion:** Optional GitHub Personal Access Tokens (PATs) are **never** included in `sync-config.json` or QR exports; each device stores its own optional token in macOS Keychain or Android Keystore-backed encrypted preferences.
 
 ## 4. Offline QR / JSON Fallback (Post-v1)

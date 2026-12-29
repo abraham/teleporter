@@ -320,6 +320,15 @@ public enum GitProviderKind: String, Codable, Equatable, Sendable {
     case gitea
 }
 
+public extension GitReleaseAppConfig {
+    /// Whether the `lastInstalled…` fields can describe this phone's copy of the app. They are shared by every phone
+    /// that syncs, so they may record an install made on another one.
+    func lastInstallApplies(to installed: InstalledPackageInfo) -> Bool {
+        guard let lastInstalledVersionCode else { return true }
+        return installed.versionCode >= Int64(lastInstalledVersionCode)
+    }
+}
+
 public struct GitReleaseAppConfig: Codable, Equatable, Identifiable, Sendable {
     public var id: String
     public var provider: GitProviderKind
