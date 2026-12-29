@@ -318,7 +318,7 @@ struct CoreModularizationTests {
         let signerA = String(repeating: "A", count: 64)
         let signerB = String(repeating: "B", count: 64)
 
-        #expect(ErrorDiagnosticMapper.map(APKInstallError.signerMismatch(expected: signerA, actual: signerB)).title.contains("Pinned Key"))
+        #expect(ErrorDiagnosticMapper.map(APKInstallError.signerMismatch(expected: signerA, actual: signerB)).title.contains("Trusted Signer"))
         #expect(ErrorDiagnosticMapper.map(APKInstallError.downloadFailed(.checksumMismatch(expected: signerA, actual: signerB))).title.contains("Checksum"))
         #expect(ErrorDiagnosticMapper.map(APKInstallError.abiIncompatible(deviceABIs: ["arm64-v8a"], apkABIs: ["armeabi-v7a"])).title.contains("Architecture"))
         #expect(ErrorDiagnosticMapper.map(APKInstallError.sdkIncompatible(deviceSDK: 28, minSDK: 34)).title.contains("Android Version"))

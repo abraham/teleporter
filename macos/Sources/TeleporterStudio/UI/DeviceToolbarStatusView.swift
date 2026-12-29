@@ -156,14 +156,14 @@ private struct DeviceStatusPopoverContent: View {
 
                         if let syncError = device.companionSyncState.errorMessage {
                             Text(syncError)
-                                .font(.caption2)
+                                .font(.callout)
                                 .foregroundStyle(.orange)
-                                .lineLimit(3)
+                                .lineLimit(5)
                         } else if let availError = device.companionAvailabilityState.errorMessage {
                             Text(availError)
-                                .font(.caption2)
+                                .font(.callout)
                                 .foregroundStyle(.secondary)
-                                .lineLimit(3)
+                                .lineLimit(5)
                         }
 
                         if let stage = state.device.activeInstallStages[CompanionInstallerService.trackedAppId] {
@@ -176,7 +176,7 @@ private struct DeviceStatusPopoverContent: View {
                         HStack(spacing: 8) {
                             ProgressView().controlSize(.small)
                             Text("Inspecting device…")
-                                .font(.caption)
+                                .font(.callout)
                                 .foregroundStyle(.secondary)
                         }
                     case let .error(message, _):
@@ -192,7 +192,7 @@ private struct DeviceStatusPopoverContent: View {
                 }
             } else {
                 Text(readiness.guidance)
-                    .font(.caption)
+                    .font(.callout)
                     .foregroundStyle(readiness == .adbMissing ? .orange : .secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }

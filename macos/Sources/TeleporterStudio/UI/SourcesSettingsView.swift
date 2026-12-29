@@ -141,7 +141,7 @@ struct SourceDetailView: View {
             ContentUnavailableView(
                 "Select a Source",
                 systemImage: "books.vertical",
-                description: Text("Choose an F-Droid repository or Ignored Apps to manage update sources and pinned fingerprints.")
+                description: Text("Choose an F-Droid repository or Ignored Apps to manage where updates come from.")
             )
         }
     }
@@ -212,7 +212,7 @@ private struct FDroidRepoDetailView: View {
                 )
             }
 
-            DetailSection("Repository Details & Cryptographic Pinning", boxed: true) {
+            DetailSection("Repository Details", boxed: true) {
                 LabeledContent("Repository URL") {
                     HStack(spacing: 6) {
                         Text(repo.config.url)
@@ -224,8 +224,8 @@ private struct FDroidRepoDetailView: View {
 
                 VStack(alignment: .leading, spacing: 4) {
                     HStack(spacing: 6) {
-                        Text("Pinned Index Signing Certificate (SHA-256)")
-                            .font(.caption.weight(.semibold))
+                        Text("Signing Certificate (SHA-256)")
+                            .font(.callout.weight(.semibold))
                         CopyButton(text: formattedFingerprint, label: "fingerprint", iconOnly: true)
                     }
                     Text(formattedFingerprint)

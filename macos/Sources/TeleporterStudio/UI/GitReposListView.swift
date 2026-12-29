@@ -30,7 +30,7 @@ struct GitReposListView: View {
                 ContentUnavailableView {
                     Label("No Git Repositories Tracked", systemImage: "shippingbox")
                 } description: {
-                    Text("Add a GitHub repository (e.g. owner/repo or URL) to browse its releases, pick a compatible APK asset, and install via USB.")
+                    Text("Add a GitHub repository (e.g. owner/repo or URL) to browse its releases, choose an APK, and install via USB.")
                 } actions: {
                     Button("Add Git Repo…") {
                         gitRepos.showingAddSheet = true

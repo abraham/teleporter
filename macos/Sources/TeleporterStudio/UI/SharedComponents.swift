@@ -162,18 +162,27 @@ struct SourceGlyphIcon: View {
 
 /// Floating Liquid Glass toast overlaid at the bottom of the main window.
 /// Auto-dismisses transient status messages; keeps error messages interactive and expandable.
+/// Messages are announced to VoiceOver, and stay up while it is on or the pointer is over them.
 struct FloatingToastBanner: View {
     let message: String
     let isError: Bool
     let onDismiss: () -> Void
 
+    private struct DismissTimer: Equatable {
+        let message: String
+        let isPaused: Bool
+    }
+
+    @Environment(\.accessibilityVoiceOverEnabled) private var isVoiceOverOn
     @LocalState private var isExpanded = false
+    @LocalState private var isHovering = false
 
     var body: some View {
         HStack(alignment: isExpanded ? .top : .center, spacing: 10) {
             Image(systemName: isError ? "exclamationmark.triangle.fill" : "info.circle.fill")
                 .foregroundStyle(isError ? .orange : Color.accentColor)
                 .padding(.top, isExpanded ? 2 : 0)
+                .accessibilityLabel(isError ? "Error" : "Status")
 
             Text(message)
                 .font(.callout)
@@ -208,13 +217,23 @@ struct FloatingToastBanner: View {
                 }
             }
         }
+        .onHover { isHovering = $0 }
         .task(id: "\(isError):\(message)") {
             isExpanded = false
-            guard !isError else { return }
+            announce()
+        }
+        .task(id: DismissTimer(message: message, isPaused: isError || isHovering || isVoiceOverOn)) {
+            guard !isError, !isHovering, !isVoiceOverOn else { return }
             try? await Task.sleep(for: .seconds(4))
             guard !Task.isCancelled else { return }
             onDismiss()
         }
+    }
+
+    private func announce() {
+        var announcement = AttributedString(isError ? "Error: \(message)" : message)
+        announcement.accessibilitySpeechAnnouncementPriority = isError ? .high : .default
+        AccessibilityNotification.Announcement(announcement).post()
     }
 }
 
@@ -287,7 +306,7 @@ struct AsyncLoadingView: View {
                 .font(.headline)
             if let subtitle {
                 Text(subtitle)
-                    .font(.caption)
+                    .font(.callout)
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
             }
@@ -307,7 +326,7 @@ struct AsyncErrorBanner: View {
             Image(systemName: "exclamationmark.triangle.fill")
                 .foregroundStyle(.orange)
             Text(message)
-                .font(.caption)
+                .font(.callout)
                 .lineLimit(2)
             Spacer()
             Button("Retry", action: onRetry)
@@ -373,13 +392,13 @@ struct InlineAsyncStateView<Value, Content: View>: View {
         switch state {
         case .initial:
             Text(initialMessage)
-                .font(.caption)
+                .font(.callout)
                 .foregroundStyle(.secondary)
         case .loading(previous: nil):
             HStack(spacing: 8) {
                 ProgressView().controlSize(.small)
                 Text(loadingMessage)
-                    .font(.caption)
+                    .font(.callout)
                     .foregroundStyle(.secondary)
             }
         case let .error(message, previous: nil):
@@ -536,10 +555,11 @@ struct APKAssetRowView: View {
             HStack(spacing: compact ? 8 : 10) {
                 Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
                     .foregroundStyle(isSelected ? Color.accentColor : .secondary)
+                    .accessibilityHidden(true)
 
                 VStack(alignment: .leading, spacing: 2) {
                     Text(candidate.asset.name)
-                        .font(compact ? .caption.monospaced() : .callout.monospaced())
+                        .font(.callout.monospaced())
                         .foregroundStyle(.primary)
                     HStack(spacing: 8) {
                         StatusBadge.abi(candidate.detectedABI.rawValue)
@@ -572,6 +592,7 @@ struct APKAssetRowView: View {
             .cardBorder(cornerRadius: compact ? 6 : 8, opacity: 0)
         }
         .buttonStyle(.plain)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 }
 
@@ -645,7 +666,7 @@ struct AppInstallActionBar<LeadingActions: View>: View {
             } else if !isDeviceReady {
                 Button("Connect device to install…", action: onOpenUSBGuide)
                     .buttonStyle(.link)
-                    .font(.caption2)
+                    .font(.callout)
             }
         }
     }
@@ -792,7 +813,7 @@ struct RemoteScreenshotView: View {
                             .font(.title3)
                             .foregroundStyle(.secondary)
                         Text("Failed to load")
-                            .font(.caption2)
+                            .font(.callout)
                             .foregroundStyle(.secondary)
                         Button("Retry") {
                             reloadToken = UUID()
@@ -940,35 +961,35 @@ struct InstallStageProgressView: View {
                     ProgressView(value: fraction)
                         .frame(width: 110)
                     Text("Downloading \(Int(fraction * 100))%")
-                        .font(.caption2.monospacedDigit())
+                        .font(.callout.monospacedDigit())
                         .foregroundStyle(.secondary)
                 } else {
                     ProgressView().controlSize(.small)
                     Text("Downloading…")
-                        .font(.caption2)
+                        .font(.callout)
                         .foregroundStyle(.secondary)
                 }
             case .verifying:
                 ProgressView().controlSize(.small)
                 Text("Verifying APK & signature…")
-                    .font(.caption2)
+                    .font(.callout)
                     .foregroundStyle(.secondary)
             case .awaitingTOFU:
                 Image(systemName: "checkmark.shield")
                     .foregroundStyle(.blue)
                 Text("Awaiting certificate approval…")
-                    .font(.caption2)
+                    .font(.callout)
                     .foregroundStyle(.secondary)
             case .installing:
                 ProgressView().controlSize(.small)
-                Text("Installing via USB ADB…")
-                    .font(.caption2)
+                Text("Installing over USB…")
+                    .font(.callout)
                     .foregroundStyle(.secondary)
             case .completed:
                 Image(systemName: "checkmark.circle.fill")
                     .foregroundStyle(.green)
                 Text("Installed")
-                    .font(.caption2)
+                    .font(.callout)
                     .foregroundStyle(.green)
             }
         }

@@ -132,7 +132,7 @@ struct FDroidCatalogListView: View {
                     fdroid.selectedRepoId = nil
                 }
                 .buttonStyle(.borderless)
-                .font(.caption)
+                .font(.callout)
                 .foregroundStyle(Color.accentColor)
                 .help("Reset category and repository filters")
             }
@@ -166,7 +166,7 @@ private struct FDroidAppRowView: View {
                     }
                 }
                 Text(app.summary.isEmpty ? app.packageName : app.summary)
-                    .font(.caption)
+                    .font(.subheadline)
                     .foregroundStyle(.secondary)
                     .lineLimit(2)
             }
@@ -303,7 +303,7 @@ struct FDroidAppDetailView: View {
             ) { _ in
                 if fdroid.selectedAppVersionOptions.isEmpty {
                     Text("No compatible APK versions listed in this repository.")
-                        .font(.caption)
+                        .font(.callout)
                         .foregroundStyle(.secondary)
                 } else {
                     Picker("Version", selection: $fdroid.selectedVersionSha256) {
@@ -366,7 +366,7 @@ struct FDroidAppDetailView: View {
             DetailSection("Permissions", boxed: true) {
                 if v.permissions.isEmpty {
                     Text("No Android permissions requested by this version.")
-                        .font(.caption)
+                        .font(.callout)
                         .foregroundStyle(.secondary)
                 } else {
                     DisclosureGroup(
@@ -381,7 +381,7 @@ struct FDroidAppDetailView: View {
                                         .foregroundStyle(.secondary)
                                     VStack(alignment: .leading, spacing: 1) {
                                         Text(Self.shortPermissionName(permission))
-                                            .font(.caption.weight(.medium))
+                                            .font(.callout.weight(.medium))
                                         Text(permission)
                                             .font(.caption2.monospaced())
                                             .foregroundStyle(.secondary)

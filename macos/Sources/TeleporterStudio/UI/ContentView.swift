@@ -110,7 +110,7 @@ struct ContentView: View {
         case .fdroidRepo:
             "Its apps will leave the catalog and stop getting updates from it. Apps already on your phone stay installed."
         case .gitRepo:
-            "Teleporter will stop checking it for updates and forget its pinned signing certificate. The app stays installed on your phone."
+            "Teleporter will stop checking it for updates and forget the signer you trusted. The app stays installed on your phone."
         }
     }
 
@@ -155,7 +155,7 @@ struct ContentView: View {
                 ContentUnavailableView(
                     "Select a Git Repository",
                     systemImage: "shippingbox",
-                    description: Text("Choose a tracked GitHub repository to view Markdown release notes and pick a compatible APK asset.")
+                    description: Text("Choose a tracked GitHub repository to view Markdown release notes and choose an APK.")
                 )
             }
         case .updates:
