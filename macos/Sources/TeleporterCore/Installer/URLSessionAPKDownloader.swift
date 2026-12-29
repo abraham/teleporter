@@ -284,7 +284,7 @@ private final class StreamingAPKTaskDelegate: NSObject, URLSessionDataDelegate, 
     private var hasher = SHA256()
     private var expectedLength: Int64?
     private var totalWritten: Int64 = 0
-    private var lastReported: Int64 = 0
+    private var progressThrottle = ProgressThrottle()
     private var resumedFromBytes: Int64 = 0
     private var responseMetadata = APKDownloadMetadata()
     private var isNotModified = false
@@ -394,7 +394,6 @@ private final class StreamingAPKTaskDelegate: NSObject, URLSessionDataDelegate, 
                 fileHandle = handle
                 resumedFromBytes = requestedRangeOffset
                 totalWritten = requestedRangeOffset
-                lastReported = requestedRangeOffset
                 expectedLength = resolvedTotal
                 responseMetadata = meta
                 shouldDeletePartOnError = false
@@ -432,7 +431,6 @@ private final class StreamingAPKTaskDelegate: NSObject, URLSessionDataDelegate, 
             fileHandle = handle
             resumedFromBytes = 0
             totalWritten = 0
-            lastReported = 0
             expectedLength = resolvedTotal
             responseMetadata = meta
             shouldDeletePartOnError = false
@@ -461,8 +459,7 @@ private final class StreamingAPKTaskDelegate: NSObject, URLSessionDataDelegate, 
                     hasher.update(data: data)
                 }
                 totalWritten += Int64(data.count)
-                if totalWritten - lastReported >= 65_536 {
-                    lastReported = totalWritten
+                if progressThrottle.shouldEmit() {
                     progressToEmit = APKDownloadProgress(bytesWritten: totalWritten, totalBytes: expectedLength)
                 }
             } catch {
