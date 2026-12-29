@@ -1,5 +1,6 @@
 package studio.teleporter.companion.ui
 
+import androidx.annotation.StringRes
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
@@ -19,6 +20,7 @@ import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import studio.teleporter.companion.AppContainer
+import studio.teleporter.companion.R
 import studio.teleporter.companion.data.db.CompanionSettings
 import studio.teleporter.companion.domain.model.AvailableUpdate
 import studio.teleporter.companion.domain.model.FDroidRepo
@@ -44,7 +46,7 @@ data class CompanionUiState(
 }
 
 sealed class CompanionUiEvent {
-    data class ShowMessage(val message: String) : CompanionUiEvent()
+    data class ShowError(@StringRes val messageRes: Int, val detail: String?) : CompanionUiEvent()
 }
 
 class CompanionViewModel(
@@ -63,7 +65,7 @@ class CompanionViewModel(
 ) : ViewModel() {
 
     private val scope: CoroutineScope = coroutineScope ?: viewModelScope
-    private val dismissedFailedCheckMessage = MutableStateFlow<String?>(null)
+    private val dismissedCheckFailure = MutableStateFlow<UpdateCheckFailure?>(null)
 
     private val _events = Channel<CompanionUiEvent>(Channel.BUFFERED)
     val events: Flow<CompanionUiEvent> = _events.receiveAsFlow()
@@ -71,7 +73,7 @@ class CompanionViewModel(
     private val updatesStateFlow: Flow<AsyncState<List<AvailableUpdate>>> = availableUpdates
         .map<List<AvailableUpdate>, AsyncState<List<AvailableUpdate>>> { AsyncState.Success(it) }
         .onStart { emit(AsyncState.Loading()) }
-        .catch { e -> emit(AsyncState.Error(e.message ?: "Failed to load updates")) }
+        .catch { e -> emit(AsyncState.Error(e.message.orEmpty())) }
 
     private val syncedSourcesFlow: Flow<SyncedSourcesSummary> = combine(
         fdroidRepos.catch { emit(emptyList()) },
@@ -84,13 +86,11 @@ class CompanionViewModel(
     }
 
     private val resolvedCheckStatusFlow: Flow<UpdateCheckStatus> = combine(
-        updateCheckStatus.catch { e ->
-            emit(UpdateCheckStatus.Failed(e.message ?: "Unable to observe update check status"))
-        },
-        dismissedFailedCheckMessage,
-    ) { status, dismissedMsg ->
+        updateCheckStatus.catch { emit(UpdateCheckStatus.Failed(UpdateCheckFailure.FAILED)) },
+        dismissedCheckFailure,
+    ) { status, dismissed ->
         when {
-            status is UpdateCheckStatus.Failed && status.message == dismissedMsg -> UpdateCheckStatus.Idle
+            status is UpdateCheckStatus.Failed && status.reason == dismissed -> UpdateCheckStatus.Idle
             else -> status
         }
     }
@@ -115,18 +115,18 @@ class CompanionViewModel(
     )
 
     fun checkForUpdatesNow() {
-        dismissedFailedCheckMessage.value = null
+        dismissedCheckFailure.value = null
         try {
             onCheckNow()
         } catch (e: Exception) {
-            emitError("Failed to start update check", e)
+            emitError(R.string.error_start_check, e)
         }
     }
 
     fun dismissUpdateCheckError() {
         val current = uiState.value.updateCheckStatus
         if (current is UpdateCheckStatus.Failed) {
-            dismissedFailedCheckMessage.value = current.message
+            dismissedCheckFailure.value = current.reason
         }
     }
 
@@ -134,7 +134,7 @@ class CompanionViewModel(
         try {
             onDismissIssues()
         } catch (e: Exception) {
-            emitError("Failed to dismiss issues", e)
+            emitError(R.string.error_dismiss_issues, e)
         }
     }
 
@@ -142,7 +142,7 @@ class CompanionViewModel(
         try {
             onUpdateDailyChecksEnabled(enabled)
         } catch (e: Exception) {
-            emitError("Failed to update daily checks setting", e)
+            emitError(R.string.error_save_daily_checks, e)
         }
     }
 
@@ -150,7 +150,7 @@ class CompanionViewModel(
         try {
             onUpdateNotificationsEnabled(enabled)
         } catch (e: Exception) {
-            emitError("Failed to update notification setting", e)
+            emitError(R.string.error_save_notifications, e)
         }
     }
 
@@ -158,14 +158,13 @@ class CompanionViewModel(
         try {
             onUpdateWifiOnly(wifiOnly)
         } catch (e: Exception) {
-            emitError("Failed to update network preference", e)
+            emitError(R.string.error_save_network, e)
         }
     }
 
-    private fun emitError(prefix: String, e: Exception) {
-        val detail = e.message?.takeIf { it.isNotBlank() } ?: "Unexpected error"
+    private fun emitError(@StringRes messageRes: Int, e: Exception) {
         scope.launch {
-            _events.send(CompanionUiEvent.ShowMessage("$prefix: $detail"))
+            _events.send(CompanionUiEvent.ShowError(messageRes, e.message?.takeIf { it.isNotBlank() }))
         }
     }
 

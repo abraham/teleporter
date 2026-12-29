@@ -7,6 +7,7 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.content.res.Resources
 import android.os.Build
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
@@ -29,10 +30,10 @@ class UpdateNotificationManager(
         val manager = appContext.getSystemService(NotificationManager::class.java) ?: return
         val channel = NotificationChannel(
             CHANNEL_ID,
-            "App Updates",
+            appContext.getString(R.string.notification_channel_name),
             NotificationManager.IMPORTANCE_DEFAULT,
         ).apply {
-            description = "Notifications when updates for sideloaded apps are ready to install via Teleporter Studio."
+            description = appContext.getString(R.string.notification_channel_description)
         }
         manager.createNotificationChannel(channel)
     }
@@ -77,7 +78,7 @@ class UpdateNotificationManager(
         val history = preferences.readNotificationHistory()
         if (history.lastNotifiedDigest != null) {
             ensureChannel()
-            val content = NotificationDeduplicator.formatContent(remainingUpdates)
+            val content = NotificationDeduplicator.contentFor(remainingUpdates)
             if (post(content, silentUpdate = true)) {
                 preferences.recordNotified(
                     NotificationDeduplicator.computeDigest(remainingUpdates),
@@ -131,18 +132,25 @@ class UpdateNotificationManager(
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
 
+        val resources = appContext.resources
         val style = NotificationCompat.InboxStyle()
-        content.inboxLines.forEach { style.addLine(it) }
-        content.summaryText?.let { style.setSummaryText(it) }
+        content.listedUpdates.forEach {
+            style.addLine(resources.getString(R.string.notification_line, it.appName, it.versionChangeLabel))
+        }
+        if (content.unlistedCount > 0) {
+            style.setSummaryText(
+                resources.getQuantityString(R.plurals.notification_more, content.unlistedCount, content.unlistedCount),
+            )
+        }
 
         val notification = NotificationCompat.Builder(appContext, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_stat_teleporter)
-            .setContentTitle(content.title)
-            .setContentText(content.text)
+            .setContentTitle(content.title(resources))
+            .setContentText(content.text(resources))
             .setStyle(style)
             .setContentIntent(tapPendingIntent)
-            .addAction(0, "Check Again", checkAgainPendingIntent)
-            .addAction(0, "Dismiss", dismissPendingIntent)
+            .addAction(0, resources.getString(R.string.notification_check_again), checkAgainPendingIntent)
+            .addAction(0, resources.getString(R.string.dismiss), dismissPendingIntent)
             .setAutoCancel(true)
             .setOnlyAlertOnce(silentUpdate)
             .build()
@@ -154,5 +162,23 @@ class UpdateNotificationManager(
     companion object {
         const val CHANNEL_ID = "updates_available"
         const val NOTIFICATION_ID = 1001
+    }
+}
+
+internal fun NotificationContent.title(resources: Resources): String {
+    val single = updates.singleOrNull()
+    return if (single != null) {
+        resources.getString(R.string.notification_title_single, single.appName)
+    } else {
+        resources.getQuantityString(R.plurals.notification_title_multiple, updates.size, updates.size)
+    }
+}
+
+internal fun NotificationContent.text(resources: Resources): String {
+    val single = updates.singleOrNull()
+    return if (single != null) {
+        resources.getString(R.string.notification_text_single, single.versionChangeLabel)
+    } else {
+        resources.getString(R.string.notification_text_multiple)
     }
 }

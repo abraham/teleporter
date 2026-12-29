@@ -1,4 +1,119 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Teleporter Companion</string>
+    <string name="app_title">Teleporter</string>
+    <string name="list_separator">" • "</string>
+
+    <!-- App bar -->
+    <string name="action_check_now">Check for updates now</string>
+    <string name="action_check_queued">Waiting for network to check updates</string>
+    <string name="action_check_running">Checking for updates</string>
+    <string name="settings">Settings</string>
+
+    <!-- Status header -->
+    <string name="status_loading">Loading updates…</string>
+    <string name="status_load_failed">Couldn\'t load saved updates</string>
+    <plurals name="status_updates_ready">
+        <item quantity="one">%d update ready</item>
+        <item quantity="other">%d updates ready</item>
+    </plurals>
+    <string name="status_waiting_for_network">Waiting for network…</string>
+    <string name="status_checking">Checking for updates…</string>
+    <string name="status_ready_to_check">Ready to check for updates</string>
+    <string name="status_up_to_date">All apps up to date</string>
+    <string name="status_connect_to_install">Connect to Teleporter Studio on your Mac to install.</string>
+    <string name="status_connect_to_sync">Connect via USB to Teleporter Studio on your Mac to sync sources.</string>
+    <!-- %1$s is a relative time, such as "10 min. ago" -->
+    <string name="status_checked">Checked %1$s</string>
+    <string name="status_not_checked">Not checked yet</string>
+    <!-- %1$s is a relative time, such as "1 hr. ago" -->
+    <string name="status_synced">Synced %1$s</string>
+    <string name="status_daily_checks_off">Daily checks off</string>
+    <string name="check_now">Check now</string>
+    <string name="checking">Checking…</string>
+    <string name="loading_updates">Loading updates</string>
+
+    <!-- Banners -->
+    <string name="retry">Retry</string>
+    <string name="dismiss">Dismiss</string>
+    <plurals name="source_issues">
+        <item quantity="one">%d source issue</item>
+        <item quantity="other">%d source issues</item>
+    </plurals>
+    <string name="source_issue_item">• %1$s</string>
+    <string name="notifications_off_title">Notifications off</string>
+    <string name="notifications_off_text">Get notified when daily checks find updates.</string>
+    <string name="enable">Enable</string>
+    <string name="update_check_failed">Update check failed. Check your connection and try again.</string>
+    <string name="update_check_cancelled">Update check was cancelled.</string>
+    <string name="load_updates_failed">Failed to load updates</string>
+
+    <!-- Update cards -->
+    <string name="update_versions_description">Update from %1$s to %2$s</string>
+    <string name="update_source_description">Source: %1$s</string>
+    <string name="whats_new">What\'s new</string>
+    <string name="show_less">Show less</string>
+    <!-- %1$s is an app name -->
+    <string name="show_notes_description">Show release notes for %1$s</string>
+    <!-- %1$s is an app name -->
+    <string name="hide_notes_description">Show less release notes for %1$s</string>
+
+    <!-- Notification permission dialog -->
+    <string name="notifications_blocked_title">Notifications are off</string>
+    <string name="notifications_blocked_text">Teleporter doesn\'t have permission to send notifications. You can allow them in system settings.</string>
+    <string name="open_settings">Open settings</string>
+    <string name="not_now">Not now</string>
+
+    <!-- Settings -->
+    <string name="setting_notifications_title">Update notifications</string>
+    <string name="setting_notifications_text">Notify when synced sources have app updates.</string>
+    <string name="setting_notifications_permission_text">Allow notification permission to be alerted about updates.</string>
+    <string name="setting_daily_checks_title">Daily update checks</string>
+    <string name="setting_daily_checks_text">Check for updates automatically once a day.</string>
+    <string name="setting_wifi_only_title">Wi-Fi only</string>
+    <string name="setting_wifi_only_text">Run daily background checks only on unmetered networks.</string>
+    <!-- %1$s is a relative time, such as "1 hr. ago" -->
+    <string name="settings_synced">Synced with Mac %1$s</string>
+    <string name="settings_not_synced">Not synced with Mac yet — connect via USB to Teleporter Studio</string>
+    <plurals name="fdroid_repos">
+        <item quantity="one">%d F-Droid repo</item>
+        <item quantity="other">%d F-Droid repos</item>
+    </plurals>
+    <plurals name="github_apps">
+        <item quantity="one">%d GitHub app</item>
+        <item quantity="other">%d GitHub apps</item>
+    </plurals>
+    <!-- %1$s is a list, such as "2 F-Droid repos • 3 GitHub apps" -->
+    <string name="settings_tracking">Tracking %1$s from Mac</string>
+    <!-- %1$s is a version, such as "v0.4.0 (400)" -->
+    <string name="settings_version">Teleporter Companion %1$s</string>
+
+    <!-- Snackbar errors. The detail comes from the system and may be in English. -->
+    <string name="error_with_detail">%1$s: %2$s</string>
+    <string name="error_unexpected">Unexpected error</string>
+    <string name="error_start_check">Failed to start update check</string>
+    <string name="error_dismiss_issues">Failed to dismiss issues</string>
+    <string name="error_save_daily_checks">Failed to update daily checks setting</string>
+    <string name="error_save_notifications">Failed to update notification setting</string>
+    <string name="error_save_network">Failed to update network preference</string>
+
+    <!-- Notifications -->
+    <string name="notification_channel_name">App updates</string>
+    <string name="notification_channel_description">Notifications when updates for sideloaded apps are ready to install via Teleporter Studio.</string>
+    <!-- %1$s is an app name -->
+    <string name="notification_title_single">Update available for %1$s</string>
+    <plurals name="notification_title_multiple">
+        <item quantity="one">%d app update available</item>
+        <item quantity="other">%d app updates available</item>
+    </plurals>
+    <!-- %1$s is a version change, such as "1.0 → 1.1" -->
+    <string name="notification_text_single">%1$s • Connect to Teleporter Studio on your Mac to update</string>
+    <string name="notification_text_multiple">Connect to Teleporter Studio on your Mac to update</string>
+    <!-- %1$s is an app name, %2$s a version change such as "1.0 → 1.1" -->
+    <string name="notification_line">%1$s %2$s</string>
+    <plurals name="notification_more">
+        <item quantity="one">+ %d more</item>
+        <item quantity="other">+ %d more</item>
+    </plurals>
+    <string name="notification_check_again">Check again</string>
 </resources>

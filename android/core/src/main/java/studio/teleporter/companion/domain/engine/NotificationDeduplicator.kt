@@ -6,12 +6,15 @@ import java.util.concurrent.TimeUnit
 import studio.teleporter.companion.domain.model.AvailableUpdate
 import studio.teleporter.companion.domain.model.NotificationHistory
 
-data class NotificationContent(
-    val title: String,
-    val text: String,
-    val inboxLines: List<String>,
-    val summaryText: String?,
-)
+/** The updates to notify about, sorted by app name. The app turns them into localized text. */
+data class NotificationContent(val updates: List<AvailableUpdate>) {
+    val listedUpdates: List<AvailableUpdate> get() = updates.take(MAX_LISTED_UPDATES)
+    val unlistedCount: Int get() = updates.size - listedUpdates.size
+
+    private companion object {
+        const val MAX_LISTED_UPDATES = 5
+    }
+}
 
 sealed class NotificationDecision {
     data object Cancel : NotificationDecision()
@@ -21,7 +24,6 @@ sealed class NotificationDecision {
 
 object NotificationDeduplicator {
     val WEEKLY_REMINDER_MILLIS: Long = TimeUnit.DAYS.toMillis(7)
-    private const val MAX_INBOX_LINES = 5
 
     fun computeDigest(updates: List<AvailableUpdate>): String {
         val canonical = updates
@@ -35,28 +37,8 @@ object NotificationDeduplicator {
         }
     }
 
-    fun formatContent(updates: List<AvailableUpdate>): NotificationContent {
-        val sorted = updates.sortedBy { it.appName.lowercase() }
-        if (sorted.size == 1) {
-            val u = sorted.first()
-            return NotificationContent(
-                title = "Update available for ${u.appName}",
-                text = "${u.versionChangeLabel} • Connect to Teleporter Studio on your Mac to update",
-                inboxLines = listOf("${u.appName} ${u.versionChangeLabel}"),
-                summaryText = null,
-            )
-        }
-        val visible = sorted.take(MAX_INBOX_LINES)
-            .map { "${it.appName} ${it.versionChangeLabel}" }
-        val overflow = sorted.size - visible.size
-        val summary = if (overflow > 0) "+ $overflow more" else null
-        return NotificationContent(
-            title = "${sorted.size} app updates available",
-            text = "Connect to Teleporter Studio on your Mac to update",
-            inboxLines = visible,
-            summaryText = summary,
-        )
-    }
+    fun contentFor(updates: List<AvailableUpdate>): NotificationContent =
+        NotificationContent(updates.sortedBy { it.appName.lowercase() })
 
     fun decide(
         updates: List<AvailableUpdate>,
@@ -80,7 +62,7 @@ object NotificationDeduplicator {
 
         return NotificationDecision.Post(
             digest = digest,
-            content = formatContent(updates),
+            content = contentFor(updates),
         )
     }
 }

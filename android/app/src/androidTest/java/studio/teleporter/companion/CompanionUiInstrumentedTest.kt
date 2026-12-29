@@ -9,14 +9,20 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import studio.teleporter.companion.data.db.CompanionSettings
+import studio.teleporter.companion.domain.engine.NotificationContent
 import studio.teleporter.companion.domain.model.AvailableUpdate
+import studio.teleporter.companion.notifications.text
+import studio.teleporter.companion.notifications.title
 import studio.teleporter.companion.ui.AsyncState
 import studio.teleporter.companion.ui.SettingsSheetContent
 import studio.teleporter.companion.ui.SyncedSourcesSummary
@@ -72,6 +78,62 @@ class CompanionUiInstrumentedTest {
 
         composeRule.onNodeWithText("Dismiss").performClick()
         assertTrue(dismissedIssues)
+    }
+
+    @Test
+    fun releaseNotesAreFormattedAndExpandOnlyWhenCutOff() {
+        fun update(name: String, notes: String) = AvailableUpdate(
+            packageName = "org.example.$name",
+            appName = name,
+            sourceId = "github",
+            sourceLabel = "GitHub (example-organization/a-long-repository-name)",
+            installedVersionName = "1.0.0",
+            installedVersionCode = 1,
+            availableVersionLabel = "1.1.0",
+            releaseNotes = notes,
+            detectedAt = 1_700_000_000_000L,
+        )
+
+        composeRule.setContent {
+            TeleporterTheme {
+                UpdatesScreen(
+                    updatesState = AsyncState.Success(listOf(update("Short", "**Fix** <b>it</b>"), update("Tall", "* A\n* B\n* C\n* D"))),
+                    settings = CompanionSettings(lastCheckEpochMillis = 1_700_000_000_000L),
+                    updateCheckStatus = UpdateCheckStatus.Idle,
+                    notificationsGranted = true,
+                    onEnableNotifications = {},
+                    onCheckNow = {},
+                    onDismissIssues = {},
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("Fix it").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("Show release notes for Short").assertDoesNotExist()
+        composeRule.onNodeWithContentDescription("Show release notes for Tall").performScrollTo().performClick()
+        composeRule.onNodeWithContentDescription("Show less release notes for Tall").assertExists()
+    }
+
+    @Test
+    fun notificationTextNamesASingleAppAndCountsSeveral() {
+        val resources = InstrumentationRegistry.getInstrumentation().targetContext.resources
+        val update = AvailableUpdate(
+            packageName = "org.example.notes",
+            appName = "Notes",
+            sourceId = "fdroid-official",
+            sourceLabel = "F-Droid",
+            installedVersionName = "0.3.0",
+            installedVersionCode = 1,
+            availableVersionLabel = "v0.4.0",
+            detectedAt = 1_700_000_000_000L,
+        )
+
+        val single = NotificationContent(listOf(update))
+        assertEquals("Update available for Notes", single.title(resources))
+        assertEquals("0.3.0 → 0.4.0 • Connect to Teleporter Studio on your Mac to update", single.text(resources))
+
+        val several = NotificationContent(listOf(update, update.copy(packageName = "org.example.maps")))
+        assertEquals("2 app updates available", several.title(resources))
     }
 
     @Test

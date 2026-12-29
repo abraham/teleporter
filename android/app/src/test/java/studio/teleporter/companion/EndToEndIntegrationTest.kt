@@ -247,7 +247,7 @@ class EndToEndIntegrationTest {
                 nowEpochMillis = 1_700_000_000_000L,
                 weeklyReminderEnabled = true,
             ) as NotificationDecision.Post
-            assertEquals("2 app updates available", notif1.content.title)
+            assertEquals(2, notif1.content.updates.size)
 
             // 2. Second check with persisted ETag & F-Droid timestamp hits 304 Not Modified on GitHub!
             val updatedGitCache = run1.gitCacheUpdates.single()
