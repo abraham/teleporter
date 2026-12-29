@@ -199,6 +199,11 @@ struct FDroidAppDetailView: View {
         return state.fdroid.selectedAppVersions.first
     }
 
+    private var installAction: InstallAction {
+        guard let selectedVersion else { return installed == nil ? .install : .reinstall }
+        return InstallAction(version: selectedVersion, installed: installed)
+    }
+
     var body: some View {
         let screenshotURLs = state.fdroid.screenshotURLs(for: app)
 
@@ -277,7 +282,7 @@ struct FDroidAppDetailView: View {
         } actions: { alignment in
             AppInstallActionBar(
                 alignment: alignment,
-                primaryTitle: installed == nil ? "Install via USB" : "Update via USB",
+                primaryTitle: installAction.title("via USB"),
                 isDeviceReady: state.device.selectedDevice?.state.isReady == true,
                 canInstall: selectedVersion != nil,
                 canUninstall: installed != nil,

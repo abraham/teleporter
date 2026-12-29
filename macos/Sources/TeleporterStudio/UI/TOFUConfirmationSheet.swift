@@ -53,9 +53,9 @@ struct TOFUConfirmationSheet: View {
                 Spacer()
                 Button("Cancel", action: onCancel)
                     .keyboardShortcut(.cancelAction)
+                // Not the default action: pressing Return must not trust a signer nobody has looked at.
                 Button("Trust, Pin & Install", action: onApprove)
                     .buttonStyle(.borderedProminent)
-                    .keyboardShortcut(.defaultAction)
             }
         }
         .padding(20)

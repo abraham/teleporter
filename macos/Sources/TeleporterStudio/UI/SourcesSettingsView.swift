@@ -46,11 +46,8 @@ struct SourcesListView: View {
                                 .disabled(state.fdroid.isSyncing)
                                 if repo.id != AppState.officialFDroidRepo.id {
                                     Divider()
-                                    Button("Remove Repository", role: .destructive) {
-                                        if selection == .fdroidRepo(repo.id) {
-                                            selection = .fdroidRepo(AppState.officialFDroidRepo.id)
-                                        }
-                                        state.fdroid.deleteRepo(id: repo.id)
+                                    Button("Remove Repository…", role: .destructive) {
+                                        state.alerts.pendingSourceRemoval = .fdroidRepo(id: repo.id, name: repo.config.name)
                                     }
                                 }
                             }
@@ -134,9 +131,7 @@ struct SourceDetailView: View {
         switch selection {
         case let .fdroidRepo(repoID):
             if let repo = state.fdroid.repos.first(where: { $0.id == repoID }) {
-                FDroidRepoDetailView(state: state, repo: repo) {
-                    selection = state.fdroid.repos.first(where: { $0.id != repoID }).map { .fdroidRepo($0.id) }
-                }
+                FDroidRepoDetailView(state: state, repo: repo)
             } else {
                 ContentUnavailableView(
                     "Select a Source",
@@ -159,7 +154,6 @@ struct SourceDetailView: View {
 private struct FDroidRepoDetailView: View {
     @Bindable var state: AppState
     let repo: StoredFDroidRepo
-    let onRemoved: () -> Void
 
     private var isOfficial: Bool {
         repo.id == AppState.officialFDroidRepo.id
@@ -197,9 +191,8 @@ private struct FDroidRepoDetailView: View {
                     }
 
                     if !isOfficial {
-                        Button("Remove", role: .destructive) {
-                            state.fdroid.deleteRepo(id: repo.id)
-                            onRemoved()
+                        Button("Remove…", role: .destructive) {
+                            state.alerts.pendingSourceRemoval = .fdroidRepo(id: repo.id, name: repo.config.name)
                         }
                     }
 

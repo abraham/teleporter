@@ -26,6 +26,11 @@ struct GitAppDetailView: View {
         state.gitRepos.selectedAsset(for: app.id)
     }
 
+    private var installAction: InstallAction {
+        guard let displayedRelease else { return installed == nil ? .install : .reinstall }
+        return InstallAction(release: displayedRelease, app: app.config, installed: installed)
+    }
+
     var body: some View {
         DetailPageContainer {
             headerSection
@@ -142,7 +147,7 @@ struct GitAppDetailView: View {
         } actions: { alignment in
             AppInstallActionBar(
                 alignment: alignment,
-                primaryTitle: installed == nil ? "Install APK" : "Update APK",
+                primaryTitle: installAction.title("APK"),
                 isDeviceReady: state.device.selectedDevice?.state.isReady == true,
                 canInstall: selectedAsset != nil,
                 canUninstall: app.config.pinnedPackageName != nil && installed != nil,

@@ -86,9 +86,39 @@ struct ContentView: View {
         } message: { pending in
             Text("Uninstalling this app from \(pending.deviceName) will permanently delete its local data.")
         }
+        .confirmationDialog(
+            "Remove \(alerts.pendingSourceRemoval?.name ?? "Repository")?",
+            isPresented: Binding(
+                get: { alerts.pendingSourceRemoval != nil },
+                set: { if !$0 { alerts.pendingSourceRemoval = nil } }
+            ),
+            titleVisibility: .visible,
+            presenting: alerts.pendingSourceRemoval
+        ) { source in
+            Button("Remove Repository", role: .destructive) { remove(source) }
+            Button("Cancel", role: .cancel) {}
+        } message: { source in
+            Text(Self.removalMessage(for: source))
+        }
         .frame(minWidth: 960, minHeight: 620)
         .onAppear {
             state.device.startMonitoringDevices()
+        }
+    }
+
+    private func remove(_ source: PendingSourceRemoval) {
+        if case let .fdroidRepo(id, _) = source, selectedSourceItem == .fdroidRepo(id) {
+            selectedSourceItem = .fdroidRepo(AppState.officialFDroidRepo.id)
+        }
+        state.removeSource(source)
+    }
+
+    private static func removalMessage(for source: PendingSourceRemoval) -> String {
+        switch source {
+        case .fdroidRepo:
+            "Its apps will leave the catalog and stop getting updates from it. Apps already on your phone stay installed."
+        case .gitRepo:
+            "Teleporter will stop checking it for updates and forget its pinned signing certificate. The app stays installed on your phone."
         }
     }
 
@@ -152,7 +182,7 @@ struct ContentView: View {
             } else {
                 ContentUnavailableView(
                     "Select an Installed App",
-                    systemImage: "iphone",
+                    systemImage: "smartphone",
                     description: Text("Choose an app from your connected device to view its source, signing certificate, or update ignore setting.")
                 )
             }

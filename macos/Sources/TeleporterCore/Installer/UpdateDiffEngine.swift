@@ -352,29 +352,8 @@ public struct UpdateDiffEngine: Sendable {
             )
         }
 
-        let lastInstallApplies = stored.config.lastInstallApplies(to: installed)
-        let lastInstalledTag = lastInstallApplies ? stored.config.lastInstalledTag : nil
-
-        // Exact release ID or normalized tag match -> already up to date.
-        if lastInstallApplies, let lastId = stored.config.lastInstalledReleaseId, lastId == release.id {
+        guard InstallAction(release: release, app: stored.config, installed: installed) == .update else {
             return .upToDate
-        }
-        if let lastTag = lastInstalledTag,
-           VersionComparator.normalizeTag(lastTag) == VersionComparator.normalizeTag(release.tagName) {
-            return .upToDate
-        }
-
-        // SemVer comparison guard against installed versionName (and lastInstalledTag).
-        if let candidateSemVer = VersionComparator.parse(release.tagName) {
-            if let installedSemVer = VersionComparator.parse(installed.versionName),
-               candidateSemVer <= installedSemVer {
-                return .upToDate
-            }
-            if let lastTag = lastInstalledTag,
-               let lastSemVer = VersionComparator.parse(lastTag),
-               candidateSemVer <= lastSemVer {
-                return .upToDate
-            }
         }
 
         let update = AvailableUpdate(

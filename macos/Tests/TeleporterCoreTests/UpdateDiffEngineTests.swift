@@ -310,6 +310,46 @@ struct UpdateDiffEngineTests {
         #expect(report.eligibleUpdates[0].source.sourceId == "fdroid-official")
     }
 
+    @Test("F-Droid versions are compared by version code", arguments: [
+        (nil, .install), (9, .update), (10, .reinstall), (11, .installOlder),
+    ] as [(Int64?, InstallAction)])
+    func fdroidInstallAction(installedCode: Int64?, expected: InstallAction) {
+        let version = FDroidPackageVersion(
+            packageName: "org.example", versionCode: 10, versionName: "1.0", apkPath: "/a.apk",
+            sha256: "", size: 1, minSdkVersion: nil, targetSdkVersion: nil, maxSdkVersion: nil,
+            signerSha256s: [], nativeCode: [], added: nil, whatsNew: nil
+        )
+        let installed = installedCode.map {
+            InstalledPackageInfo(packageName: "org.example", versionCode: $0, versionName: "1.0")
+        }
+        #expect(InstallAction(version: version, installed: installed) == expected)
+    }
+
+    @Test("Git releases are compared by the recorded install, then by the version in the tag", arguments: [
+        ("v1.2", "1.1", nil, .update),
+        ("v1.2", "1.2.0", nil, .reinstall),
+        ("v1.2", "1.3", nil, .installOlder),
+        // The app's own version doesn't follow the tags, so the recorded tag decides.
+        ("v5.0", "1.0", "v5.0", .reinstall),
+        ("v4.0", "1.0", "v5.0", .installOlder),
+        ("v6.0", "1.0", "v5.0", .update),
+        ("nightly", "1.0", "nightly", .reinstall),
+        ("nightly", "1.0", nil, .update),
+    ] as [(String, String, String?, InstallAction)])
+    func gitInstallAction(tag: String, installedName: String, lastTag: String?, expected: InstallAction) {
+        let app = GitReleaseAppConfig(
+            id: "gh", provider: .github, displayName: "App", repoUrl: "https://github.com/o/r", owner: "o", repo: "r",
+            lastInstalledTag: lastTag
+        )
+        let release = GitRelease(
+            id: "1", tagName: tag, name: tag, body: "", isDraft: false, isPrerelease: false,
+            publishedAt: nil, htmlURL: nil, assets: []
+        )
+        let installed = InstalledPackageInfo(packageName: "org.example", versionCode: 1, versionName: installedName)
+        #expect(InstallAction(release: release, app: app, installed: installed) == expected)
+        #expect(InstallAction(release: release, app: app, installed: nil) == .install)
+    }
+
     @Test("An install recorded on another phone does not hide this phone's update")
     func lastInstallFromAnotherPhone() async throws {
         let store = CatalogStore(database: try AppDatabase.inMemory())

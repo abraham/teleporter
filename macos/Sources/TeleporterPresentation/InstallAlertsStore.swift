@@ -17,7 +17,7 @@ public enum SidebarSection: String, CaseIterable, Identifiable, Hashable, Sendab
         case .updates: return "arrow.down.circle"
         case .fdroidCatalog: return "square.grid.2x2"
         case .gitRepos: return "shippingbox"
-        case .installed: return "iphone"
+        case .installed: return "smartphone"
         case .sourcesSettings: return "books.vertical"
         }
     }
@@ -105,6 +105,18 @@ public struct PendingUninstall: Equatable, Sendable {
     }
 }
 
+/// A repository waiting for confirmation before it is removed.
+public enum PendingSourceRemoval: Equatable, Sendable {
+    case fdroidRepo(id: String, name: String)
+    case gitRepo(id: String, name: String)
+
+    public var name: String {
+        switch self {
+        case let .fdroidRepo(_, name), let .gitRepo(_, name): name
+        }
+    }
+}
+
 /// How to recover from an install that needs the existing app removed, tied to the phone it failed on.
 public struct PendingReinstall {
     public let deviceSerial: String
@@ -123,6 +135,7 @@ public final class InstallAlertsStore {
     public private(set) var diagnosticDeviceName: String?
     public var showingUSBOnboarding = false
     public var pendingUninstall: PendingUninstall?
+    public var pendingSourceRemoval: PendingSourceRemoval?
 
     public var pendingTOFURequest: PendingTOFURequest? {
         didSet {
