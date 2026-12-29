@@ -50,10 +50,7 @@ struct DeviceToolbarStatusView: View {
                     .foregroundStyle(.secondary)
                     .accessibilityHidden(true)
             }
-            .padding(.horizontal, 8)
-            .padding(.vertical, 3)
         }
-        .buttonStyle(.bordered)
         .accessibilityLabel("Android Device: \(readiness.headline)")
         .help("Inspect connected Android device, switch devices, or sync Teleporter Companion")
         .popover(isPresented: $showingPopover, arrowEdge: .bottom) {

@@ -12,26 +12,23 @@ struct SidebarView: View {
                 .tag(section)
         }
         .listStyle(.sidebar)
-        .safeAreaInset(edge: .bottom, spacing: 0) {
-            VStack(spacing: 0) {
-                Divider()
-                SettingsLink {
-                    HStack(spacing: 8) {
-                        Label("Settings…", systemImage: "gearshape")
-                            .font(.subheadline)
-                        Spacer()
-                        Text("⌘,")
-                            .font(.caption2)
-                            .foregroundStyle(.tertiary)
-                    }
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 9)
-                    .contentShape(Rectangle())
+        .safeAreaBar(edge: .bottom, spacing: 0) {
+            SettingsLink {
+                HStack(spacing: 8) {
+                    Label("Settings…", systemImage: "gearshape")
+                        .font(.subheadline)
+                    Spacer()
+                    Text("⌘,")
+                        .font(.caption2)
+                        .foregroundStyle(.tertiary)
                 }
-                .buttonStyle(.plain)
-                .foregroundStyle(.secondary)
-                .help("Open Teleporter Studio Settings (⌘,)")
+                .padding(.horizontal, 14)
+                .padding(.vertical, 9)
+                .contentShape(Rectangle())
             }
+            .buttonStyle(.plain)
+            .foregroundStyle(.secondary)
+            .help("Open Teleporter Studio Settings (⌘,)")
         }
         .navigationTitle("Teleporter Studio")
     }

@@ -8,36 +8,33 @@ struct UpdatesListView: View {
     var body: some View {
         @Bindable var updates = state.updates
 
-        VStack(spacing: 0) {
-            updateAllHeaderBar
-                .padding(.horizontal, 12)
-                .padding(.vertical, 10)
-
-            Divider()
-
-            updatesContent
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-        }
-        .toolbar {
-            ToolbarItemGroup(placement: .primaryAction) {
-                Button {
-                    Task { await state.refreshAllSourcesAndDevice() }
-                } label: {
-                    if state.fdroid.isSyncing || state.gitRepos.isRefreshing || state.device.isLoadingDevice {
-                        ProgressView().controlSize(.small)
-                    } else {
-                        Label("Refresh All", systemImage: "arrow.clockwise")
-                    }
-                }
-                .disabled(state.fdroid.isSyncing || state.gitRepos.isRefreshing || state.device.isLoadingDevice)
-                .accessibilityLabel(
-                    (state.fdroid.isSyncing || state.gitRepos.isRefreshing || state.device.isLoadingDevice)
-                        ? "Refreshing All Sources and Device"
-                        : "Refresh All"
-                )
-                .help("Sync F-Droid, check GitHub releases, and refresh installed apps")
+        updatesContent
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .safeAreaBar(edge: .top, spacing: 0) {
+                updateAllHeaderBar
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 10)
             }
-        }
+            .toolbar {
+                ToolbarItemGroup(placement: .primaryAction) {
+                    Button {
+                        Task { await state.refreshAllSourcesAndDevice() }
+                    } label: {
+                        if state.fdroid.isSyncing || state.gitRepos.isRefreshing || state.device.isLoadingDevice {
+                            ProgressView().controlSize(.small)
+                        } else {
+                            Label("Refresh All", systemImage: "arrow.clockwise")
+                        }
+                    }
+                    .disabled(state.fdroid.isSyncing || state.gitRepos.isRefreshing || state.device.isLoadingDevice)
+                    .accessibilityLabel(
+                        (state.fdroid.isSyncing || state.gitRepos.isRefreshing || state.device.isLoadingDevice)
+                            ? "Refreshing All Sources and Device"
+                            : "Refresh All"
+                    )
+                    .help("Sync F-Droid, check GitHub releases, and refresh installed apps")
+                }
+            }
     }
 
     @ViewBuilder
@@ -98,15 +95,7 @@ struct UpdatesListView: View {
         } else {
             let inlineError = reportState.errorMessage ?? inspectionState.errorMessage
 
-            VStack(spacing: 0) {
-                if let inlineError {
-                    AsyncErrorBanner(message: inlineError) {
-                        Task { await state.refreshAllSourcesAndDevice() }
-                    }
-                    .padding(.horizontal, 12)
-                    .padding(.top, 8)
-                }
-
+            Group {
                 if updates.report.eligibleUpdates.isEmpty
                     && updates.report.disabledAppUpdates.isEmpty
                     && updates.report.signatureMismatches.isEmpty
@@ -198,6 +187,16 @@ struct UpdatesListView: View {
                         }
                     }
                     .listStyle(.inset)
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .safeAreaBar(edge: .top, spacing: 0) {
+                if let inlineError {
+                    AsyncErrorBanner(message: inlineError) {
+                        Task { await state.refreshAllSourcesAndDevice() }
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 8)
                 }
             }
         }
