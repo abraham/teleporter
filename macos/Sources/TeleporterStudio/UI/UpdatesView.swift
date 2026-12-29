@@ -16,6 +16,7 @@ struct UpdatesListView: View {
             Divider()
 
             updatesContent
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .toolbar {
             ToolbarItemGroup(placement: .primaryAction) {
@@ -435,32 +436,28 @@ struct UpdateDetailView: View {
 
     var body: some View {
         DetailPageContainer {
-            HStack(alignment: .top, spacing: 14) {
+            DetailHeader {
                 UpdateSourceIconView(source: update.source, iconURL: iconURL, iconLoader: state.iconLoader, size: 60)
-
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(update.displayName)
-                        .font(.title.bold())
-                    HStack(spacing: 6) {
-                        Text(update.packageName)
-                            .font(.caption.monospaced())
-                            .foregroundStyle(.secondary)
-                            .textSelection(.enabled)
-                        CopyButton(text: update.packageName, label: "package ID", iconOnly: true)
-                    }
-                    HStack(spacing: 8) {
-                        Text("v\(update.installedVersionName) → \(update.availableVersionLabel)")
-                            .font(.subheadline.monospaced())
-                        StatusBadge.source(update.source.sourceLabel, tint: .accentColor, size: .regular)
-                        if update.isDisabled {
-                            StatusBadge.disabled("Disabled on device", size: .regular)
-                        }
+            } info: {
+                Text(update.displayName)
+                    .font(.title.bold())
+                HStack(spacing: 6) {
+                    Text(update.packageName)
+                        .font(.caption.monospaced())
+                        .foregroundStyle(.secondary)
+                        .textSelection(.enabled)
+                    CopyButton(text: update.packageName, label: "package ID", iconOnly: true)
+                }
+                HStack(spacing: 8) {
+                    Text("v\(update.installedVersionName) → \(update.availableVersionLabel)")
+                        .font(.subheadline.monospaced())
+                    StatusBadge.source(update.source.sourceLabel, tint: .accentColor, size: .regular)
+                    if update.isDisabled {
+                        StatusBadge.disabled("Disabled on device", size: .regular)
                     }
                 }
-
-                Spacer()
-
-                HStack(spacing: 8) {
+            } actions: { alignment in
+                AdaptiveButtonRow(alignment: alignment) {
                     switch update.source {
                     case let .fdroid(_, app, _):
                         Button("View in F-Droid") {

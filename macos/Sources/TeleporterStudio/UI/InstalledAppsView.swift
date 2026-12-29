@@ -249,32 +249,28 @@ struct InstalledAppDetailView: View {
 
     var body: some View {
         DetailPageContainer {
-            HStack(alignment: .top, spacing: 14) {
+            DetailHeader {
                 InstalledSourceIconView(source: source, iconURL: iconURL, iconLoader: state.iconLoader, size: 60)
-
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(state.displayName(forPackage: pkg.packageName))
-                        .font(.title.bold())
-                    HStack(spacing: 6) {
-                        Text(pkg.packageName)
-                            .font(.caption.monospaced())
-                            .foregroundStyle(.secondary)
-                            .textSelection(.enabled)
-                        CopyButton(text: pkg.packageName, label: "package ID", iconOnly: true)
-                    }
-                    HStack(spacing: 8) {
-                        Text("v\(pkg.versionName) (code \(pkg.versionCode))")
-                            .font(.subheadline.monospaced())
-                        StatusBadge.source(source.badgeLabel, tint: .accentColor, size: .regular)
-                        if pkg.isDisabled {
-                            StatusBadge.disabled("Disabled on device", size: .regular)
-                        }
+            } info: {
+                Text(state.displayName(forPackage: pkg.packageName))
+                    .font(.title.bold())
+                HStack(spacing: 6) {
+                    Text(pkg.packageName)
+                        .font(.caption.monospaced())
+                        .foregroundStyle(.secondary)
+                        .textSelection(.enabled)
+                    CopyButton(text: pkg.packageName, label: "package ID", iconOnly: true)
+                }
+                HStack(spacing: 8) {
+                    Text("v\(pkg.versionName) (code \(pkg.versionCode))")
+                        .font(.subheadline.monospaced())
+                    StatusBadge.source(source.badgeLabel, tint: .accentColor, size: .regular)
+                    if pkg.isDisabled {
+                        StatusBadge.disabled("Disabled on device", size: .regular)
                     }
                 }
-
-                Spacer()
-
-                HStack(spacing: 8) {
+            } actions: { alignment in
+                AdaptiveButtonRow(alignment: alignment) {
                     switch source {
                     case let .fdroid(match):
                         Button("View in F-Droid") {

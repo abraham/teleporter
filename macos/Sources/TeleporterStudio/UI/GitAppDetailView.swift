@@ -109,42 +109,39 @@ struct GitAppDetailView: View {
     }
 
     private var headerSection: some View {
-        HStack(alignment: .top, spacing: 14) {
+        DetailHeader {
             SourceGlyphIcon(systemImage: "shippingbox.fill", tint: .accentColor, size: 60)
-
-            VStack(alignment: .leading, spacing: 4) {
-                HStack(spacing: 8) {
-                    Text(app.config.displayName)
-                        .font(.title.bold())
-                    if let tag = displayedRelease?.tagName {
-                        StatusBadge.tag(tag, size: .regular)
-                    }
-                    if displayedRelease?.isPrerelease == true {
-                        StatusBadge.prerelease(size: .regular)
-                    }
+        } info: {
+            HStack(spacing: 8) {
+                Text(app.config.displayName)
+                    .font(.title.bold())
+                if let tag = displayedRelease?.tagName {
+                    StatusBadge.tag(tag, size: .regular)
                 }
-
-                HStack(spacing: 8) {
-                    if let url = URL(string: app.config.repoUrl) {
-                        Link("\(app.config.owner)/\(app.config.repo)", destination: url)
-                            .font(.caption.monospaced())
-                    }
-                    if let releaseURL = displayedRelease?.htmlURL {
-                        Link("Release Page", destination: releaseURL)
-                            .font(.caption)
-                    }
-                }
-
-                if let installed {
-                    Text("Installed on device: v\(installed.versionName) (code \(installed.versionCode))")
-                        .font(.caption.weight(.medium))
-                        .foregroundStyle(.green)
+                if displayedRelease?.isPrerelease == true {
+                    StatusBadge.prerelease(size: .regular)
                 }
             }
 
-            Spacer()
+            HStack(spacing: 8) {
+                if let url = URL(string: app.config.repoUrl) {
+                    Link("\(app.config.owner)/\(app.config.repo)", destination: url)
+                        .font(.caption.monospaced())
+                }
+                if let releaseURL = displayedRelease?.htmlURL {
+                    Link("Release Page", destination: releaseURL)
+                        .font(.caption)
+                }
+            }
 
+            if let installed {
+                Text("Installed on device: v\(installed.versionName) (code \(installed.versionCode))")
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(.green)
+            }
+        } actions: { alignment in
             AppInstallActionBar(
+                alignment: alignment,
                 primaryTitle: installed == nil ? "Install APK" : "Update APK",
                 isDeviceReady: state.device.selectedDevice?.state.isReady == true,
                 canInstall: selectedAsset != nil,
