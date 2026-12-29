@@ -37,16 +37,17 @@ jobs:
           fi
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
 
-      - name: Import Developer ID certificate (if configured)
+      - name: Import signing certificate
         id: cert
         env:
           CERT_P12_BASE64: ${{ secrets.MACOS_SIGNING_CERT_P12 }}
           CERT_PASSWORD: ${{ secrets.MACOS_SIGNING_CERT_PASSWORD }}
-          SIGNING_IDENTITY: ${{ secrets.MACOS_SIGNING_IDENTITY }}
         run: |
+          # Every release needs the same certificate. macOS treats an ad-hoc signed update as a different app and asks
+          # users again for access to their saved GitHub token.
           if [ -z "$CERT_P12_BASE64" ]; then
-            echo "No MACOS_SIGNING_CERT_P12 secret configured; falling back to ad-hoc signing."
-            exit 0
+            echo "::error::MACOS_SIGNING_CERT_P12 is not configured"
+            exit 1
           fi
           KEYCHAIN_PATH="$RUNNER_TEMP/teleporter-signing.keychain-db"
           KEYCHAIN_PASS="$(uuidgen)"
@@ -61,12 +62,13 @@ jobs:
           security list-keychain -d user -s "$KEYCHAIN_PATH" login.keychain-db
           rm -f "$CERT_PATH"
 
-          if [ -n "$SIGNING_IDENTITY" ]; then
-            echo "identity=$SIGNING_IDENTITY" >> "$GITHUB_OUTPUT"
-          else
-            DETECTED="$(security find-identity -v -p codesigning "$KEYCHAIN_PATH" | awk -F'"' '/Developer ID Application/{print $2; exit}')"
-            echo "identity=$DETECTED" >> "$GITHUB_OUTPUT"
+          # `find-identity -v` would omit the certificate: it is self-signed, so macOS does not consider it trusted.
+          IDENTITY="$(security find-identity -p codesigning "$KEYCHAIN_PATH" | awk '$1 == "1)" { print $2; exit }')"
+          if [ -z "$IDENTITY" ]; then
+            echo "::error::MACOS_SIGNING_CERT_P12 contains no code signing identity"
+            exit 1
           fi
+          echo "identity=$IDENTITY" >> "$GITHUB_OUTPUT"
 
       - name: Build, sign, and package DMG
         id: package
