@@ -157,6 +157,10 @@ public final class AppState {
 
     public func retryFailedBatchUpdates() async {
         guard let failed = updates.batchProgress?.failedUpdates, !failed.isEmpty else { return }
+        guard let selectedDevice = device.selectedDevice, selectedDevice.serial == updates.batchDeviceSerial else {
+            alerts.errorMessage = "Reconnect the device these updates failed on to retry them."
+            return
+        }
         await runBatchUpdates(failed)
     }
 
@@ -173,20 +177,48 @@ public final class AppState {
                 await self.device.refreshSelectedDeviceDetails()
             }
         )
+        updates.discardFinishedBatch(unlessFor: device.selectedDeviceSerial)
     }
 
     // MARK: - Interactive Single-App Install / Uninstall
 
     public func performUninstallAndReinstall(packageName: String) async {
-        let reinstall = alerts.takePendingReinstallAction()
-        await uninstallPackage(packageName)
-        if alerts.errorMessage == nil, let reinstall {
-            await reinstall()
+        guard let reinstall = alerts.takePendingReinstall() else { return }
+        await uninstallPackage(packageName, deviceSerial: reinstall.deviceSerial)
+        if alerts.errorMessage == nil {
+            await reinstall.action?()
         }
     }
 
-    public func installFDroidApp(app: StoredFDroidApp, version: FDroidPackageVersion) async {
+    /// Asks for confirmation before uninstalling an app from the selected device.
+    public func requestUninstall(_ packageName: String) {
         guard let selectedDevice = device.selectedDevice, selectedDevice.state.isReady else {
+            alerts.showingUSBOnboarding = true
+            return
+        }
+        alerts.pendingUninstall = PendingUninstall(
+            packageName: packageName,
+            deviceSerial: selectedDevice.serial,
+            deviceName: selectedDevice.displayName
+        )
+    }
+
+    /// The selected device, or `nil` if it is not ready or not the one an action was started for.
+    private func installTarget(requiredSerial: String?) -> ADBDevice? {
+        guard let selectedDevice = device.selectedDevice, selectedDevice.state.isReady,
+              requiredSerial == nil || requiredSerial == selectedDevice.serial else {
+            return nil
+        }
+        return selectedDevice
+    }
+
+    /// Installs on the selected device. With `deviceSerial`, only if that is still the selected device.
+    public func installFDroidApp(
+        app: StoredFDroidApp,
+        version: FDroidPackageVersion,
+        deviceSerial: String? = nil
+    ) async {
+        guard let selectedDevice = installTarget(requiredSerial: deviceSerial) else {
             alerts.showingUSBOnboarding = true
             return
         }
@@ -221,15 +253,22 @@ public final class AppState {
             alerts.presentError(
                 error,
                 packageName: app.packageName,
+                deviceSerial: selectedDevice.serial,
                 reinstallAction: { [weak self] in
-                    await self?.installFDroidApp(app: app, version: version)
+                    await self?.installFDroidApp(app: app, version: version, deviceSerial: selectedDevice.serial)
                 }
             )
         }
     }
 
-    public func installGitReleaseApp(app: StoredGitReleaseApp, release: GitRelease, asset: GitReleaseAsset) async {
-        guard let selectedDevice = device.selectedDevice, selectedDevice.state.isReady else {
+    /// Installs on the selected device. With `deviceSerial`, only if that is still the selected device.
+    public func installGitReleaseApp(
+        app: StoredGitReleaseApp,
+        release: GitRelease,
+        asset: GitReleaseAsset,
+        deviceSerial: String? = nil
+    ) async {
+        guard let selectedDevice = installTarget(requiredSerial: deviceSerial) else {
             alerts.showingUSBOnboarding = true
             return
         }
@@ -270,23 +309,29 @@ public final class AppState {
             alerts.presentError(
                 error,
                 packageName: app.config.pinnedPackageName,
+                deviceSerial: selectedDevice.serial,
                 reinstallAction: { [weak self] in
-                    await self?.installGitReleaseApp(app: app, release: release, asset: asset)
+                    await self?.installGitReleaseApp(
+                        app: app,
+                        release: release,
+                        asset: asset,
+                        deviceSerial: selectedDevice.serial
+                    )
                 }
             )
         }
     }
 
-    public func uninstallPackage(_ packageName: String) async {
-        guard let selectedDevice = device.selectedDevice, selectedDevice.state.isReady else {
-            alerts.errorMessage = "Connect an authorized Android device via USB first."
+    public func uninstallPackage(_ packageName: String, deviceSerial: String) async {
+        guard let target = device.readyDevice(serial: deviceSerial) else {
+            alerts.errorMessage = "Nothing was uninstalled because the device was disconnected."
             return
         }
         alerts.errorMessage = nil
         alerts.statusMessage = "Uninstalling \(packageName)…"
         let coordinator = container.makeInstallCoordinator(overrideADBPath: device.effectiveADBOverridePath)
         do {
-            try await coordinator.uninstallPackage(serial: selectedDevice.serial, packageName: packageName)
+            try await coordinator.uninstallPackage(serial: target.serial, packageName: packageName)
             alerts.statusMessage = "Uninstalled \(packageName)."
             await device.refreshSelectedDeviceDetails()
         } catch let err as APKInstallError {
@@ -370,6 +415,14 @@ public final class AppState {
                 deviceProperties: self.device.deviceProperties
             )
             self.device.scheduleAutomaticCompanionSync()
+        }
+        device.onSelectedDeviceChanged = { [weak self] in
+            guard let self else { return }
+            self.alerts.cancelUninstallPrompts()
+            self.updates.selectedDeviceChanged(to: self.device.selectedDeviceSerial)
+            self.rebuildInstalledAppsCatalog()
+            // Picked for the previous device's Android version and processor.
+            self.fdroid.selectedVersionSha256 = nil
         }
         device.onDeviceContextChanged = { [weak self] in
             guard let self else { return }

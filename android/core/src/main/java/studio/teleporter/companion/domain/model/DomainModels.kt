@@ -50,7 +50,14 @@ data class GitReleaseApp(
     val latestReleaseTag: String? = null,
     val latestReleaseNotes: String? = null,
     val lastCheckedAt: Long? = null,
-)
+) {
+    /**
+     * Whether the `lastInstalled…` fields can describe this phone's copy of the app. They are shared by every phone
+     * that syncs, so they may record an install made on another one.
+     */
+    fun lastInstallAppliesTo(installed: InstalledApp): Boolean =
+        lastInstalledVersionCode == null || installed.versionCode >= lastInstalledVersionCode
+}
 
 data class AvailableUpdate(
     val packageName: String,

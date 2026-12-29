@@ -292,9 +292,90 @@ struct UpdatesStoreAndAppStateTests {
         state.alerts.showingUSBOnboarding = false
         await state.installGitReleaseApp(app: storedGit, release: rel, asset: asset)
         #expect(state.alerts.showingUSBOnboarding)
-        await state.uninstallPackage("studio.teleporter.fixtureapp")
-        #expect(state.alerts.errorMessage?.contains("Connect an authorized Android device") == true)
+        await state.uninstallPackage("studio.teleporter.fixtureapp", deviceSerial: "PIX99")
+        #expect(state.alerts.errorMessage?.contains("Nothing was uninstalled") == true)
 
+        state.shutdown()
+    }
+
+    /// Connects `serial` as the only device, as when one phone is unplugged and another plugged in.
+    private func plugIn(_ serial: String?, to state: AppState) {
+        state.device.connectedDevices = serial.map { [ADBDevice(serial: $0, state: .device, model: "Pixel_9")] } ?? []
+        state.device.selectedDeviceSerial = serial
+    }
+
+    private func makeSwapState(executor: MockPresentationADBExecutor) throws -> AppState {
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("teleporter-swap-\(UUID().uuidString)")
+        return AppState(
+            container: try PresentationTestFixtures.makeContainer(tempDir: tempDir, adbExecutor: executor),
+            autoLoad: false
+        )
+    }
+
+    @Test("Swapping phones withdraws uninstall prompts, so they cannot remove an app from the other phone")
+    func uninstallStaysWithItsDevice() async throws {
+        let adbExec = MockPresentationADBExecutor()
+        let state = try makeSwapState(executor: adbExec)
+        plugIn("PHONE_A", to: state)
+        state.requestUninstall("org.example.app")
+        let confirmed = try #require(state.alerts.pendingUninstall)
+        #expect(confirmed.deviceSerial == "PHONE_A")
+        let mismatch = APKInstallError.installedSignerMismatch(packageName: "org.example.app", installed: ["A"], actual: "B")
+        var reinstalled = false
+        state.alerts.presentError(mismatch, packageName: "org.example.app", deviceSerial: "PHONE_A") { reinstalled = true }
+
+        plugIn("PHONE_B", to: state)
+        #expect(state.alerts.pendingUninstall == nil)
+        #expect(state.alerts.activeDiagnostic == nil)
+        await state.performUninstallAndReinstall(packageName: "org.example.app")
+
+        // Even a confirmation that was already on its way must not reach the other phone.
+        await state.uninstallPackage(confirmed.packageName, deviceSerial: confirmed.deviceSerial)
+        #expect(!adbExec.commands.contains { $0.contains("uninstall") })
+        #expect(!reinstalled)
+
+        plugIn("PHONE_A", to: state)
+        await state.uninstallPackage(confirmed.packageName, deviceSerial: confirmed.deviceSerial)
+        #expect(adbExec.commands.contains(["-s", "PHONE_A", "uninstall", "org.example.app"]))
+        state.shutdown()
+    }
+
+    @Test("Swapping phones forgets the first phone's apps and updates, and only it can retry its failed updates")
+    func deviceDetailsStayWithTheirDevice() async throws {
+        let adbExec = MockPresentationADBExecutor()
+        let state = try makeSwapState(executor: adbExec)
+        let installed = ["org.example.app": InstalledPackageInfo(packageName: "org.example.app", versionCode: 1, versionName: "1.0")]
+        let release = GitRelease(id: "2", tagName: "v2.0", name: "v2.0", body: "", isDraft: false, isPrerelease: false, publishedAt: nil, htmlURL: nil, assets: [])
+        let update = AvailableUpdate(
+            packageName: "org.example.app", displayName: "App", installedVersionName: "1.0", installedVersionCode: 1,
+            availableVersionLabel: "v2.0", availableVersionCode: nil, releaseNotes: nil,
+            source: .gitRelease(
+                app: GitReleaseAppConfig(id: "gh", provider: .github, displayName: "App", repoUrl: "https://github.com/o/r", owner: "o", repo: "r"),
+                release: release,
+                asset: GitReleaseAsset(id: "a", name: "a.apk", size: 1, downloadURL: URL(string: "https://example.com/missing.apk")!)
+            )
+        )
+        plugIn("PHONE_A", to: state)
+        await state.runBatchUpdates([update])
+        await PresentationTestFixtures.waitUntil { state.updates.batchProgress?.failedCount == 1 }
+        #expect(state.updates.batchProgress?.failedCount == 1)
+        state.device.installedPackages = installed
+        state.rebuildInstalledAppsCatalog()
+        state.updates.report = UpdateDiffReport(eligibleUpdates: [update])
+
+        // Unplugging alone keeps the failed batch for a retry, but it needs the phone back.
+        plugIn(nil, to: state)
+        #expect(state.device.installedPackages.isEmpty)
+        #expect(state.installedApps.allItems.isEmpty)
+        #expect(state.updates.report.eligibleUpdates.isEmpty)
+        #expect(state.updates.batchProgress?.failedCount == 1)
+        await state.retryFailedBatchUpdates()
+        #expect(state.alerts.errorMessage?.contains("Reconnect the device") == true)
+
+        plugIn("PHONE_A", to: state)
+        #expect(state.updates.batchProgress?.failedCount == 1)
+        plugIn("PHONE_B", to: state)
+        #expect(state.updates.batchProgress == nil)
         state.shutdown()
     }
 }

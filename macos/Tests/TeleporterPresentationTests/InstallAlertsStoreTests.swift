@@ -30,16 +30,17 @@ struct InstallAlertsStoreTests {
             installed: [String(repeating: "A", count: 64)],
             actual: [String(repeating: "B", count: 64)].first!
         )
-        alerts.presentError(mismatch, packageName: "com.example.app") {
+        alerts.presentError(mismatch, packageName: "com.example.app", deviceSerial: "PIX99") {
             reinstallRan = true
         }
         #expect(alerts.activeDiagnostic?.recoveryAction == .uninstallAndReinstall(packageName: "com.example.app"))
         #expect(alerts.errorMessage != nil)
         #expect(alerts.statusMessage == nil)
 
-        let action = alerts.takePendingReinstallAction()
-        #expect(action != nil)
-        #expect(alerts.takePendingReinstallAction() == nil)
+        let pending = alerts.takePendingReinstall()
+        #expect(pending?.deviceSerial == "PIX99")
+        #expect(pending?.action != nil)
+        #expect(alerts.takePendingReinstall() == nil)
         #expect(!reinstallRan)
 
         alerts.clearDiagnostic()
