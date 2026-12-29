@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 
 public enum BatchUpdateItemState: Equatable, Sendable {
     case queued
@@ -78,22 +79,17 @@ public struct BatchUpdateSummary: Equatable, Sendable {
 
 /// Cooperative cancellation handle for `BatchUpdateQueue`.
 /// Allows an active `adb install -r` to finish cleanly while cancelling all queued/waiting items.
-public final class BatchUpdateCancellation: @unchecked Sendable {
-    private let lock = NSLock()
-    private var cancelled = false
+public final class BatchUpdateCancellation: Sendable {
+    private let cancelled = Atomic(false)
 
     public init() {}
 
     public func cancel() {
-        lock.lock()
-        cancelled = true
-        lock.unlock()
+        cancelled.store(true, ordering: .releasing)
     }
 
     public var isCancelled: Bool {
-        lock.lock()
-        defer { lock.unlock() }
-        return cancelled
+        cancelled.load(ordering: .acquiring)
     }
 }
 

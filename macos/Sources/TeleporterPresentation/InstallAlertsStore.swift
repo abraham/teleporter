@@ -1,6 +1,6 @@
 import Foundation
 import Observation
-import os
+import Synchronization
 import TeleporterCore
 
 public enum SidebarSection: String, CaseIterable, Identifiable, Hashable, Sendable {
@@ -24,11 +24,11 @@ public enum SidebarSection: String, CaseIterable, Identifiable, Hashable, Sendab
 }
 
 private final class OneShotContinuation<T: Sendable>: Sendable {
-    private let storage: OSAllocatedUnfairLock<CheckedContinuation<T, Never>?>
+    private let storage: Mutex<CheckedContinuation<T, Never>?>
     private let fallbackValue: T
 
     init(_ continuation: CheckedContinuation<T, Never>, fallbackValue: T) {
-        self.storage = OSAllocatedUnfairLock(initialState: continuation)
+        self.storage = Mutex(continuation)
         self.fallbackValue = fallbackValue
     }
 
@@ -51,7 +51,7 @@ private final class OneShotContinuation<T: Sendable>: Sendable {
 
 @MainActor
 public final class PendingTOFURequest: Identifiable {
-    public let id = UUID()
+    public let id: UUID
     public let displayName: String
     public let packageName: String
     public let versionName: String
@@ -63,6 +63,7 @@ public final class PendingTOFURequest: Identifiable {
     private var onComplete: (@MainActor (UUID) -> Void)?
 
     init(
+        id: UUID,
         displayName: String,
         packageName: String,
         versionName: String,
@@ -72,6 +73,7 @@ public final class PendingTOFURequest: Identifiable {
         continuation: CheckedContinuation<Bool, Never>,
         onComplete: @escaping @MainActor (UUID) -> Void
     ) {
+        self.id = id
         self.displayName = displayName
         self.packageName = packageName
         self.versionName = versionName
@@ -150,11 +152,12 @@ public final class InstallAlertsStore {
         }
         guard !Task.isCancelled else { return false }
 
-        let requestIDBox = OSAllocatedUnfairLock<UUID?>(initialState: nil)
+        let requestID = UUID()
 
         return await withTaskCancellationHandler {
             await withCheckedContinuation { continuation in
                 let request = PendingTOFURequest(
+                    id: requestID,
                     displayName: displayName,
                     packageName: pkg,
                     versionName: vName,
@@ -166,7 +169,6 @@ public final class InstallAlertsStore {
                         self?.completeTOFURequest(id: completedID)
                     }
                 )
-                requestIDBox.withLock { $0 = request.id }
 
                 if Task.isCancelled {
                     request.resolve(false)
@@ -181,8 +183,7 @@ public final class InstallAlertsStore {
             }
         } onCancel: {
             Task { @MainActor [weak self] in
-                guard let self, let id = requestIDBox.withLock({ $0 }) else { return }
-                self.cancelTOFURequest(id: id)
+                self?.cancelTOFURequest(id: requestID)
             }
         }
     }

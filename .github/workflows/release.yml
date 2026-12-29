@@ -213,7 +213,7 @@ jobs:
 
   update-cask:
     needs: [publish-release, build-macos]
-    runs-on: macos-15
+    runs-on: macos-26
     permissions:
       contents: write
       pull-requests: write

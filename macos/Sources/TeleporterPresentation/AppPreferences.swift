@@ -1,5 +1,5 @@
 import Foundation
-import os
+import Synchronization
 import TeleporterCore
 
 /// Minimal persistence seam for user preferences (implemented by `UserDefaults` in production
@@ -32,10 +32,10 @@ public final class UserDefaultsPreferencesStore: PreferencesStoring, @unchecked 
 
 /// Thread-safe in-memory `PreferencesStoring` for unit tests and SwiftUI previews.
 public final class InMemoryPreferencesStore: PreferencesStoring, Sendable {
-    private let storage: OSAllocatedUnfairLock<[String: String]>
+    private let storage: Mutex<[String: String]>
 
     public init(initial: [String: String] = [:]) {
-        self.storage = OSAllocatedUnfairLock(initialState: initial)
+        self.storage = Mutex(initial)
     }
 
     public func string(forKey key: String) -> String? {

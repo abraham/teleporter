@@ -9,7 +9,7 @@ cask "teleporter-studio" do
 
   depends_on arch: :arm64
   depends_on cask: "android-platform-tools"
-  depends_on macos: :sonoma
+  depends_on macos: :tahoe
 
   app "Teleporter Studio.app"
 
