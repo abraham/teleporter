@@ -304,7 +304,7 @@ struct InstalledAppDetailView: View {
                 )
             }
 
-            DetailSection("Install Provenance & Signing Certificates", boxed: true) {
+            DetailSection("Install Source & Signer", boxed: true) {
                 LabeledContent("Installer Package") {
                     Text(pkg.installerPackageName ?? "None (ADB / Direct)")
                         .font(.caption.monospaced())
@@ -324,7 +324,7 @@ struct InstalledAppDetailView: View {
                 if !pkg.signerSha256s.isEmpty {
                     VStack(alignment: .leading, spacing: 4) {
                         Text("Signing Certificate SHA-256")
-                            .font(.caption.weight(.semibold))
+                            .font(.callout.weight(.semibold))
                         ForEach(pkg.signerSha256s, id: \.self) { sig in
                             let formattedSig = CertificateFingerprint.formatColonSeparated(sig)
                             HStack(spacing: 6) {
@@ -339,8 +339,8 @@ struct InstalledAppDetailView: View {
                 }
                 if !pkg.pastSignerSha256s.isEmpty {
                     VStack(alignment: .leading, spacing: 4) {
-                        Text("Rotated Past Signers (v3 Lineage)")
-                            .font(.caption.weight(.semibold))
+                        Text("Previous Signing Certificates")
+                            .font(.callout.weight(.semibold))
                         ForEach(pkg.pastSignerSha256s, id: \.self) { sig in
                             let formattedSig = CertificateFingerprint.formatColonSeparated(sig)
                             HStack(spacing: 6) {

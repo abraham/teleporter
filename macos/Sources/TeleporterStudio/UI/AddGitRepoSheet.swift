@@ -44,20 +44,20 @@ struct AddGitRepoSheet: View {
                     Toggle("Include Pre-releases", isOn: $viewModel.includePrereleases)
                         .toggleStyle(.checkbox)
                     Spacer()
-                    Text("Target ABIs: \(state.device.activeSupportedABIs.joined(separator: ", "))")
+                    Text("Phone processor: \(state.device.activeSupportedABIs.joined(separator: ", "))")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
 
-                Text("Enter a github.com repository (`owner/repo` or URL) to inspect release APK assets.")
-                    .font(.caption2)
+                Text("Enter a github.com repository, as `owner/repo` or a URL.")
+                    .font(.callout)
                     .foregroundStyle(.secondary)
             }
 
             switch viewModel.previewState {
             case .initial:
-                Text("Enter a GitHub repository above and click Inspect Releases to preview available APK assets.")
-                    .font(.caption)
+                Text("Click Inspect Releases to see which APKs it offers.")
+                    .font(.callout)
                     .foregroundStyle(.secondary)
                     .padding(.vertical, 6)
 
@@ -78,7 +78,7 @@ struct AddGitRepoSheet: View {
             case let .success(preview):
                 if let errorText = viewModel.errorText {
                     Label(errorText, systemImage: "exclamationmark.triangle.fill")
-                        .font(.caption)
+                        .font(.callout)
                         .foregroundStyle(.red)
                 }
 
@@ -145,14 +145,14 @@ struct AddGitRepoSheet: View {
                     }
                 } else {
                     Text("No releases found yet.")
-                        .font(.caption)
+                        .font(.callout)
                         .foregroundStyle(.orange)
                 }
             }
             Spacer()
             if preview.skippedIncompatibleCount > 0 {
-                Text("\(preview.skippedIncompatibleCount) incompatible ABI asset(s) hidden")
-                    .font(.caption2)
+                Text("\(preview.skippedIncompatibleCount) incompatible APK(s) hidden")
+                    .font(.callout)
                     .foregroundStyle(.secondary)
             }
         }
@@ -162,15 +162,15 @@ struct AddGitRepoSheet: View {
     private var detectedAssetsSection: some View {
         let eval = viewModel.rankedAssetsResult
 
-        GroupBox("Auto-Detected APK Assets") {
+        GroupBox("Matching APKs") {
             VStack(alignment: .leading, spacing: 6) {
                 if let regexErr = eval.regexError {
-                    Text("Invalid regex: \(regexErr)")
-                        .font(.caption)
+                    Text("Invalid filter: \(regexErr)")
+                        .font(.callout)
                         .foregroundStyle(.red)
                 } else if eval.ranked.isEmpty {
-                    Text("No compatible .apk assets found for \(state.device.activeSupportedABIs.joined(separator: ", ")).")
-                        .font(.caption)
+                    Text("No matching APKs found for \(state.device.activeSupportedABIs.joined(separator: ", ")).")
+                        .font(.callout)
                         .foregroundStyle(.orange)
                 } else {
                     ForEach(eval.ranked, id: \.asset.id) { candidate in
@@ -185,13 +185,13 @@ struct AddGitRepoSheet: View {
                     if let suggested = viewModel.suggestedRegex,
                        viewModel.assetFilterRegex != suggested {
                         HStack {
-                            Text("Multi-APK release detected.")
-                                .font(.caption2)
+                            Text("This release has several APKs.")
+                                .font(.callout)
                                 .foregroundStyle(.secondary)
-                            Button("Use suggested regex: \(suggested)") {
+                            Button("Use suggested filter: \(suggested)") {
                                 viewModel.assetFilterRegex = suggested
                             }
-                            .font(.caption2.monospaced())
+                            .font(.callout.monospaced())
                             .buttonStyle(.link)
                         }
                         .padding(.top, 2)
@@ -205,21 +205,21 @@ struct AddGitRepoSheet: View {
 
     @ViewBuilder
     private func advancedOptionsSection(_ preview: GitRepoPreview) -> some View {
-        GroupBox("Options & Certificate Pinning") {
+        GroupBox("Options") {
             VStack(alignment: .leading, spacing: 10) {
                 TextField("Display Name (defaults to \(preview.reference.repo))", text: $viewModel.displayName)
                     .textFieldStyle(.roundedBorder)
 
-                TextField("Optional APK Asset Regex (e.g. .*-arm64-v8a\\.apk$)", text: $viewModel.assetFilterRegex)
+                TextField("Only use APKs matching this regex (e.g. .*-arm64-v8a\\.apk$)", text: $viewModel.assetFilterRegex)
                     .textFieldStyle(.roundedBorder)
-                    .font(.caption.monospaced())
+                    .font(.callout.monospaced())
 
                 VStack(alignment: .leading, spacing: 4) {
-                    TextField("Optional Expected Signing Cert SHA-256 (64 hex chars)", text: $viewModel.expectedFingerprint)
+                    TextField("Expected signing certificate SHA-256 (optional)", text: $viewModel.expectedFingerprint)
                         .textFieldStyle(.roundedBorder)
-                        .font(.caption.monospaced())
-                    Text("Leave blank to inspect and pin the APK's signing certificate on first install (TOFU).")
-                        .font(.caption2)
+                        .font(.callout.monospaced())
+                    Text("Leave blank to review the certificate when you first install the app.")
+                        .font(.callout)
                         .foregroundStyle(.secondary)
                 }
             }

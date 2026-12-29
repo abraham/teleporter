@@ -13,7 +13,7 @@ struct GitHubTokenSettingsContent: View {
         let hasToken = tokenState.value == true
 
         Text("Stored securely in macOS Keychain. Raises GitHub API quota from 60 to 5,000 requests/hour and enables private repositories.")
-            .font(.caption)
+            .font(.callout)
             .foregroundStyle(.secondary)
         HStack {
             SecureField(
@@ -41,7 +41,7 @@ struct GitHubTokenSettingsContent: View {
         }
         if let errorMessage = tokenState.errorMessage {
             Text(errorMessage)
-                .font(.caption)
+                .font(.callout)
                 .foregroundStyle(.red)
         }
     }
@@ -55,7 +55,7 @@ struct CompanionSourceSettingsContent: View {
         TextField("GitHub Repo (owner/repo)", text: $companionRepoSlug)
             .font(.body.monospaced())
         Text("Teleporter Studio fetches and updates Teleporter Companion APKs directly from GitHub Releases.")
-            .font(.caption)
+            .font(.callout)
             .foregroundStyle(.secondary)
     }
 }

@@ -179,13 +179,13 @@ struct GitAppDetailView: View {
         let evaluation = rankedAssetsResult
         let hasCustomRegex = !(app.config.assetFilterRegex ?? "").isEmpty
 
-        return DetailSection("APK Asset Picker", boxed: true) {
+        return DetailSection("Choose APK", boxed: true) {
             HStack(spacing: 6) {
                 Text(state.device.activeSupportedABIs.joined(separator: ", "))
                     .font(.caption.monospaced())
                     .foregroundStyle(.secondary)
                 if hasCustomRegex {
-                    StatusBadge(text: "Custom Regex", tint: .accentColor)
+                    StatusBadge(text: "Custom Filter", tint: .accentColor)
                 }
                 if app.config.includePrereleases {
                     StatusBadge.prerelease()
@@ -200,18 +200,18 @@ struct GitAppDetailView: View {
                 HStack(spacing: 8) {
                     ProgressView().controlSize(.small)
                     Text("Checking GitHub releases…")
-                        .font(.caption)
+                        .font(.callout)
                         .foregroundStyle(.secondary)
                 }
             }
 
             if let regexError = evaluation.regexError {
-                Text("Invalid regex: \(regexError)")
-                    .font(.caption)
+                Text("Invalid filter: \(regexError)")
+                    .font(.callout)
                     .foregroundStyle(.red)
             } else if releaseState.isInitial && displayedRelease == nil {
-                Text("No release fetched yet. Click \"Check Releases\" to load APK assets.")
-                    .font(.caption)
+                Text("No release fetched yet. Click \"Check Releases\" to load its APKs.")
+                    .font(.callout)
                     .foregroundStyle(.secondary)
             } else if releaseState.isLoading && displayedRelease == nil {
                 EmptyView()
@@ -219,11 +219,11 @@ struct GitAppDetailView: View {
                 EmptyView()
             } else if displayedRelease == nil {
                 Text("No releases found for this repository yet.")
-                    .font(.caption)
+                    .font(.callout)
                     .foregroundStyle(.secondary)
             } else if evaluation.ranked.isEmpty {
-                Text("No compatible .apk assets matched this device's ABIs (\(state.device.activeSupportedABIs.joined(separator: ", "))).")
-                    .font(.caption)
+                Text("No matching APKs for this phone's processor (\(state.device.activeSupportedABIs.joined(separator: ", "))).")
+                    .font(.callout)
                     .foregroundStyle(.orange)
             } else {
                 VStack(alignment: .leading, spacing: 6) {
@@ -247,9 +247,9 @@ struct GitAppDetailView: View {
                 )
             ) {
                 HStack(spacing: 12) {
-                    TextField("Optional asset regex (e.g. .*-arm64-v8a\\.apk$)", text: $regexDraft)
+                    TextField("Only use APKs matching this regex (e.g. .*-arm64-v8a\\.apk$)", text: $regexDraft)
                         .textFieldStyle(.roundedBorder)
-                        .font(.caption.monospaced())
+                        .font(.callout.monospaced())
                     Toggle("Pre-releases", isOn: $includePrereleasesDraft)
                         .toggleStyle(.checkbox)
                     Button("Save Filter") {
@@ -263,12 +263,12 @@ struct GitAppDetailView: View {
                 }
                 .padding(.top, 6)
             }
-            .font(.caption.weight(.medium))
+            .font(.callout.weight(.medium))
         }
     }
 
     private var pinnedIdentitySection: some View {
-        DetailSection("Verified APK Identity (TOFU Pinning)", boxed: true) {
+        DetailSection("Verified Signer", boxed: true) {
             if let pkg = app.config.pinnedPackageName {
                 LabeledContent("Package Name") {
                     HStack(spacing: 6) {
@@ -279,7 +279,7 @@ struct GitAppDetailView: View {
             }
             if let signer = app.config.pinnedSignerSha256 {
                 let formattedSigner = CertificateFingerprint.formatColonSeparated(signer)
-                LabeledContent("Pinned Signer SHA-256") {
+                LabeledContent("Signing Certificate (SHA-256)") {
                     HStack(spacing: 6) {
                         Text(formattedSigner)
                             .font(.caption2.monospaced())
@@ -294,8 +294,8 @@ struct GitAppDetailView: View {
                 }
             }
             if app.config.pinnedPackageName == nil && app.config.pinnedSignerSha256 == nil {
-                Text("Package ID and APK signing certificate SHA-256 will be inspected and pinned automatically on first install.")
-                    .font(.caption)
+                Text("When you first install this app, Teleporter asks you to trust its signing certificate, then checks every update against it.")
+                    .font(.callout)
                     .foregroundStyle(.secondary)
             }
         }
@@ -307,7 +307,7 @@ struct GitAppDetailView: View {
                 MarkdownNotesView(markdown: body)
             } else {
                 Text("No release notes available.")
-                    .font(.caption)
+                    .font(.callout)
                     .foregroundStyle(.secondary)
             }
         }

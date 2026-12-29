@@ -15,10 +15,10 @@ struct TOFUConfirmationSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Label("Verify & Pin APK Signing Certificate", systemImage: "checkmark.shield")
+            Label("Trust This App's Signer?", systemImage: "checkmark.shield")
                 .font(.title3.bold())
 
-            Text("First-time install of \(displayName). Teleporter inspected the downloaded APK locally (Scheme v\(signingSchemeVersion)) and will pin this signing key for all future updates:")
+            Text("Teleporter hasn't recorded who signs \(displayName) yet. If you trust this signing certificate, Teleporter will only accept updates signed with it. If the developer publishes a fingerprint, compare it first.")
                 .font(.callout)
                 .foregroundStyle(.secondary)
 
@@ -26,22 +26,22 @@ struct TOFUConfirmationSheet: View {
                 VStack(alignment: .leading, spacing: 8) {
                     LabeledContent("Package ID") {
                         HStack(spacing: 6) {
-                            Text(packageName).font(.caption.monospaced()).textSelection(.enabled)
+                            Text(packageName).font(.callout.monospaced()).textSelection(.enabled)
                             CopyButton(text: packageName, label: "package ID", iconOnly: true)
                         }
                     }
                     LabeledContent("Version") {
-                        Text("v\(versionName) (code \(versionCode))").font(.caption.monospaced())
+                        Text("v\(versionName) (code \(versionCode))").font(.callout.monospaced())
                     }
                     VStack(alignment: .leading, spacing: 4) {
                         let formattedSha = CertificateFingerprint.formatColonSeparated(signerSha256)
                         HStack(spacing: 6) {
-                            Text("Signing Certificate SHA-256:")
-                                .font(.caption.weight(.semibold))
+                            Text("Signing Certificate (SHA-256, scheme v\(signingSchemeVersion))")
+                                .font(.callout.weight(.semibold))
                             CopyButton(text: formattedSha, label: "fingerprint", iconOnly: true)
                         }
                         Text(formattedSha)
-                            .font(.caption2.monospaced())
+                            .font(.callout.monospaced())
                             .textSelection(.enabled)
                     }
                 }
@@ -54,7 +54,7 @@ struct TOFUConfirmationSheet: View {
                 Button("Cancel", action: onCancel)
                     .keyboardShortcut(.cancelAction)
                 // Not the default action: pressing Return must not trust a signer nobody has looked at.
-                Button("Trust, Pin & Install", action: onApprove)
+                Button("Trust & Install", action: onApprove)
                     .buttonStyle(.borderedProminent)
             }
         }

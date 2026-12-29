@@ -21,7 +21,7 @@ struct USBOnboardingSheet: View {
                     Text("USB Debugging Setup")
                         .font(.title3.bold())
                     Text(readiness.headline)
-                        .font(.caption)
+                        .font(.callout)
                         .foregroundStyle(.secondary)
                 }
                 Spacer()
@@ -42,18 +42,19 @@ struct USBOnboardingSheet: View {
                         Image(systemName: step.isCompleted ? "checkmark.circle.fill" : (step.isCurrent ? "arrow.right.circle.fill" : "circle"))
                             .foregroundStyle(step.isCompleted ? .green : (step.isCurrent ? Color.accentColor : .secondary))
                             .font(.title3)
+                            .accessibilityLabel(step.isCompleted ? "Done" : (step.isCurrent ? "Current step" : "Not done"))
 
                         VStack(alignment: .leading, spacing: 4) {
                             Text("\(step.id). \(step.title)")
                                 .font(.headline)
                             Text(step.detail)
-                                .font(.caption)
+                                .font(.callout)
                                 .foregroundStyle(.secondary)
 
                             if let cmd = step.commandToCopy {
                                 HStack(spacing: 8) {
                                     Text(cmd)
-                                        .font(.caption.monospaced())
+                                        .font(.callout.monospaced())
                                         .textSelection(.enabled)
                                         .padding(.horizontal, 8)
                                         .padding(.vertical, 4)

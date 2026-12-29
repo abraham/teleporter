@@ -19,13 +19,13 @@ struct AddFDroidRepoSheet: View {
             Form {
                 TextField("Name (e.g. IzzyOnDroid)", text: $name)
                 TextField("HTTPS Repository URL", text: $url)
-                TextField("Pinned Signing Certificate SHA-256 (64 hex chars)", text: $fingerprint)
+                TextField("Signing Certificate SHA-256 (64 characters)", text: $fingerprint)
             }
             .formStyle(.grouped)
 
             if let errorText = saveState.errorMessage {
                 Text(errorText)
-                    .font(.caption)
+                    .font(.callout)
                     .foregroundStyle(.red)
             }
 

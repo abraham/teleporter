@@ -69,7 +69,7 @@ public enum ErrorDiagnosticMapper {
             )
         case .signerMismatch:
             return ErrorDiagnostic(
-                title: "APK Signature Does Not Match Pinned Key",
+                title: "APK Not Signed by the Trusted Signer",
                 message: error.userFriendlyMessage,
                 recoverySteps: [
                     "Do not install unless the developer intentionally announced a signing key change.",

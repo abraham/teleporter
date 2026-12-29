@@ -235,38 +235,34 @@ struct UpdatesListView: View {
 
                 Spacer()
 
-                if let progress, progress.totalCount > 0 {
-                    if progress.isRunning {
-                        Text(progress.isCancelling ? "Cancelling after current install…" : "\(progress.completedCount) / \(progress.totalCount)")
-                            .font(.caption.monospacedDigit())
-                            .foregroundStyle(.secondary)
-                    } else {
-                        HStack(spacing: 6) {
-                            Text("Done: \(progress.succeededCount) updated")
-                                .font(.caption)
-                                .foregroundStyle(.green)
-                            if progress.failedCount > 0 {
-                                Text("• \(progress.failedCount) failed")
-                                    .font(.caption)
-                                    .foregroundStyle(.red)
-                            }
-                            if progress.cancelledCount > 0 {
-                                Text("• \(progress.cancelledCount) cancelled")
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                            }
-                            Button("Clear") {
-                                state.updates.clearBatchProgress()
-                            }
-                            .buttonStyle(.borderless)
-                            .font(.caption)
-                        }
-                    }
+                if let progress, progress.isRunning, progress.totalCount > 0 {
+                    Text(progress.isCancelling ? "Cancelling after current install…" : "\(progress.completedCount) / \(progress.totalCount)")
+                        .font(.callout.monospacedDigit())
+                        .foregroundStyle(.secondary)
                 }
             }
 
             if let progress, progress.isRunning {
                 ProgressView(value: progress.overallFraction)
+            } else if let progress, progress.totalCount > 0 {
+                HStack(spacing: 6) {
+                    Text("Done: \(progress.succeededCount) updated")
+                        .foregroundStyle(.green)
+                    if progress.failedCount > 0 {
+                        Text("• \(progress.failedCount) failed")
+                            .foregroundStyle(.red)
+                    }
+                    if progress.cancelledCount > 0 {
+                        Text("• \(progress.cancelledCount) cancelled")
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    Button("Clear") {
+                        state.updates.clearBatchProgress()
+                    }
+                    .buttonStyle(.borderless)
+                }
+                .font(.callout)
             }
         }
     }
@@ -361,7 +357,7 @@ private struct BatchUpdateRowView: View {
                     ProgressView(value: fraction)
                 } else if case let .failed(message) = item.state {
                     Text(message)
-                        .font(.caption2)
+                        .font(.callout)
                         .foregroundStyle(.red)
                         .lineLimit(2)
                 }
@@ -384,7 +380,7 @@ private struct BatchUpdateRowView: View {
         case .verifying:
             Text("Verifying…").font(.caption2).foregroundStyle(.blue)
         case .waitingToInstall:
-            Text("Waiting for ADB…").font(.caption2).foregroundStyle(.secondary)
+            Text("Waiting to install…").font(.caption2).foregroundStyle(.secondary)
         case .installing:
             HStack(spacing: 4) {
                 ProgressView().controlSize(.mini)
@@ -423,7 +419,7 @@ private struct SignatureMismatchRowView: View {
                 .font(.caption2.monospaced())
                 .foregroundStyle(.secondary)
             Text("Different signing key (manual uninstall & reinstall required to switch sources).")
-                .font(.caption2)
+                .font(.callout)
                 .foregroundStyle(.orange)
         }
         .padding(.vertical, 2)
@@ -497,7 +493,7 @@ struct UpdateDetailView: View {
                     MarkdownNotesView(markdown: notes)
                 } else {
                     Text("No release notes provided for this version.")
-                        .font(.caption)
+                        .font(.callout)
                         .foregroundStyle(.secondary)
                 }
             }
