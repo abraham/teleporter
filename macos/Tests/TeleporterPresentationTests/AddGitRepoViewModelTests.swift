@@ -52,7 +52,7 @@ struct AddGitRepoViewModelTests {
 
         #expect(!vm.canInspect)
         #expect(!vm.canSave)
-        #expect(vm.save() == nil)
+        #expect(await vm.save() == nil)
 
         // 1. Inspect valid multi-APK GitHub repo
         vm.repoInput = "octo/myapp"
@@ -92,13 +92,13 @@ struct AddGitRepoViewModelTests {
 
         // 6. Invalid expected fingerprint fails save with user-friendly message
         vm.expectedFingerprint = "not-a-valid-sha256"
-        #expect(vm.save() == nil)
+        #expect(await vm.save() == nil)
         #expect(vm.errorText?.contains("64-character SHA-256") == true)
 
         // 7. Valid save commits config into GitReposStore
         vm.expectedFingerprint = ""
         vm.displayName = "My App"
-        let saved = vm.save()
+        let saved = await vm.save()
         #expect(saved?.displayName == "My App")
         #expect(saved?.owner == "octo")
         #expect(saved?.repo == "myapp")

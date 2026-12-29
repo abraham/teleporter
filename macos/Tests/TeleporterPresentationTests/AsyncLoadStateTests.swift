@@ -79,7 +79,7 @@ struct AsyncLoadStateTests {
         #expect(fdroidStore.catalogState.isInitial)
         #expect(fdroidStore.versionsState.isInitial)
 
-        try container.store.upsertFDroidRepo(
+        try await container.store.upsertFDroidRepo(
             FDroidRepoConfig(id: "bad", name: "Bad", url: "https://broken.example/repo", fingerprintSha256: String(repeating: "A", count: 64))
         )
         await fdroidStore.reload()
@@ -96,7 +96,7 @@ struct AsyncLoadStateTests {
         #expect(gitStore.reposState.isInitial)
 
         let cfg = GitReleaseAppConfig(id: "gh-1", provider: .github, displayName: "One", repoUrl: "https://github.com/o/one", owner: "o", repo: "one")
-        try container.store.upsertGitReleaseApp(cfg)
+        try await container.store.upsertGitReleaseApp(cfg)
         await gitStore.reload()
         #expect(gitStore.reposState.isSuccess)
 

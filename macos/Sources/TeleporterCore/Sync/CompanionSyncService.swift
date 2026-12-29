@@ -41,7 +41,7 @@ public struct CompanionSyncService: Sendable {
         store: CatalogStore
     ) {
         self.transport = transport
-        self.syncState = store.syncState
+        self.syncState = store
     }
 
     /// Pulls Companion's config, performs a deletion-safe 3-way merge against local state
@@ -51,8 +51,8 @@ public struct CompanionSyncService: Sendable {
         serial: String,
         now: Date = Date()
     ) async throws -> SyncReconcileResult {
-        let base = try await syncState.lastSyncedConfigAsync(forDeviceSerial: serial)
-        let local = try await syncState.exportSyncConfigAsync(updatedAt: nil)
+        let base = try await syncState.lastSyncedConfig(forDeviceSerial: serial)
+        let local = try await syncState.exportSyncConfig(updatedAt: nil)
         let remote = try await transport.pullConfig(serial: serial)
 
         if local.hasSameContent(as: remote) {
@@ -67,7 +67,7 @@ public struct CompanionSyncService: Sendable {
                 ignoredPackages: local.ignoredPackages,
                 pinnedPackageSources: local.pinnedPackageSources
             )
-            try await syncState.saveLastSyncedConfigAsync(syncedSnapshot, forDeviceSerial: serial)
+            try await syncState.saveLastSyncedConfig(syncedSnapshot, forDeviceSerial: serial)
             return SyncReconcileResult(
                 mergedConfig: syncedSnapshot,
                 appliedUpdatedAt: canonicalTimestamp,
@@ -87,14 +87,14 @@ public struct CompanionSyncService: Sendable {
         let didChangeLocal = !merged.hasSameContent(as: local)
         let didPushRemote = !merged.hasSameContent(as: remote)
 
-        try await syncState.importSyncConfigAsync(merged)
+        try await syncState.importSyncConfig(merged)
         let appliedAt: String
         if didPushRemote || remote.updatedAt != merged.updatedAt {
             appliedAt = try await transport.pushConfig(serial: serial, config: merged)
         } else {
             appliedAt = remote.updatedAt
         }
-        try await syncState.saveLastSyncedConfigAsync(merged, forDeviceSerial: serial)
+        try await syncState.saveLastSyncedConfig(merged, forDeviceSerial: serial)
 
         return SyncReconcileResult(
             mergedConfig: merged,

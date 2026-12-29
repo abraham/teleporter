@@ -163,28 +163,29 @@ public struct UpdateDiffEngine: Sendable {
         self.catalogStore = catalogStore
     }
 
-    /// Asynchronously computes the update diff report off the caller's actor.
-    public func computeReportAsync(
+    /// Computes the update diff report off the caller's actor. Runs detached so a cancelled device refresh
+    /// still produces a complete report.
+    public func computeReport(
         installedPackages: [String: InstalledPackageInfo],
         deviceProperties: AndroidDeviceProperties?
     ) async throws -> UpdateDiffReport {
         try await Task.detached(priority: .userInitiated) {
-            try self.computeReport(
+            try await self.buildReport(
                 installedPackages: installedPackages,
                 deviceProperties: deviceProperties
             )
         }.value
     }
 
-    public func computeReport(
+    private func buildReport(
         installedPackages: [String: InstalledPackageInfo],
         deviceProperties: AndroidDeviceProperties?
-    ) throws -> UpdateDiffReport {
-        let fdroidRepos = try catalogStore.listFDroidRepos().filter(\.config.enabled)
+    ) async throws -> UpdateDiffReport {
+        let fdroidRepos = try await catalogStore.listFDroidRepos().filter(\.config.enabled)
         let fdroidRepoById = Dictionary(uniqueKeysWithValues: fdroidRepos.map { ($0.id, $0.config) })
-        let gitApps = try catalogStore.listGitReleaseApps().filter(\.config.enabled)
-        let ignored = Set(try catalogStore.listIgnoredPackages())
-        let pinnedSources = try catalogStore.listPinnedPackageSources()
+        let gitApps = try await catalogStore.listGitReleaseApps().filter(\.config.enabled)
+        let ignored = Set(try await catalogStore.listIgnoredPackages())
+        let pinnedSources = try await catalogStore.listPinnedPackageSources()
 
         let supportedABIs: [String] = {
             if let abis = deviceProperties?.supportedABIs, !abis.isEmpty {
@@ -268,7 +269,7 @@ public struct UpdateDiffEngine: Sendable {
             }
             guard !allowedRepoIds.isEmpty else { continue }
 
-            let fdroidOutcome = try evaluateFDroidPackage(
+            let fdroidOutcome = try await evaluateFDroidPackage(
                 packageName: packageName,
                 installed: installed,
                 allowedRepoIds: allowedRepoIds,
@@ -401,17 +402,17 @@ public struct UpdateDiffEngine: Sendable {
         repoById: [String: FDroidRepoConfig],
         deviceProperties: AndroidDeviceProperties?,
         reportSignerMismatch: Bool
-    ) throws -> FDroidEvaluationOutcome {
+    ) async throws -> FDroidEvaluationOutcome {
         var bestMatchingUpdate: AvailableUpdate?
         var bestMismatchWarning: SignatureMismatchWarning?
         var foundSameOrOlderMatched = false
 
         for repoId in allowedRepoIds {
             guard let repoConfig = repoById[repoId] else { continue }
-            let versions = try catalogStore.versions(forPackage: packageName, repoId: repoId)
+            let versions = try await catalogStore.versions(forPackage: packageName, repoId: repoId)
             guard !versions.isEmpty else { continue }
 
-            let appMeta = try catalogStore.fdroidApp(packageName: packageName, repoId: repoId)
+            let appMeta = try await catalogStore.fdroidApp(packageName: packageName, repoId: repoId)
                 ?? StoredFDroidApp(
                     repoId: repoId,
                     packageName: packageName,

@@ -265,7 +265,7 @@ public struct APKInstallPipeline: Sendable {
 
         if case let .gitRelease(app, release, _) = prepared.target,
            let signer = prepared.inspection.primarySignerSha256 {
-            try? catalogStore.updateGitInstallPin(
+            try? await catalogStore.updateGitInstallPin(
                 id: app.id,
                 packageName: prepared.inspection.manifest.packageName,
                 signerSha256: signer,

@@ -32,7 +32,7 @@ struct UpdateDiffEngineTests {
     }
 
     @Test("UpdateDiffEngine computes unified F-Droid and GitHub updates, respects ABI/SDK/signer rules, ignores, and flags signature mismatches")
-    func unifiedDiffReport() throws {
+    func unifiedDiffReport() async throws {
         let db = try AppDatabase.inMemory()
         let store = CatalogStore(database: db)
 
@@ -52,7 +52,7 @@ struct UpdateDiffEngineTests {
             url: "https://f-droid.org/repo",
             fingerprintSha256: String(repeating: "1", count: 64)
         )
-        try store.upsertFDroidRepo(repo)
+        try await store.upsertFDroidRepo(repo)
 
         func makeVer(_ pkg: String, code: Int64, name: String, signer: String, abis: [String], minSdk: Int = 29) -> FDroidPackageVersion {
             let abiTag = abis.isEmpty ? "uni" : abis.joined(separator: "-")
@@ -109,8 +109,8 @@ struct UpdateDiffEngineTests {
                 ),
             ]
         )
-        try store.saveFDroidIndex(fdroidIndex, for: repo.id, rawIndexV2Data: nil)
-        try store.setIgnored(true, packageName: "org.fdroid.ignored")
+        try await store.saveFDroidIndex(fdroidIndex, for: repo.id, rawIndexV2Data: nil)
+        try await store.setIgnored(true, packageName: "org.fdroid.ignored")
 
         // 2. Seed GitHub Release apps:
         //    - org.git.eligible: installed v1.2.0 (rotated past signer -> matches signerGit!) -> v1.10.0 arm64 => ELIGIBLE UPDATE
@@ -127,8 +127,8 @@ struct UpdateDiffEngineTests {
             lastInstalledReleaseId: "100",
             lastInstalledVersionCode: 12
         )
-        try store.upsertGitReleaseApp(gitEligibleCfg)
-        try store.updateGitReleaseCache(
+        try await store.upsertGitReleaseApp(gitEligibleCfg)
+        try await store.updateGitReleaseCache(
             id: gitEligibleCfg.id,
             etag: "\"e1\"",
             release: GitRelease(
@@ -151,8 +151,8 @@ struct UpdateDiffEngineTests {
             lastInstalledReleaseId: "200",
             lastInstalledVersionCode: 20
         )
-        try store.upsertGitReleaseApp(gitUpToDateCfg)
-        try store.updateGitReleaseCache(
+        try await store.upsertGitReleaseApp(gitUpToDateCfg)
+        try await store.updateGitReleaseCache(
             id: gitUpToDateCfg.id,
             etag: "\"e2\"",
             release: GitRelease(
@@ -169,8 +169,8 @@ struct UpdateDiffEngineTests {
             pinnedPackageName: "org.git.mismatch",
             pinnedSignerSha256: signerGit
         )
-        try store.upsertGitReleaseApp(gitMismatchCfg)
-        try store.updateGitReleaseCache(
+        try await store.upsertGitReleaseApp(gitMismatchCfg)
+        try await store.updateGitReleaseCache(
             id: gitMismatchCfg.id,
             etag: "\"e3\"",
             release: GitRelease(
@@ -192,7 +192,7 @@ struct UpdateDiffEngineTests {
         ]
 
         let engine = UpdateDiffEngine(catalogStore: store)
-        let report = try engine.computeReport(installedPackages: installed, deviceProperties: pixel17)
+        let report = try await engine.computeReport(installedPackages: installed, deviceProperties: pixel17)
 
         // Exactly 2 eligible updates: org.fdroid.eligible (arm64) + org.git.eligible (arm64 v1.10.0)
         #expect(report.eligibleUpdates.map(\.packageName) == ["org.fdroid.eligible", "org.git.eligible"])
@@ -215,29 +215,29 @@ struct UpdateDiffEngineTests {
         #expect(report.ignoredCount == 1)
         #expect(report.upToDateCount == 2) // org.fdroid.uptodate + org.git.uptodate
 
-        func reportWithCollision(installer: String?, initiator: String? = nil) throws -> UpdateDiffReport {
+        func reportWithCollision(installer: String?, initiator: String? = nil) async throws -> UpdateDiffReport {
             var variant = installed
             variant["org.fdroid.playcollision"] = InstalledPackageInfo(
                 packageName: "org.fdroid.playcollision", versionCode: 4, versionName: "4.0",
                 installerPackageName: installer, initiatingPackageName: initiator, signerSha256s: [signerPlay]
             )
-            return try engine.computeReport(installedPackages: variant, deviceProperties: pixel17)
+            return try await engine.computeReport(installedPackages: variant, deviceProperties: pixel17)
         }
 
         // Any other app store is treated like Play...
-        #expect(try reportWithCollision(installer: "com.sec.android.app.samsungapps").signatureMismatches.map(\.packageName) == ["org.git.mismatch"])
-        #expect(try reportWithCollision(installer: "org.fdroid.fdroid").signatureMismatches.map(\.packageName) == ["org.git.mismatch"])
+        #expect(try await reportWithCollision(installer: "com.sec.android.app.samsungapps").signatureMismatches.map(\.packageName) == ["org.git.mismatch"])
+        #expect(try await reportWithCollision(installer: "org.fdroid.fdroid").signatureMismatches.map(\.packageName) == ["org.git.mismatch"])
 
         // ...but ADB and manual APK installs still warn...
-        #expect(try reportWithCollision(installer: nil, initiator: "com.android.shell").signatureMismatches.map(\.packageName) == ["org.git.mismatch", "org.fdroid.playcollision"])
-        #expect(try reportWithCollision(installer: "com.google.android.packageinstaller").signatureMismatches.map(\.packageName) == ["org.git.mismatch", "org.fdroid.playcollision"])
+        #expect(try await reportWithCollision(installer: nil, initiator: "com.android.shell").signatureMismatches.map(\.packageName) == ["org.git.mismatch", "org.fdroid.playcollision"])
+        #expect(try await reportWithCollision(installer: "com.google.android.packageinstaller").signatureMismatches.map(\.packageName) == ["org.git.mismatch", "org.fdroid.playcollision"])
 
         // ...or when the user explicitly pinned the Play-installed app to the F-Droid repo.
-        try store.pinSource(repo.id, forPackage: "org.fdroid.playcollision")
-        let pinnedReport = try engine.computeReport(installedPackages: installed, deviceProperties: pixel17)
+        try await store.pinSource(repo.id, forPackage: "org.fdroid.playcollision")
+        let pinnedReport = try await engine.computeReport(installedPackages: installed, deviceProperties: pixel17)
         #expect(pinnedReport.signatureMismatches.map(\.packageName) == ["org.git.mismatch", "org.fdroid.playcollision"])
         #expect(pinnedReport.eligibleUpdates.map(\.packageName) == ["org.fdroid.eligible", "org.git.eligible"])
-        try store.pinSource(nil, forPackage: "org.fdroid.playcollision")
+        try await store.pinSource(nil, forPackage: "org.fdroid.playcollision")
 
         // Disabled apps with updates are separated into disabledAppUpdates (excluded from Update All, available for manual update).
         var installedWithDisabled = installed
@@ -248,14 +248,14 @@ struct UpdateDiffEngineTests {
             signerSha256s: [signerFDroid],
             isDisabled: true
         )
-        let disabledReport = try engine.computeReport(installedPackages: installedWithDisabled, deviceProperties: pixel17)
+        let disabledReport = try await engine.computeReport(installedPackages: installedWithDisabled, deviceProperties: pixel17)
         #expect(disabledReport.eligibleUpdates.map(\.packageName) == ["org.git.eligible"])
         #expect(disabledReport.disabledAppUpdates.map(\.packageName) == ["org.fdroid.eligible"])
         #expect(disabledReport.disabledAppUpdates[0].isDisabled)
     }
 
     @Test("UpdateDiffEngine respects explicit pinnedPackageSources across F-Droid and GitHub")
-    func pinnedSourceOverridesPriority() throws {
+    func pinnedSourceOverridesPriority() async throws {
         let db = try AppDatabase.inMemory()
         let store = CatalogStore(database: db)
 
@@ -264,7 +264,7 @@ struct UpdateDiffEngineTests {
             id: "fdroid-official", name: "F-Droid", url: "https://f-droid.org/repo",
             fingerprintSha256: String(repeating: "1", count: 64)
         )
-        try store.upsertFDroidRepo(repo)
+        try await store.upsertFDroidRepo(repo)
         let fdroidIndex = FDroidRepositoryIndex(
             format: .v2, name: "F-Droid", description: "", address: repo.url, timestamp: 100,
             apps: [
@@ -281,7 +281,7 @@ struct UpdateDiffEngineTests {
                 ),
             ]
         )
-        try store.saveFDroidIndex(fdroidIndex, for: repo.id, rawIndexV2Data: nil)
+        try await store.saveFDroidIndex(fdroidIndex, for: repo.id, rawIndexV2Data: nil)
 
         let gitCfg = GitReleaseAppConfig(
             id: "gh-dual", provider: .github, displayName: "Dual App",
@@ -289,8 +289,8 @@ struct UpdateDiffEngineTests {
             pinnedPackageName: "org.dual.app", pinnedSignerSha256: signer,
             lastInstalledTag: "v1.0.0", lastInstalledReleaseId: "1"
         )
-        try store.upsertGitReleaseApp(gitCfg)
-        try store.updateGitReleaseCache(
+        try await store.upsertGitReleaseApp(gitCfg)
+        try await store.updateGitReleaseCache(
             id: gitCfg.id, etag: nil,
             release: GitRelease(
                 id: "2", tagName: "v3.0.0", name: "v3.0.0", body: "",
@@ -300,12 +300,12 @@ struct UpdateDiffEngineTests {
         )
 
         // Pin explicitly to F-Droid -> must pick F-Droid v2.0 instead of GitHub v3.0.0.
-        try store.pinSource("fdroid-official", forPackage: "org.dual.app")
+        try await store.pinSource("fdroid-official", forPackage: "org.dual.app")
 
         let installed = [
             "org.dual.app": InstalledPackageInfo(packageName: "org.dual.app", versionCode: 5, versionName: "1.0.0", signerSha256s: [signer]),
         ]
-        let report = try UpdateDiffEngine(catalogStore: store).computeReport(installedPackages: installed, deviceProperties: pixel17)
+        let report = try await UpdateDiffEngine(catalogStore: store).computeReport(installedPackages: installed, deviceProperties: pixel17)
         #expect(report.eligibleUpdates.count == 1)
         #expect(report.eligibleUpdates[0].source.sourceId == "fdroid-official")
     }

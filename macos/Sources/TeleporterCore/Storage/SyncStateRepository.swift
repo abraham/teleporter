@@ -2,26 +2,22 @@ import Foundation
 import GRDB
 
 public protocol SyncStateRepositoryProtocol: Sendable {
-    func configUpdatedAt() throws -> String?
-    func lastSyncedConfig(forDeviceSerial serial: String) throws -> SyncConfig?
-    func lastSyncedConfigAsync(forDeviceSerial serial: String) async throws -> SyncConfig?
-    func saveLastSyncedConfig(_ config: SyncConfig, forDeviceSerial serial: String) throws
-    func saveLastSyncedConfigAsync(_ config: SyncConfig, forDeviceSerial serial: String) async throws
-    func exportSyncConfig(updatedAt: Date?) throws -> SyncConfig
-    func exportSyncConfigAsync(updatedAt: Date?) async throws -> SyncConfig
-    func importSyncConfig(_ config: SyncConfig) throws
-    func importSyncConfigAsync(_ config: SyncConfig) async throws
+    func configUpdatedAt() async throws -> String?
+    func lastSyncedConfig(forDeviceSerial serial: String) async throws -> SyncConfig?
+    func saveLastSyncedConfig(_ config: SyncConfig, forDeviceSerial serial: String) async throws
+    func exportSyncConfig(updatedAt: Date?) async throws -> SyncConfig
+    func importSyncConfig(_ config: SyncConfig) async throws
 }
 
 /// GRDB-backed repository for `SyncConfig` export/import and per-device sync baseline snapshots.
-public struct SyncStateRepository: SyncStateRepositoryProtocol {
+struct SyncStateRepository: SyncStateRepositoryProtocol {
     private let database: AppDatabase
     private let fdroid: FDroidCatalogRepository
     private let gitReleases: GitReleaseRepository
     private let packagePreferences: PackagePreferencesRepository
     private let allowInsecureLoopback: Bool
 
-    public init(
+    init(
         database: AppDatabase,
         fdroid: FDroidCatalogRepository? = nil,
         gitReleases: GitReleaseRepository? = nil,
@@ -35,8 +31,8 @@ public struct SyncStateRepository: SyncStateRepositoryProtocol {
         self.allowInsecureLoopback = allowInsecureLoopback
     }
 
-    public func configUpdatedAt() throws -> String? {
-        try database.writer.read { db in
+    func configUpdatedAt() async throws -> String? {
+        try await database.read { db in
             try String.fetchOne(
                 db,
                 sql: "SELECT value FROM sync_metadata WHERE key = ?",
@@ -45,8 +41,8 @@ public struct SyncStateRepository: SyncStateRepositoryProtocol {
         }
     }
 
-    public func lastSyncedConfig(forDeviceSerial serial: String) throws -> SyncConfig? {
-        let raw: String? = try database.writer.read { db in
+    func lastSyncedConfig(forDeviceSerial serial: String) async throws -> SyncConfig? {
+        let raw: String? = try await database.read { db in
             try String.fetchOne(
                 db,
                 sql: "SELECT value FROM sync_metadata WHERE key = ?",
@@ -56,43 +52,24 @@ public struct SyncStateRepository: SyncStateRepositoryProtocol {
         return Self.decodeSyncConfig(raw)
     }
 
-    public func lastSyncedConfigAsync(forDeviceSerial serial: String) async throws -> SyncConfig? {
-        let raw: String? = try await database.writer.read { db in
-            try String.fetchOne(
-                db,
-                sql: "SELECT value FROM sync_metadata WHERE key = ?",
-                arguments: [StorageMetadata.lastSyncedConfigPrefix + serial]
-            )
-        }
-        return Self.decodeSyncConfig(raw)
-    }
-
-    public func saveLastSyncedConfig(_ config: SyncConfig, forDeviceSerial serial: String) throws {
+    func saveLastSyncedConfig(_ config: SyncConfig, forDeviceSerial serial: String) async throws {
         let data = try JSONEncoder().encode(config)
         guard let jsonString = String(data: data, encoding: .utf8) else { return }
-        try database.writer.write { db in
+        try await database.write { db in
             try Self.writeLastSyncedConfig(jsonString, serial: serial, in: db)
         }
     }
 
-    public func saveLastSyncedConfigAsync(_ config: SyncConfig, forDeviceSerial serial: String) async throws {
-        let data = try JSONEncoder().encode(config)
-        guard let jsonString = String(data: data, encoding: .utf8) else { return }
-        try await database.writer.write { db in
-            try Self.writeLastSyncedConfig(jsonString, serial: serial, in: db)
-        }
-    }
-
-    public func exportSyncConfig(updatedAt: Date? = nil) throws -> SyncConfig {
-        let fdroidRepos = try fdroid.listFDroidRepos().map(\.config)
-        let gitApps = try gitReleases.listGitReleaseApps().map(\.config)
-        let ignored = try packagePreferences.listIgnoredPackages()
-        let pins = try packagePreferences.listPinnedPackageSources()
+    func exportSyncConfig(updatedAt: Date? = nil) async throws -> SyncConfig {
+        let fdroidRepos = try await fdroid.listFDroidRepos().map(\.config)
+        let gitApps = try await gitReleases.listGitReleaseApps().map(\.config)
+        let ignored = try await packagePreferences.listIgnoredPackages()
+        let pins = try await packagePreferences.listPinnedPackageSources()
         let resolvedUpdatedAt: String
         if let updatedAt {
             resolvedUpdatedAt = SyncTimestampParser.format(updatedAt)
         } else {
-            resolvedUpdatedAt = try configUpdatedAt() ?? StorageMetadata.epochTimestamp
+            resolvedUpdatedAt = try await configUpdatedAt() ?? StorageMetadata.epochTimestamp
         }
         return SyncConfig(
             schemaVersion: 1,
@@ -104,24 +81,11 @@ public struct SyncStateRepository: SyncStateRepositoryProtocol {
         )
     }
 
-    public func exportSyncConfigAsync(updatedAt: Date? = nil) async throws -> SyncConfig {
-        try await Task.detached(priority: .userInitiated) {
-            try self.exportSyncConfig(updatedAt: updatedAt)
-        }.value
-    }
-
     /// Reconciles local configuration from a `SyncConfig` while preserving cached indexes and ETags
     /// for sources whose IDs remain present.
-    public func importSyncConfig(_ config: SyncConfig) throws {
+    func importSyncConfig(_ config: SyncConfig) async throws {
         try SyncConfigValidator.validate(config, allowInsecureLoopback: allowInsecureLoopback)
-        try database.writer.write { db in
-            try Self.writeImportSyncConfig(config, in: db)
-        }
-    }
-
-    public func importSyncConfigAsync(_ config: SyncConfig) async throws {
-        try SyncConfigValidator.validate(config, allowInsecureLoopback: allowInsecureLoopback)
-        try await database.writer.write { db in
+        try await database.write { db in
             try Self.writeImportSyncConfig(config, in: db)
         }
     }

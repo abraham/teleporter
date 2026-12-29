@@ -25,7 +25,7 @@ public final class AddGitRepoViewModel {
             recomputeSuggestedRegex()
         }
     }
-    public var errorText: String?
+    public private(set) var saveState: AsyncLoadState<GitReleaseAppConfig> = .initial
 
     public private(set) var rankedAssetsResult = RankedAPKAssetsResult()
     public private(set) var suggestedRegex: String?
@@ -54,12 +54,20 @@ public final class AddGitRepoViewModel {
         return rankedAssetsResult.ranked.first?.asset
     }
 
+    public var isSaving: Bool {
+        saveState.isLoading
+    }
+
+    public var errorText: String? {
+        saveState.errorMessage ?? previewState.errorMessage
+    }
+
     public var canInspect: Bool {
-        !repoInput.trimmingCharacters(in: .whitespaces).isEmpty && !isInspecting
+        !repoInput.trimmingCharacters(in: .whitespaces).isEmpty && !isInspecting && !isSaving
     }
 
     public var canSave: Bool {
-        preview != nil && !isInspecting && rankedAssetsResult.regexError == nil
+        preview != nil && !isInspecting && !isSaving && rankedAssetsResult.regexError == nil
     }
 
     public func updateSupportedABIs(_ abis: [String]) {
@@ -70,7 +78,7 @@ public final class AddGitRepoViewModel {
 
     public func inspect() async {
         previewState = .loading(previous: nil)
-        errorText = nil
+        saveState.reset()
         rankedAssetsResult = RankedAPKAssetsResult()
         suggestedRegex = nil
 
@@ -92,22 +100,19 @@ public final class AddGitRepoViewModel {
             previewState = .error(err.userFriendlyMessage, previous: nil)
             rankedAssetsResult = RankedAPKAssetsResult()
             suggestedRegex = nil
-            errorText = err.userFriendlyMessage
         } catch {
-            let message = "\(error)"
-            previewState = .error(message, previous: nil)
+            previewState = .error("\(error)", previous: nil)
             rankedAssetsResult = RankedAPKAssetsResult()
             suggestedRegex = nil
-            errorText = message
         }
     }
 
     @discardableResult
-    public func save() -> GitReleaseAppConfig? {
-        guard let preview else { return nil }
-        errorText = nil
+    public func save() async -> GitReleaseAppConfig? {
+        guard let preview, !isSaving else { return nil }
+        saveState = .loading(previous: nil)
         do {
-            return try gitRepos.commitRepo(
+            let config = try await gitRepos.commitRepo(
                 from: preview,
                 displayName: displayName,
                 selectedAssetId: selectedAsset?.id,
@@ -115,11 +120,13 @@ public final class AddGitRepoViewModel {
                 includePrereleases: includePrereleases,
                 expectedCertFingerprint: expectedFingerprint
             )
+            saveState.succeed(config)
+            return config
         } catch let err as GitRepoOnboardingError {
-            errorText = err.userFriendlyMessage
+            saveState.fail(err.userFriendlyMessage)
             return nil
         } catch {
-            errorText = "\(error)"
+            saveState.fail("\(error)")
             return nil
         }
     }

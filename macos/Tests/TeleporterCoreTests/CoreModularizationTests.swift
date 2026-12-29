@@ -59,18 +59,14 @@ private final class InMemorySyncStateRepo: SyncStateRepositoryProtocol, Sendable
 
     func configUpdatedAt() throws -> String? { state.withLock { $0.local.updatedAt } }
     func lastSyncedConfig(forDeviceSerial serial: String) throws -> SyncConfig? { state.withLock { $0.baselines[serial] } }
-    func lastSyncedConfigAsync(forDeviceSerial serial: String) async throws -> SyncConfig? { try lastSyncedConfig(forDeviceSerial: serial) }
     func saveLastSyncedConfig(_ config: SyncConfig, forDeviceSerial serial: String) throws { state.withLock { $0.baselines[serial] = config } }
-    func saveLastSyncedConfigAsync(_ config: SyncConfig, forDeviceSerial serial: String) async throws { try saveLastSyncedConfig(config, forDeviceSerial: serial) }
     func exportSyncConfig(updatedAt: Date?) throws -> SyncConfig { state.withLock { $0.local } }
-    func exportSyncConfigAsync(updatedAt: Date?) async throws -> SyncConfig { try exportSyncConfig(updatedAt: updatedAt) }
     func importSyncConfig(_ config: SyncConfig) throws {
         state.withLock {
             $0.local = config
             $0.importCount += 1
         }
     }
-    func importSyncConfigAsync(_ config: SyncConfig) async throws { try importSyncConfig(config) }
 }
 
 @Suite("Step 3 Core Modularization & Repository Protocols")
@@ -138,8 +134,8 @@ struct CoreModularizationTests {
 
         let fp = String(repeating: "B", count: 64)
         let repoCfg = FDroidRepoConfig(id: "fd-1", name: "Repo 1", url: "https://fd.example/repo", fingerprintSha256: fp)
-        try fdroidRepo.seedFDroidRepoIfEmpty(repoCfg)
-        #expect(try await fdroidRepo.listFDroidReposAsync().count == 1)
+        try await fdroidRepo.seedFDroidRepoIfEmpty(repoCfg)
+        #expect(try await fdroidRepo.listFDroidRepos().count == 1)
 
         let ver = FDroidPackageVersion(
             packageName: "org.example.one", versionCode: 1, versionName: "1.0",
@@ -151,34 +147,34 @@ struct CoreModularizationTests {
             format: .v2, name: "Repo 1", description: "", address: repoCfg.url, timestamp: 123,
             apps: ["org.example.one": FDroidApp(packageName: "org.example.one", name: "One", summary: "S", description: "D", versions: [ver])]
         )
-        try await fdroidRepo.saveFDroidIndexAsync(index, for: "fd-1", rawIndexV2Data: Data("{}".utf8))
-        #expect(try await fdroidRepo.fdroidSyncStateAsync(for: "fd-1")?.timestamp == 123)
-        #expect(try await fdroidRepo.versionsAsync(forPackage: "org.example.one").count == 1)
-        #expect(try await fdroidRepo.fdroidMatchesAsync(forPackages: ["org.example.one"]).count == 1)
+        try await fdroidRepo.saveFDroidIndex(index, for: "fd-1", rawIndexV2Data: Data("{}".utf8))
+        #expect(try await fdroidRepo.fdroidSyncState(for: "fd-1")?.timestamp == 123)
+        #expect(try await fdroidRepo.versions(forPackage: "org.example.one").count == 1)
+        #expect(try await fdroidRepo.fdroidMatches(forPackages: ["org.example.one"]).count == 1)
 
         // GitReleaseRepository async methods
         let gitCfg = GitReleaseAppConfig(id: "gh-1", provider: .github, displayName: "Git One", repoUrl: "https://github.com/o/one", owner: "o", repo: "one")
-        try gitRepo.upsertGitReleaseApp(gitCfg)
+        try await gitRepo.upsertGitReleaseApp(gitCfg)
         let rel = GitRelease(id: "1", tagName: "v1.0.0", name: "v1.0.0", body: "", isDraft: false, isPrerelease: false, publishedAt: nil, htmlURL: nil, assets: [])
-        try await gitRepo.updateGitReleaseCacheAsync(id: "gh-1", etag: "\"e1\"", releases: [rel])
-        #expect(try await gitRepo.listGitReleaseAppsAsync().count == 1)
-        #expect(try await gitRepo.gitReleaseAppAsync(id: "gh-1")?.etag == "\"e1\"")
+        try await gitRepo.updateGitReleaseCache(id: "gh-1", etag: "\"e1\"", releases: [rel])
+        #expect(try await gitRepo.listGitReleaseApps().count == 1)
+        #expect(try await gitRepo.gitReleaseApp(id: "gh-1")?.etag == "\"e1\"")
 
         // PackagePreferencesRepository async methods
-        try prefsRepo.setIgnored(true, packageName: "org.ignored")
-        try prefsRepo.pinSource("fd-1", forPackage: "org.example.one")
-        #expect(try await prefsRepo.listIgnoredPackagesAsync() == ["org.ignored"])
-        #expect(try await prefsRepo.listPinnedPackageSourcesAsync() == ["org.example.one": "fd-1"])
+        try await prefsRepo.setIgnored(true, packageName: "org.ignored")
+        try await prefsRepo.pinSource("fd-1", forPackage: "org.example.one")
+        #expect(try await prefsRepo.listIgnoredPackages() == ["org.ignored"])
+        #expect(try await prefsRepo.listPinnedPackageSources() == ["org.example.one": "fd-1"])
 
         // SyncStateRepository async methods + CatalogStore facade consistency
-        let exported = try await syncRepo.exportSyncConfigAsync()
+        let exported = try await syncRepo.exportSyncConfig()
         #expect(exported.fdroidRepos.count == 1)
         #expect(exported.gitReleaseApps.count == 1)
         #expect(exported.ignoredPackages == ["org.ignored"])
         #expect(exported.pinnedPackageSources == ["org.example.one": "fd-1"])
 
-        try await syncRepo.saveLastSyncedConfigAsync(exported, forDeviceSerial: "DEV1")
-        #expect(try await syncRepo.lastSyncedConfigAsync(forDeviceSerial: "DEV1") == exported)
+        try await syncRepo.saveLastSyncedConfig(exported, forDeviceSerial: "DEV1")
+        #expect(try await syncRepo.lastSyncedConfig(forDeviceSerial: "DEV1") == exported)
 
         let updatedConfig = SyncConfig(
             updatedAt: "2026-12-04T21:00:00Z",
@@ -187,9 +183,9 @@ struct CoreModularizationTests {
             ignoredPackages: ["org.ignored.two"],
             pinnedPackageSources: [:]
         )
-        try await syncRepo.importSyncConfigAsync(updatedConfig)
-        #expect(try await store.listIgnoredPackagesAsync() == ["org.ignored.two"])
-        #expect(try await store.listPinnedPackageSourcesAsync().isEmpty)
+        try await syncRepo.importSyncConfig(updatedConfig)
+        #expect(try await store.listIgnoredPackages() == ["org.ignored.two"])
+        #expect(try await store.listPinnedPackageSources().isEmpty)
 
         // Narrow protocol initializers on FDroidSyncService & GitReleaseRefreshService
         let fdroidSvc = FDroidSyncService(repository: fdroidRepo)

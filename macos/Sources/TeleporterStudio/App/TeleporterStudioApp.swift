@@ -5,10 +5,19 @@ import TeleporterPresentation
 
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
-    var onTerminate: (@MainActor () -> Void)?
+    weak var appState: AppState?
+
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        guard let appState, appState.hasPendingWrites else { return .terminateNow }
+        Task {
+            await appState.finishPendingWrites()
+            sender.reply(toApplicationShouldTerminate: true)
+        }
+        return .terminateLater
+    }
 
     func applicationWillTerminate(_ notification: Notification) {
-        onTerminate?()
+        appState?.shutdown()
     }
 }
 
@@ -21,10 +30,7 @@ struct TeleporterStudioApp: App {
         Window("Teleporter Studio", id: "main") {
             ContentView(state: appState)
                 .onAppear {
-                    let state = appState
-                    appDelegate.onTerminate = { [weak state] in
-                        state?.shutdown()
-                    }
+                    appDelegate.appState = appState
                 }
         }
         .defaultSize(width: 1120, height: 720)
