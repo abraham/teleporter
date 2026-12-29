@@ -6,38 +6,29 @@ public protocol SyncStateRepositoryProtocol: Sendable {
     func lastSyncedConfig(forDeviceSerial serial: String) async throws -> SyncConfig?
     func saveLastSyncedConfig(_ config: SyncConfig, forDeviceSerial serial: String) async throws
     func exportSyncConfig(updatedAt: Date?) async throws -> SyncConfig
-    func importSyncConfig(_ config: SyncConfig) async throws
+    /// Atomically reads the current configuration, passes it to `update`, and saves the returned `config`
+    /// (or saves nothing when it is `nil`). No other write can land between the read and the save.
+    func updateSyncConfig<Result: Sendable>(
+        _ update: @escaping @Sendable (SyncConfig) throws -> (config: SyncConfig?, result: Result)
+    ) async throws -> Result
 }
 
 /// GRDB-backed repository for `SyncConfig` export/import and per-device sync baseline snapshots.
 struct SyncStateRepository: SyncStateRepositoryProtocol {
     private let database: AppDatabase
-    private let fdroid: FDroidCatalogRepository
-    private let gitReleases: GitReleaseRepository
-    private let packagePreferences: PackagePreferencesRepository
     private let allowInsecureLoopback: Bool
 
     init(
         database: AppDatabase,
-        fdroid: FDroidCatalogRepository? = nil,
-        gitReleases: GitReleaseRepository? = nil,
-        packagePreferences: PackagePreferencesRepository? = nil,
         allowInsecureLoopback: Bool = false
     ) {
         self.database = database
-        self.fdroid = fdroid ?? FDroidCatalogRepository(database: database)
-        self.gitReleases = gitReleases ?? GitReleaseRepository(database: database)
-        self.packagePreferences = packagePreferences ?? PackagePreferencesRepository(database: database)
         self.allowInsecureLoopback = allowInsecureLoopback
     }
 
     func configUpdatedAt() async throws -> String? {
         try await database.read { db in
-            try String.fetchOne(
-                db,
-                sql: "SELECT value FROM sync_metadata WHERE key = ?",
-                arguments: [StorageMetadata.configUpdatedAtKey]
-            )
+            try Self.fetchConfigUpdatedAt(in: db)
         }
     }
 
@@ -61,36 +52,53 @@ struct SyncStateRepository: SyncStateRepositoryProtocol {
     }
 
     func exportSyncConfig(updatedAt: Date? = nil) async throws -> SyncConfig {
-        let fdroidRepos = try await fdroid.listFDroidRepos().map(\.config)
-        let gitApps = try await gitReleases.listGitReleaseApps().map(\.config)
-        let ignored = try await packagePreferences.listIgnoredPackages()
-        let pins = try await packagePreferences.listPinnedPackageSources()
-        let resolvedUpdatedAt: String
-        if let updatedAt {
-            resolvedUpdatedAt = SyncTimestampParser.format(updatedAt)
-        } else {
-            resolvedUpdatedAt = try await configUpdatedAt() ?? StorageMetadata.epochTimestamp
+        try await database.read { db in
+            try Self.fetchSyncConfig(updatedAt: updatedAt, in: db)
         }
-        return SyncConfig(
-            schemaVersion: 1,
-            updatedAt: resolvedUpdatedAt,
-            fdroidRepos: fdroidRepos,
-            gitReleaseApps: gitApps,
-            ignoredPackages: ignored,
-            pinnedPackageSources: pins
-        )
     }
 
-    /// Reconciles local configuration from a `SyncConfig` while preserving cached indexes and ETags
-    /// for sources whose IDs remain present.
-    func importSyncConfig(_ config: SyncConfig) async throws {
-        try SyncConfigValidator.validate(config, allowInsecureLoopback: allowInsecureLoopback)
-        try await database.write { db in
-            try Self.writeImportSyncConfig(config, in: db)
+    func updateSyncConfig<Result: Sendable>(
+        _ update: @escaping @Sendable (SyncConfig) throws -> (config: SyncConfig?, result: Result)
+    ) async throws -> Result {
+        let allowInsecureLoopback = self.allowInsecureLoopback
+        return try await database.write { db in
+            let (config, result) = try update(Self.fetchSyncConfig(updatedAt: nil, in: db))
+            if let config {
+                try SyncConfigValidator.validate(config, allowInsecureLoopback: allowInsecureLoopback)
+                try Self.writeImportSyncConfig(config, in: db)
+            }
+            return result
         }
+    }
+
+    /// Replaces the local configuration outright, discarding anything not in `config`.
+    /// Sync must use `updateSyncConfig` instead so it merges with the current configuration.
+    func importSyncConfig(_ config: SyncConfig) async throws {
+        try await updateSyncConfig { _ in (config, ()) }
     }
 
     // MARK: - Private Helpers
+
+    private static func fetchSyncConfig(updatedAt: Date?, in db: Database) throws -> SyncConfig {
+        SyncConfig(
+            schemaVersion: 1,
+            updatedAt: try updatedAt.map(SyncTimestampParser.format)
+                ?? fetchConfigUpdatedAt(in: db)
+                ?? StorageMetadata.epochTimestamp,
+            fdroidRepos: try FDroidCatalogRepository.fetchFDroidRepos(in: db).map(\.config),
+            gitReleaseApps: try GitReleaseRepository.fetchGitReleaseApps(in: db).map(\.config),
+            ignoredPackages: try PackagePreferencesRepository.fetchIgnoredPackages(in: db),
+            pinnedPackageSources: try PackagePreferencesRepository.fetchPinnedSources(in: db)
+        )
+    }
+
+    private static func fetchConfigUpdatedAt(in db: Database) throws -> String? {
+        try String.fetchOne(
+            db,
+            sql: "SELECT value FROM sync_metadata WHERE key = ?",
+            arguments: [StorageMetadata.configUpdatedAtKey]
+        )
+    }
 
     private static func decodeSyncConfig(_ raw: String?) -> SyncConfig? {
         guard let raw, let data = raw.data(using: .utf8) else { return nil }

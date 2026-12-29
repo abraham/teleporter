@@ -15,6 +15,7 @@ data class SyncSocketRequest(
     val method: String,
     val arg: String? = null,
     val sessionToken: String? = null,
+    val expectedRevision: String? = null,
 )
 
 @Serializable
@@ -28,6 +29,8 @@ data class SyncSocketResponse(
     val appliedUpdatedAt: String? = null,
     val packagesBase64: String? = null,
     val sessionToken: String? = null,
+    val configRevision: String? = null,
+    val errorCode: String? = null,
 )
 
 /**

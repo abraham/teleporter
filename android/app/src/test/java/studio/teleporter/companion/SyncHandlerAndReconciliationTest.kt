@@ -129,6 +129,57 @@ class SyncHandlerAndReconciliationTest {
     }
 
     @Test
+    fun pushIsRejectedWithoutChangesWhenPhoneSettingsChangedSincePull() = runBlocking {
+        var lastUpdatedAt: String? = null
+        val repository = CompanionRepository(
+            dao = InMemoryCompanionDao(),
+            readConfigUpdatedAt = { lastUpdatedAt },
+            recordConfigUpdatedAt = { lastUpdatedAt = it },
+        )
+        var macSyncCount = 0
+        val handler = SyncRequestHandler(
+            repository = repository,
+            readCompanionVersionCode = { 1L },
+            isAdvancedProtectionEnabled = { false },
+            reconcileAndRefreshInstalledApps = { emptyList() },
+            refreshNotifications = {},
+            recordLastMacSync = { macSyncCount += 1 },
+        )
+        suspend fun pull() = handler.handle(SyncSocketRequest(SyncProtocolCodec.METHOD_PULL_CONFIG))
+        suspend fun push(config: SyncConfig, expectedRevision: String?) = handler.handle(
+            SyncSocketRequest(
+                method = SyncProtocolCodec.METHOD_PUSH_CONFIG,
+                arg = SyncProtocolCodec.encodeConfig(config),
+                expectedRevision = expectedRevision,
+            ),
+        )
+
+        val firstPull = pull()
+        val merged = SyncProtocolCodec.decodeConfig(firstPull.configBase64!!)
+            .copy(updatedAt = "2026-12-28T10:00:00Z", ignoredPackages = listOf("org.from.mac"))
+        repository.setIgnored("org.from.phone", true)
+        val editedAt = lastUpdatedAt
+
+        val rejected = push(merged, firstPull.configRevision)
+        assertFalse(rejected.ok)
+        assertEquals(SyncProtocolCodec.ERROR_CONFIG_CHANGED, rejected.errorCode)
+        assertEquals(listOf("org.from.phone"), repository.getIgnoredPackages())
+        assertEquals(editedAt, lastUpdatedAt)
+        assertEquals(1, macSyncCount)
+
+        // Pulling again yields a revision that is accepted, even if only updatedAt moved since.
+        val secondPull = pull()
+        lastUpdatedAt = "2026-12-28T11:00:00Z"
+        assertTrue(push(merged, secondPull.configRevision).ok)
+        assertEquals(listOf("org.from.mac"), repository.getIgnoredPackages())
+
+        // An older Teleporter Studio sends no revision and keeps its unconditional push.
+        repository.setIgnored("org.from.phone", true)
+        assertTrue(push(merged, null).ok)
+        assertEquals(listOf("org.from.mac"), repository.getIgnoredPackages())
+    }
+
+    @Test
     fun reconciliationCoordinatorDeduplicatesColdStartAndRescansAfterWindow() = runBlocking {
         val dao = InMemoryCompanionDao()
         val repository = CompanionRepository(dao)

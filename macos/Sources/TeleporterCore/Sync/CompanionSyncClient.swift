@@ -5,6 +5,8 @@ public enum CompanionSyncError: Error, Equatable, Sendable {
     case untrustedCompanionProvider(String)
     case malformedBundle(String)
     case remoteError(String)
+    /// The phone rejected a push because its settings changed after they were pulled.
+    case configChangedOnCompanion
     case invalidBase64Payload
     case decodingFailed(String)
     case socketFallbackFailed(String)
@@ -27,11 +29,25 @@ public struct CompanionPingResult: Equatable, Sendable {
     }
 }
 
+/// Settings pulled from Companion. `revision` is an opaque token identifying that exact content;
+/// it is `nil` when Companion predates revision checks.
+public struct PulledSyncConfig: Equatable, Sendable {
+    public let config: SyncConfig
+    public let revision: String?
+
+    public init(config: SyncConfig, revision: String? = nil) {
+        self.config = config
+        self.revision = revision
+    }
+}
+
 /// Transport contract for communicating with Teleporter Companion over USB ADB.
 public protocol CompanionSyncTransport: Sendable {
     func ping(serial: String) async throws -> CompanionPingResult?
-    func pullConfig(serial: String) async throws -> SyncConfig
-    func pushConfig(serial: String, config: SyncConfig) async throws -> String
+    func pullConfig(serial: String) async throws -> PulledSyncConfig
+    /// Throws `CompanionSyncError.configChangedOnCompanion`, leaving the phone untouched, when its settings
+    /// no longer match `expectedRevision`. A `nil` revision pushes unconditionally.
+    func pushConfig(serial: String, config: SyncConfig, expectedRevision: String?) async throws -> String
     func getInstalledPackages(serial: String) async throws -> [InstalledPackageInfo]
 }
 
@@ -86,8 +102,9 @@ public struct CompanionSyncClient: CompanionSyncTransport {
         )
     }
 
-    public func pullConfig(serial: String) async throws -> SyncConfig {
+    public func pullConfig(serial: String) async throws -> PulledSyncConfig {
         let encoded: String
+        let revision: String?
         do {
             let bundle = try await call(serial: serial, method: "pullConfig", arg: nil)
             if bundle["useSocketFallback"]?.lowercased() == "true" {
@@ -103,8 +120,10 @@ public struct CompanionSyncClient: CompanionSyncTransport {
                     throw CompanionSyncError.invalidBase64Payload
                 }
                 encoded = b64
+                revision = response.configRevision
             } else if let b64 = bundle["configBase64"] {
                 encoded = b64
+                revision = bundle["configRevision"]
             } else {
                 throw CompanionSyncError.invalidBase64Payload
             }
@@ -121,22 +140,31 @@ public struct CompanionSyncClient: CompanionSyncTransport {
                 throw CompanionSyncError.invalidBase64Payload
             }
             encoded = b64
+            revision = response.configRevision
         }
 
+        if let revision, !SyncConfigValidator.isValidConfigRevision(revision) {
+            throw CompanionSyncError.decodingFailed("Invalid configRevision")
+        }
         guard let rawData = ADBContentBundleParser.base64UrlDecode(encoded) else {
             throw CompanionSyncError.invalidBase64Payload
         }
         do {
-            return try SyncConfigValidator.decodeAndValidate(
+            let config = try SyncConfigValidator.decodeAndValidate(
                 from: rawData,
                 allowInsecureLoopback: allowInsecureLoopback
             )
+            return PulledSyncConfig(config: config, revision: revision)
         } catch {
             throw CompanionSyncError.decodingFailed(error.localizedDescription)
         }
     }
 
-    public func pushConfig(serial: String, config: SyncConfig) async throws -> String {
+    public func pushConfig(
+        serial: String,
+        config: SyncConfig,
+        expectedRevision: String? = nil
+    ) async throws -> String {
         do {
             try SyncConfigValidator.validate(config, allowInsecureLoopback: allowInsecureLoopback)
         } catch {
@@ -157,13 +185,19 @@ public struct CompanionSyncClient: CompanionSyncTransport {
                 sessionToken: nil,
                 method: "pushConfig",
                 arg: encoded,
+                expectedRevision: expectedRevision,
                 alreadyStarted: false
             )
             return response.appliedUpdatedAt ?? config.updatedAt
         }
 
         do {
-            let bundle = try await call(serial: serial, method: "pushConfig", arg: encoded)
+            let bundle = try await call(
+                serial: serial,
+                method: "pushConfig",
+                arg: encoded,
+                expectedRevision: expectedRevision
+            )
             return bundle["appliedUpdatedAt"] ?? config.updatedAt
         } catch let err where isBinderSizeFailure(err) {
             let response = try await callViaForwardedSocket(
@@ -172,6 +206,7 @@ public struct CompanionSyncClient: CompanionSyncTransport {
                 sessionToken: nil,
                 method: "pushConfig",
                 arg: encoded,
+                expectedRevision: expectedRevision,
                 alreadyStarted: false
             )
             return response.appliedUpdatedAt ?? config.updatedAt
@@ -327,7 +362,12 @@ public struct CompanionSyncClient: CompanionSyncTransport {
         return nil
     }
 
-    private func call(serial: String, method: String, arg: String?) async throws -> [String: String] {
+    private func call(
+        serial: String,
+        method: String,
+        arg: String?,
+        expectedRevision: String? = nil
+    ) async throws -> [String: String] {
         try await verifyProviderOwner(serial: serial)
 
         var args = [
@@ -337,6 +377,9 @@ public struct CompanionSyncClient: CompanionSyncTransport {
         ]
         if let arg {
             args.append(contentsOf: ["--arg", arg])
+        }
+        if let expectedRevision {
+            args.append(contentsOf: ["--extra", "expectedRevision:s:\(expectedRevision)"])
         }
 
         let result: ADBProcessResult
@@ -356,7 +399,7 @@ public struct CompanionSyncClient: CompanionSyncTransport {
 
         let bundle = try ADBContentBundleParser.parse(result.stdout)
         if bundle["ok"]?.lowercased() != "true" {
-            throw CompanionSyncError.remoteError(bundle["error"] ?? "Companion returned ok=false")
+            throw Self.remoteError(code: bundle["errorCode"], message: bundle["error"] ?? "Companion returned ok=false")
         }
         return bundle
     }
@@ -367,6 +410,7 @@ public struct CompanionSyncClient: CompanionSyncTransport {
         sessionToken: String?,
         method: String,
         arg: String?,
+        expectedRevision: String? = nil,
         alreadyStarted: Bool
     ) async throws -> SyncSocketResponse {
         var resolvedSocketName = socketName
@@ -408,23 +452,33 @@ public struct CompanionSyncClient: CompanionSyncTransport {
             throw CompanionSyncError.socketFallbackFailed("Invalid ephemeral port returned by adb forward: '\(portString)'")
         }
 
+        let response: SyncSocketResponse
         do {
-            let response = try await socketTransport.exchange(
+            response = try await socketTransport.exchange(
                 port: port,
-                request: SyncSocketRequest(method: method, arg: arg, sessionToken: finalToken)
+                request: SyncSocketRequest(
+                    method: method,
+                    arg: arg,
+                    sessionToken: finalToken,
+                    expectedRevision: expectedRevision
+                )
             )
-            await removeForwardDetached(serial: serial, port: port)
-            guard response.ok else {
-                throw CompanionSyncError.remoteError(response.error ?? "Companion socket returned ok=false")
-            }
-            guard SyncSocketFraming.tokensMatch(finalToken, response.sessionToken) else {
-                throw CompanionSyncError.socketFallbackFailed("Sync socket response failed mutual sessionToken verification")
-            }
-            return response
         } catch {
             await removeForwardDetached(serial: serial, port: port)
             throw error
         }
+        await removeForwardDetached(serial: serial, port: port)
+
+        guard response.ok else {
+            throw Self.remoteError(
+                code: response.errorCode,
+                message: response.error ?? "Companion socket returned ok=false"
+            )
+        }
+        guard SyncSocketFraming.tokensMatch(finalToken, response.sessionToken) else {
+            throw CompanionSyncError.socketFallbackFailed("Sync socket response failed mutual sessionToken verification")
+        }
+        return response
     }
 
     /// Runs `adb forward --remove` in a detached non-cancelled task so task cancellation
@@ -434,6 +488,10 @@ public struct CompanionSyncClient: CompanionSyncTransport {
         await Task.detached(priority: .utility) {
             _ = try? await exec.run(arguments: ["-s", serial, "forward", "--remove", "tcp:\(port)"])
         }.value
+    }
+
+    private static func remoteError(code: String?, message: String) -> CompanionSyncError {
+        code == "configChanged" ? .configChangedOnCompanion : .remoteError(message)
     }
 
     private func isBinderSizeFailure(_ error: Error) -> Bool {

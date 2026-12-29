@@ -11,6 +11,7 @@ import studio.teleporter.companion.domain.model.GitReleaseApp
 import studio.teleporter.companion.sync.FDroidRepoConfig
 import studio.teleporter.companion.sync.GitReleaseAppConfig
 import studio.teleporter.companion.sync.SyncConfig
+import studio.teleporter.companion.sync.SyncProtocolCodec
 
 class CompanionRepository(
     private val dao: CompanionDao,
@@ -30,9 +31,14 @@ class CompanionRepository(
     }
 
     suspend fun setFDroidRepoEnabled(id: String, enabled: Boolean) {
-        val existing = dao.getFDroidRepos().firstOrNull { it.id == id } ?: return
-        dao.upsertFDroidRepos(listOf(existing.copy(enabled = enabled)))
-        recordConfigUpdatedAt(Instant.now().toString())
+        var changed = false
+        inTransaction {
+            dao.getFDroidRepos().firstOrNull { it.id == id }?.let { existing ->
+                dao.upsertFDroidRepos(listOf(existing.copy(enabled = enabled)))
+                changed = true
+            }
+        }
+        if (changed) recordConfigUpdatedAt(Instant.now().toString())
     }
 
     suspend fun upsertFDroidRepo(repo: FDroidRepo) {
@@ -54,9 +60,14 @@ class CompanionRepository(
     }
 
     suspend fun setGitReleaseAppEnabled(id: String, enabled: Boolean) {
-        val existing = dao.getGitReleaseApps().firstOrNull { it.id == id } ?: return
-        dao.upsertGitReleaseApps(listOf(existing.copy(enabled = enabled)))
-        recordConfigUpdatedAt(Instant.now().toString())
+        var changed = false
+        inTransaction {
+            dao.getGitReleaseApps().firstOrNull { it.id == id }?.let { existing ->
+                dao.upsertGitReleaseApps(listOf(existing.copy(enabled = enabled)))
+                changed = true
+            }
+        }
+        if (changed) recordConfigUpdatedAt(Instant.now().toString())
     }
 
     suspend fun deleteGitReleaseApp(id: String) {
@@ -141,8 +152,21 @@ class CompanionRepository(
         )
     }
 
-    suspend fun importSyncConfig(config: SyncConfig) {
+    /**
+     * Replaces the synced settings with [config]. When [expectedRevision] is given, the settings are first compared
+     * with it in the same transaction, and nothing is written if they have changed since that revision was read.
+     *
+     * @return whether [config] was applied.
+     */
+    suspend fun importSyncConfig(config: SyncConfig, expectedRevision: String? = null): Boolean {
+        var applied = false
         inTransaction {
+            if (expectedRevision != null &&
+                SyncProtocolCodec.configRevision(exportSyncConfig()) != expectedRevision
+            ) {
+                return@inTransaction
+            }
+
             val existingRepos = dao.getFDroidRepos().associate { it.id to it.toDomain() }
             val incomingRepoIds = config.fdroidRepos.map { it.id }.toSet()
             for (oldId in existingRepos.keys) {
@@ -177,9 +201,11 @@ class CompanionRepository(
                     config.pinnedPackageSources.map { (pkg, src) -> PinnedSourceEntity(pkg, src) }
                 )
             }
+            applied = true
         }
 
-        recordConfigUpdatedAt(config.updatedAt)
+        if (applied) recordConfigUpdatedAt(config.updatedAt)
+        return applied
     }
 
     companion object {

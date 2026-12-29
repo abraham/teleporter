@@ -3,6 +3,7 @@ package studio.teleporter.companion
 import android.net.LocalSocket
 import android.net.LocalSocketAddress
 import android.net.Uri
+import android.os.Bundle
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import org.junit.Assert.assertEquals
@@ -49,6 +50,18 @@ class SyncContentProviderInstrumentedTest {
             assertNotNull(pushOk)
             assertTrue(pushOk!!.getBoolean("ok"))
             assertEquals(originalConfig.updatedAt, pushOk.getString("appliedUpdatedAt"))
+
+            // The revision from pullConfig is accepted; an outdated one is rejected with a machine-readable code.
+            fun pushExpecting(revision: String?) = resolver.call(
+                authorityUri,
+                SyncProtocolCodec.METHOD_PUSH_CONFIG,
+                originalBase64,
+                Bundle().apply { putString(SyncProtocolCodec.EXTRA_EXPECTED_REVISION, revision) },
+            )!!
+            assertTrue(pushExpecting(pulled.getString("configRevision")!!).getBoolean("ok"))
+            val stale = pushExpecting("0".repeat(64))
+            assertFalse(stale.getBoolean("ok"))
+            assertEquals(SyncProtocolCodec.ERROR_CONFIG_CHANGED, stale.getString("errorCode"))
         } finally {
             resolver.call(authorityUri, SyncProtocolCodec.METHOD_PUSH_CONFIG, originalBase64, null)
         }

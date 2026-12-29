@@ -93,6 +93,12 @@ public enum SyncConfigValidator {
         hex.range(of: #"^[0-9A-Fa-f]{64}$"#, options: .regularExpression) != nil
     }
 
+    /// The revision comes from the device and is passed back on an `adb shell` command line,
+    /// so only characters that are inert in a shell are accepted.
+    static func isValidConfigRevision(_ revision: String) -> Bool {
+        revision.range(of: #"\A[A-Za-z0-9_-]{1,128}\z"#, options: .regularExpression) != nil
+    }
+
     public static func isValidSocketName(_ name: String) -> Bool {
         name.range(of: #"^teleporter_sync_[0-9a-f]{16,64}$"#, options: .regularExpression) != nil
     }

@@ -6,11 +6,18 @@ public struct SyncSocketRequest: Codable, Equatable, Sendable {
     public let method: String
     public let arg: String?
     public let sessionToken: String?
+    public let expectedRevision: String?
 
-    public init(method: String, arg: String? = nil, sessionToken: String? = nil) {
+    public init(
+        method: String,
+        arg: String? = nil,
+        sessionToken: String? = nil,
+        expectedRevision: String? = nil
+    ) {
         self.method = method
         self.arg = arg
         self.sessionToken = sessionToken
+        self.expectedRevision = expectedRevision
     }
 }
 
@@ -24,6 +31,8 @@ public struct SyncSocketResponse: Codable, Equatable, Sendable {
     public let appliedUpdatedAt: String?
     public let packagesBase64: String?
     public let sessionToken: String?
+    public let configRevision: String?
+    public let errorCode: String?
 
     public init(
         ok: Bool,
@@ -34,7 +43,9 @@ public struct SyncSocketResponse: Codable, Equatable, Sendable {
         configBase64: String? = nil,
         appliedUpdatedAt: String? = nil,
         packagesBase64: String? = nil,
-        sessionToken: String? = nil
+        sessionToken: String? = nil,
+        configRevision: String? = nil,
+        errorCode: String? = nil
     ) {
         self.ok = ok
         self.error = error
@@ -45,6 +56,8 @@ public struct SyncSocketResponse: Codable, Equatable, Sendable {
         self.appliedUpdatedAt = appliedUpdatedAt
         self.packagesBase64 = packagesBase64
         self.sessionToken = sessionToken
+        self.configRevision = configRevision
+        self.errorCode = errorCode
     }
 }
 

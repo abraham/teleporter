@@ -7,12 +7,21 @@ private final class StubSyncTransport: CompanionSyncTransport, Sendable {
     private struct State {
         var remoteConfig: SyncConfig
         var pushedConfigs: [SyncConfig] = []
+        var revision = 0
     }
 
     private let state: OSAllocatedUnfairLock<State>
+    private let duringPull: @Sendable () async throws -> Void
+    private let duringPush: @Sendable () async throws -> Void
 
-    init(remoteConfig: SyncConfig) {
+    init(
+        remoteConfig: SyncConfig,
+        duringPull: @escaping @Sendable () async throws -> Void = {},
+        duringPush: @escaping @Sendable () async throws -> Void = {}
+    ) {
         self.state = OSAllocatedUnfairLock(initialState: State(remoteConfig: remoteConfig))
+        self.duringPull = duringPull
+        self.duringPush = duringPush
     }
 
     var pushedConfigs: [SyncConfig] {
@@ -23,12 +32,25 @@ private final class StubSyncTransport: CompanionSyncTransport, Sendable {
         CompanionPingResult(protocolVersion: 1, companionVersionCode: 1, advancedProtectionEnabled: false)
     }
 
-    func pullConfig(serial: String) async throws -> SyncConfig {
-        state.withLock { $0.remoteConfig }
+    func editOnPhone(_ edit: @Sendable (inout SyncConfig) -> Void) {
+        state.withLock {
+            edit(&$0.remoteConfig)
+            $0.revision += 1
+        }
     }
 
-    func pushConfig(serial: String, config: SyncConfig) async throws -> String {
-        state.withLock {
+    func pullConfig(serial: String) async throws -> PulledSyncConfig {
+        try await duringPull()
+        return state.withLock { PulledSyncConfig(config: $0.remoteConfig, revision: "r\($0.revision)") }
+    }
+
+    func pushConfig(serial: String, config: SyncConfig, expectedRevision: String?) async throws -> String {
+        try await duringPush()
+        try state.withLock {
+            guard expectedRevision == nil || expectedRevision == "r\($0.revision)" else {
+                throw CompanionSyncError.configChangedOnCompanion
+            }
+            $0.revision += 1
             $0.remoteConfig = config
             $0.pushedConfigs.append(config)
         }
@@ -61,10 +83,16 @@ private final class InMemorySyncStateRepo: SyncStateRepositoryProtocol, Sendable
     func lastSyncedConfig(forDeviceSerial serial: String) throws -> SyncConfig? { state.withLock { $0.baselines[serial] } }
     func saveLastSyncedConfig(_ config: SyncConfig, forDeviceSerial serial: String) throws { state.withLock { $0.baselines[serial] = config } }
     func exportSyncConfig(updatedAt: Date?) throws -> SyncConfig { state.withLock { $0.local } }
-    func importSyncConfig(_ config: SyncConfig) throws {
-        state.withLock {
-            $0.local = config
-            $0.importCount += 1
+    func updateSyncConfig<Result: Sendable>(
+        _ update: @escaping @Sendable (SyncConfig) throws -> (config: SyncConfig?, result: Result)
+    ) throws -> Result {
+        try state.withLock {
+            let (config, result) = try update($0.local)
+            if let config {
+                $0.local = config
+                $0.importCount += 1
+            }
+            return result
         }
     }
 }
@@ -121,6 +149,98 @@ struct CoreModularizationTests {
         #expect(mergeTransport.pushedConfigs.count == 1)
         #expect(mergeRepo.importCount == 1)
         #expect(mergeRepo.baseline(for: "SER2") == mergedResult.mergedConfig)
+    }
+
+    @Test("Edits made while a sync is talking to the phone are kept and reach the phone")
+    func editsDuringSyncAreKept() async throws {
+        let store = CatalogStore(database: try AppDatabase.inMemory())
+        let signer = String(repeating: "C", count: 64)
+        let app = GitReleaseAppConfig(id: "gh", provider: .github, displayName: "App", repoUrl: "https://github.com/o/r", owner: "o", repo: "r")
+        try await store.upsertGitReleaseApp(app)
+        try await store.setIgnored(true, packageName: "com.resumed")
+        let baseline = try await store.exportSyncConfig()
+        try await store.saveLastSyncedConfig(baseline, forDeviceSerial: "SER")
+
+        var remote = baseline
+        remote.ignoredPackages.append("com.from.phone")
+        let transport = StubSyncTransport(
+            remoteConfig: remote,
+            duringPull: {
+                try await store.setIgnored(true, packageName: "com.during.pull")
+                try await store.setIgnored(false, packageName: "com.resumed")
+                try await store.updateGitInstallPin(
+                    id: "gh", packageName: "org.example.app", signerSha256: signer,
+                    tag: "v1", releaseId: "1", versionCode: 1
+                )
+            },
+            duringPush: { try await store.setIgnored(true, packageName: "com.during.push") }
+        )
+        let service = CompanionSyncService(transport: transport, store: store)
+
+        _ = try await service.reconcileAndSync(serial: "SER")
+        #expect(Set(try await store.listIgnoredPackages()) == ["com.from.phone", "com.during.pull", "com.during.push"])
+        #expect(try await store.gitReleaseApp(id: "gh")?.config.pinnedSignerSha256 == signer)
+        #expect(Set(transport.pushedConfigs.last?.ignoredPackages ?? []) == ["com.from.phone", "com.during.pull"])
+
+        // The edit made during the push is newer than the saved baseline, so the next sync sends it.
+        _ = try await service.reconcileAndSync(serial: "SER")
+        #expect(transport.pushedConfigs.last?.ignoredPackages.contains("com.during.push") == true)
+        #expect(transport.pushedConfigs.last?.gitReleaseApps.first?.pinnedSignerSha256 == signer)
+    }
+
+    @Test("Phone edits made between the pull and the push are merged by a retry instead of overwritten")
+    func phoneEditsDuringSyncAreMerged() async throws {
+        let store = CatalogStore(database: try AppDatabase.inMemory())
+        try await store.setIgnored(true, packageName: "com.readded")
+        try await store.saveLastSyncedConfig(try await store.exportSyncConfig(), forDeviceSerial: "SER")
+        try await store.setIgnored(true, packageName: "com.from.mac")
+
+        // The phone had resumed com.readded before the sync, and ignores it again while the sync is running.
+        let phone = OSAllocatedUnfairLock<StubSyncTransport?>(initialState: nil)
+        let transport = StubSyncTransport(
+            remoteConfig: SyncConfig(updatedAt: "2026-12-04T10:00:00Z"),
+            duringPush: {
+                let edited = phone.withLock { stub in
+                    defer { stub = nil }
+                    return stub
+                }
+                edited?.editOnPhone { $0.ignoredPackages = ["com.readded", "com.from.phone"] }
+            }
+        )
+        phone.withLock { $0 = transport }
+
+        let result = try await CompanionSyncService(transport: transport, store: store).reconcileAndSync(serial: "SER")
+
+        let expected: Set = ["com.readded", "com.from.phone", "com.from.mac"]
+        #expect(result.didChangeLocal)
+        #expect(transport.pushedConfigs.count == 1)
+        #expect(Set(transport.pushedConfigs.last?.ignoredPackages ?? []) == expected)
+        #expect(Set(try await store.listIgnoredPackages()) == expected)
+        #expect(try await store.lastSyncedConfig(forDeviceSerial: "SER") == result.mergedConfig)
+    }
+
+    @Test("A phone that keeps changing stops the sync after a few attempts without being overwritten")
+    func constantlyChangingPhoneIsNotOverwritten() async throws {
+        let store = CatalogStore(database: try AppDatabase.inMemory())
+        try await store.setIgnored(true, packageName: "com.from.mac")
+        let phone = OSAllocatedUnfairLock<StubSyncTransport?>(initialState: nil)
+        let edits = OSAllocatedUnfairLock(initialState: 0)
+        let transport = StubSyncTransport(
+            remoteConfig: SyncConfig(updatedAt: "2026-12-04T10:00:00Z"),
+            duringPush: {
+                let count = edits.withLock { $0 += 1; return $0 }
+                phone.withLock { $0 }?.editOnPhone { $0.ignoredPackages.append("com.phone.edit\(count)") }
+            }
+        )
+        phone.withLock { $0 = transport }
+        defer { phone.withLock { $0 = nil } }
+
+        await #expect(throws: CompanionSyncError.configChangedOnCompanion) {
+            _ = try await CompanionSyncService(transport: transport, store: store).reconcileAndSync(serial: "SER")
+        }
+        #expect(edits.withLock { $0 } == 3)
+        #expect(transport.pushedConfigs.isEmpty)
+        #expect(try await store.listIgnoredPackages().contains("com.from.mac"))
     }
 
     @Test("Split GRDB repositories support consistent sync and async operations across all four domains")

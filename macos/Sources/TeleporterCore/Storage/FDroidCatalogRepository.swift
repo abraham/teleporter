@@ -241,7 +241,7 @@ struct FDroidCatalogRepository: FDroidCatalogRepositoryProtocol {
 
     // MARK: - Private Query Helpers
 
-    private static func fetchFDroidRepos(in db: Database) throws -> [StoredFDroidRepo] {
+    static func fetchFDroidRepos(in db: Database) throws -> [StoredFDroidRepo] {
         let rows = try Row.fetchAll(
             db,
             sql: "SELECT id, name, url, fingerprint_sha256, enabled, priority, last_timestamp, last_synced_at FROM fdroid_repos ORDER BY priority ASC, name ASC"
