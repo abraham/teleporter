@@ -32,7 +32,7 @@ struct DeviceToolbarStatusView: View {
                     .frame(width: 8, height: 8)
                     .accessibilityHidden(true)
 
-                Text(readiness.headline)
+                Text(device.statusHeadline)
                     .font(.subheadline.weight(.medium))
                     .lineLimit(1)
 
@@ -51,7 +51,7 @@ struct DeviceToolbarStatusView: View {
                     .accessibilityHidden(true)
             }
         }
-        .accessibilityLabel("Android Device: \(readiness.headline)")
+        .accessibilityLabel("Android Device: \(device.statusHeadline)")
         .help("Inspect connected Android device, switch devices, or sync Teleporter Companion")
         .popover(isPresented: $showingPopover, arrowEdge: .bottom) {
             DeviceStatusPopoverContent(
@@ -86,7 +86,7 @@ private struct DeviceStatusPopoverContent: View {
                 if device.connectedDevices.count > 1 {
                     Picker("Device", selection: $device.selectedDeviceSerial) {
                         ForEach(device.connectedDevices) { dev in
-                            Text(dev.displayName).tag(Optional(dev.serial))
+                            Text(pickerLabel(for: dev)).tag(Optional(dev.serial))
                         }
                     }
                     .pickerStyle(.menu)
@@ -166,7 +166,7 @@ private struct DeviceStatusPopoverContent: View {
                                 .lineLimit(3)
                         }
 
-                        if let stage = state.alerts.activeInstallStages[CompanionInstallerService.trackedAppId] {
+                        if let stage = state.device.activeInstallStages[CompanionInstallerService.trackedAppId] {
                             InstallStageProgressView(stage: stage)
                         }
                     }
@@ -227,6 +227,15 @@ private struct DeviceStatusPopoverContent: View {
         }
         .padding(14)
         .frame(width: 320)
+    }
+
+    private func pickerLabel(for connected: ADBDevice) -> String {
+        guard let session = state.device.readySession(serial: connected.serial) else {
+            return "\(connected.displayName) — not ready"
+        }
+        let updateCount = session.report.eligibleUpdates.count
+        guard updateCount > 0 else { return session.displayName }
+        return "\(session.displayName) — \(updateCount) update\(updateCount == 1 ? "" : "s")"
     }
 
     private func statusDotColor(for readiness: USBReadinessState) -> Color {

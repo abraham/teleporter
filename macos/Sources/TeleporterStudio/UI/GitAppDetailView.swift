@@ -146,7 +146,7 @@ struct GitAppDetailView: View {
                 isDeviceReady: state.device.selectedDevice?.state.isReady == true,
                 canInstall: selectedAsset != nil,
                 canUninstall: app.config.pinnedPackageName != nil && installed != nil,
-                activeStage: state.alerts.activeInstallStages[app.id],
+                activeStage: state.device.activeInstallStages[app.id],
                 onInstall: {
                     if let release = displayedRelease, let asset = selectedAsset {
                         Task { await state.installGitReleaseApp(app: app, release: release, asset: asset) }

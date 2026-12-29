@@ -124,7 +124,7 @@ struct AsyncLoadStateTests {
         await deviceStore.refreshSelectedDeviceDetails()
         #expect(deviceStore.deviceInspectionState.isError)
 
-        await deviceStore.refreshCompanionAvailability()
+        await deviceStore.refreshCompanionAvailability(for: try #require(deviceStore.activeSession))
         #expect(deviceStore.companionAvailabilityState.isError)
 
         deviceStore.connectedDevices = []
@@ -146,10 +146,14 @@ struct AsyncLoadStateTests {
             androidRelease: "17", sdkInt: 37,
             supportedABIs: ["arm64-v8a"], supported32BitABIs: []
         )
-        await updatesStore.recomputeReport(installedPackages: [:], deviceProperties: readyProps)
+        let session = DeviceSession(device: ADBDevice(serial: "PIX1", state: .device))
+        updatesStore.activeSessionProvider = { session }
+        session.deviceProperties = readyProps
+        await updatesStore.recomputeReport(for: session)
         #expect(updatesStore.reportState.isSuccess)
 
-        await updatesStore.recomputeReport(installedPackages: [:], deviceProperties: nil)
+        session.deviceProperties = nil
+        await updatesStore.recomputeReport(for: session)
         #expect(updatesStore.reportState.isInitial)
     }
 }

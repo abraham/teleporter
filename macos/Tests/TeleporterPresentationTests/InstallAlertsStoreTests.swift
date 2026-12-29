@@ -30,10 +30,11 @@ struct InstallAlertsStoreTests {
             installed: [String(repeating: "A", count: 64)],
             actual: [String(repeating: "B", count: 64)].first!
         )
-        alerts.presentError(mismatch, packageName: "com.example.app", deviceSerial: "PIX99") {
+        alerts.presentError(mismatch, packageName: "com.example.app", on: DeviceSession(device: ADBDevice(serial: "PIX99", state: .device, model: "Pixel_9"))) {
             reinstallRan = true
         }
         #expect(alerts.activeDiagnostic?.recoveryAction == .uninstallAndReinstall(packageName: "com.example.app"))
+        #expect(alerts.diagnosticDeviceName == "Pixel 9")
         #expect(alerts.errorMessage != nil)
         #expect(alerts.statusMessage == nil)
 

@@ -4,6 +4,7 @@ import TeleporterCore
 /// Presents structured `ErrorDiagnostic` feedback with clear recovery steps and contextual action buttons.
 struct ErrorDiagnosticSheet: View {
     let diagnostic: ErrorDiagnostic
+    let deviceName: String?
     let onOpenUSBGuide: () -> Void
     let onUninstallAndReinstall: (String) -> Void
     let onDismiss: () -> Void
@@ -13,6 +14,12 @@ struct ErrorDiagnosticSheet: View {
             Label(diagnostic.title, systemImage: "exclamationmark.triangle.fill")
                 .font(.title3.bold())
                 .foregroundStyle(.orange)
+
+            if let deviceName {
+                Label(deviceName, systemImage: "iphone")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+            }
 
             Text(diagnostic.message)
                 .font(.body)

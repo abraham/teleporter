@@ -99,10 +99,13 @@ public final class AppState {
         async let matchesReload: Void = device.refreshInstalledFDroidMatches()
         _ = await (fdroidReload, gitReload, ignoredReload, matchesReload)
         rebuildInstalledAppsCatalog()
-        await updates.recomputeReport(
-            installedPackages: device.installedPackages,
-            deviceProperties: device.deviceProperties
-        )
+        await recomputeReports()
+    }
+
+    private func recomputeReports() async {
+        for session in device.readySessions {
+            await updates.recomputeReport(for: session)
+        }
     }
 
     public func rebuildInstalledAppsCatalog() {
@@ -116,7 +119,7 @@ public final class AppState {
     public func refreshAllSourcesAndDevice() async {
         await fdroid.syncRepos()
         await gitRepos.refreshAll()
-        await device.refreshSelectedDeviceDetails()
+        await device.refreshAllDevices()
     }
 
     // MARK: - Installed App Attribution & Cross-Tab Navigation
@@ -157,27 +160,23 @@ public final class AppState {
 
     public func retryFailedBatchUpdates() async {
         guard let failed = updates.batchProgress?.failedUpdates, !failed.isEmpty else { return }
-        guard let selectedDevice = device.selectedDevice, selectedDevice.serial == updates.batchDeviceSerial else {
-            alerts.errorMessage = "Reconnect the device these updates failed on to retry them."
-            return
-        }
         await runBatchUpdates(failed)
     }
 
     public func runBatchUpdates(_ targetUpdates: [AvailableUpdate]) async {
+        let session = device.activeSession
         await updates.runBatchUpdates(
             targetUpdates,
-            device: device.selectedDevice,
-            deviceProperties: device.deviceProperties,
-            installedPackages: device.installedPackages,
+            on: session,
             overrideADBPath: device.effectiveADBOverridePath,
             onCompleted: { [weak self] in
                 guard let self else { return }
                 await self.reloadAllFromStore()
-                await self.device.refreshSelectedDeviceDetails()
+                if let session {
+                    await self.device.refresh(session)
+                }
             }
         )
-        updates.discardFinishedBatch(unlessFor: device.selectedDeviceSerial)
     }
 
     // MARK: - Interactive Single-App Install / Uninstall
@@ -192,33 +191,30 @@ public final class AppState {
 
     /// Asks for confirmation before uninstalling an app from the selected device.
     public func requestUninstall(_ packageName: String) {
-        guard let selectedDevice = device.selectedDevice, selectedDevice.state.isReady else {
+        guard let session = device.activeSession else {
             alerts.showingUSBOnboarding = true
             return
         }
         alerts.pendingUninstall = PendingUninstall(
             packageName: packageName,
-            deviceSerial: selectedDevice.serial,
-            deviceName: selectedDevice.displayName
+            deviceSerial: session.serial,
+            deviceName: session.displayName
         )
     }
 
-    /// The selected device, or `nil` if it is not ready or not the one an action was started for.
-    private func installTarget(requiredSerial: String?) -> ADBDevice? {
-        guard let selectedDevice = device.selectedDevice, selectedDevice.state.isReady,
-              requiredSerial == nil || requiredSerial == selectedDevice.serial else {
-            return nil
-        }
-        return selectedDevice
+    /// The phone an install should go to: the selected one, or a specific one when retrying.
+    private func installTarget(serial: String?) -> DeviceSession? {
+        guard let serial else { return device.activeSession }
+        return device.readySession(serial: serial)
     }
 
-    /// Installs on the selected device. With `deviceSerial`, only if that is still the selected device.
+    /// Installs on the selected device, or on the one with `deviceSerial`.
     public func installFDroidApp(
         app: StoredFDroidApp,
         version: FDroidPackageVersion,
         deviceSerial: String? = nil
     ) async {
-        guard let selectedDevice = installTarget(requiredSerial: deviceSerial) else {
+        guard let session = installTarget(serial: deviceSerial) else {
             alerts.showingUSBOnboarding = true
             return
         }
@@ -230,45 +226,45 @@ public final class AppState {
         let key = app.id
         alerts.errorMessage = nil
         alerts.activeDiagnostic = nil
-        alerts.statusMessage = "Installing \(app.name)…"
+        alerts.statusMessage = "Installing \(app.name) on \(session.displayName)…"
         let coordinator = container.makeInstallCoordinator(overrideADBPath: device.effectiveADBOverridePath)
-        defer { alerts.activeInstallStages.removeValue(forKey: key) }
+        defer { session.installStages.removeValue(forKey: key) }
 
         do {
             let inspection = try await coordinator.installFDroidVersion(
                 repo: repo,
                 version: version,
-                serial: selectedDevice.serial,
-                deviceProperties: device.deviceProperties,
-                installedPackage: device.installedPackages[app.packageName],
-                onStage: { [weak alerts] stage in
-                    Task { @MainActor [weak alerts] in
-                        alerts?.activeInstallStages[key] = stage
+                serial: session.serial,
+                deviceProperties: session.deviceProperties,
+                installedPackage: session.installedPackages[app.packageName],
+                onStage: { [weak session] stage in
+                    Task { @MainActor [weak session] in
+                        session?.installStages[key] = stage
                     }
                 }
             )
-            alerts.statusMessage = "Installed \(app.name) v\(inspection.manifest.versionName ?? version.versionName)."
-            await device.refreshSelectedDeviceDetails()
+            alerts.statusMessage = "Installed \(app.name) v\(inspection.manifest.versionName ?? version.versionName) on \(session.displayName)."
+            await device.refresh(session)
         } catch {
             alerts.presentError(
                 error,
                 packageName: app.packageName,
-                deviceSerial: selectedDevice.serial,
+                on: session,
                 reinstallAction: { [weak self] in
-                    await self?.installFDroidApp(app: app, version: version, deviceSerial: selectedDevice.serial)
+                    await self?.installFDroidApp(app: app, version: version, deviceSerial: session.serial)
                 }
             )
         }
     }
 
-    /// Installs on the selected device. With `deviceSerial`, only if that is still the selected device.
+    /// Installs on the selected device, or on the one with `deviceSerial`.
     public func installGitReleaseApp(
         app: StoredGitReleaseApp,
         release: GitRelease,
         asset: GitReleaseAsset,
         deviceSerial: String? = nil
     ) async {
-        guard let selectedDevice = installTarget(requiredSerial: deviceSerial) else {
+        guard let session = installTarget(serial: deviceSerial) else {
             alerts.showingUSBOnboarding = true
             return
         }
@@ -276,23 +272,23 @@ public final class AppState {
         let key = app.id
         alerts.errorMessage = nil
         alerts.activeDiagnostic = nil
-        alerts.statusMessage = "Installing \(app.config.displayName)…"
+        alerts.statusMessage = "Installing \(app.config.displayName) on \(session.displayName)…"
         let coordinator = container.makeInstallCoordinator(overrideADBPath: device.effectiveADBOverridePath)
-        let installedSnapshot = device.installedPackages
-        defer { alerts.activeInstallStages.removeValue(forKey: key) }
+        let installedSnapshot = session.installedPackages
+        defer { session.installStages.removeValue(forKey: key) }
 
         do {
             let inspection = try await coordinator.installGitReleaseAsset(
                 app: app.config,
                 release: release,
                 asset: asset,
-                serial: selectedDevice.serial,
-                deviceProperties: device.deviceProperties,
+                serial: session.serial,
+                deviceProperties: session.deviceProperties,
                 installedPackage: app.config.pinnedPackageName.flatMap { installedSnapshot[$0] },
                 installedPackageLookup: { pkg in installedSnapshot[pkg] },
-                onStage: { [weak alerts] stage in
-                    Task { @MainActor [weak alerts] in
-                        alerts?.activeInstallStages[key] = stage
+                onStage: { [weak session] stage in
+                    Task { @MainActor [weak session] in
+                        session?.installStages[key] = stage
                     }
                 },
                 confirmTOFU: { [weak alerts] decision in
@@ -301,21 +297,21 @@ public final class AppState {
                 }
             )
             await reloadAllFromStore()
-            alerts.statusMessage = "Installed \(app.config.displayName) v\(inspection.manifest.versionName ?? release.tagName)."
-            await device.refreshSelectedDeviceDetails()
+            alerts.statusMessage = "Installed \(app.config.displayName) v\(inspection.manifest.versionName ?? release.tagName) on \(session.displayName)."
+            await device.refresh(session)
         } catch let err as APKInstallError where err == .tofuRejected {
             alerts.statusMessage = nil
         } catch {
             alerts.presentError(
                 error,
                 packageName: app.config.pinnedPackageName,
-                deviceSerial: selectedDevice.serial,
+                on: session,
                 reinstallAction: { [weak self] in
                     await self?.installGitReleaseApp(
                         app: app,
                         release: release,
                         asset: asset,
-                        deviceSerial: selectedDevice.serial
+                        deviceSerial: session.serial
                     )
                 }
             )
@@ -323,17 +319,17 @@ public final class AppState {
     }
 
     public func uninstallPackage(_ packageName: String, deviceSerial: String) async {
-        guard let target = device.readyDevice(serial: deviceSerial) else {
+        guard let session = device.readySession(serial: deviceSerial) else {
             alerts.errorMessage = "Nothing was uninstalled because the device was disconnected."
             return
         }
         alerts.errorMessage = nil
-        alerts.statusMessage = "Uninstalling \(packageName)…"
+        alerts.statusMessage = "Uninstalling \(packageName) from \(session.displayName)…"
         let coordinator = container.makeInstallCoordinator(overrideADBPath: device.effectiveADBOverridePath)
         do {
-            try await coordinator.uninstallPackage(serial: target.serial, packageName: packageName)
-            alerts.statusMessage = "Uninstalled \(packageName)."
-            await device.refreshSelectedDeviceDetails()
+            try await coordinator.uninstallPackage(serial: session.serial, packageName: packageName)
+            alerts.statusMessage = "Uninstalled \(packageName) from \(session.displayName)."
+            await device.refresh(session)
         } catch let err as APKInstallError {
             alerts.errorMessage = err.userFriendlyMessage
             alerts.statusMessage = nil
@@ -403,35 +399,32 @@ public final class AppState {
         }
         gitRepos.onReleasesRefreshed = { [weak self] in
             guard let self else { return }
-            await self.updates.recomputeReport(
-                installedPackages: self.device.installedPackages,
-                deviceProperties: self.device.deviceProperties
-            )
+            await self.recomputeReports()
         }
+        updates.activeSessionProvider = { [weak self] in self?.device.activeSession }
         updates.onIgnoredPackagesChanged = { [weak self] in
             guard let self else { return }
-            await self.updates.recomputeReport(
-                installedPackages: self.device.installedPackages,
-                deviceProperties: self.device.deviceProperties
-            )
+            await self.recomputeReports()
             self.device.scheduleAutomaticCompanionSync()
         }
-        device.onSelectedDeviceChanged = { [weak self] in
+        device.onConnectedDevicesChanged = { [weak self] in
             guard let self else { return }
-            self.alerts.cancelUninstallPrompts()
-            self.updates.selectedDeviceChanged(to: self.device.selectedDeviceSerial)
-            self.rebuildInstalledAppsCatalog()
-            // Picked for the previous device's Android version and processor.
-            self.fdroid.selectedVersionSha256 = nil
+            self.alerts.cancelUninstallPrompts { self.device.readySession(serial: $0) != nil }
         }
-        device.onDeviceContextChanged = { [weak self] in
+        device.onActiveSessionChanged = { [weak self] in
             guard let self else { return }
             self.rebuildInstalledAppsCatalog()
-            await self.updates.recomputeReport(
-                installedPackages: self.device.installedPackages,
-                deviceProperties: self.device.deviceProperties
-            )
-            await self.fdroid.reloadSelectedVersions()
+            // The version was picked for the previous phone's Android version and processor.
+            self.fdroid.selectedVersionSha256 = nil
+            Task { await self.fdroid.reloadSelectedVersions() }
+        }
+        device.onSessionInspected = { [weak self] session in
+            guard let self else { return }
+            await self.updates.recomputeReport(for: session)
+            if session === self.device.activeSession {
+                self.rebuildInstalledAppsCatalog()
+                await self.fdroid.reloadSelectedVersions()
+            }
         }
         device.onLocalConfigChangedFromCompanion = { [weak self] in
             await self?.reloadAllFromStore()

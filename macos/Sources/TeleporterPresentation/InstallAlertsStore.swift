@@ -111,7 +111,7 @@ public struct PendingReinstall {
     public let action: (@MainActor () async -> Void)?
 }
 
-/// Manages user-facing feedback banners, structured error diagnostics, active per-app install stages,
+/// Manages user-facing feedback banners, structured error diagnostics,
 /// uninstall confirmation prompts, and the FIFO TOFU signing-certificate approval queue.
 @MainActor
 @Observable
@@ -119,9 +119,10 @@ public final class InstallAlertsStore {
     public var statusMessage: String?
     public var errorMessage: String?
     public var activeDiagnostic: ErrorDiagnostic?
+    /// The phone `activeDiagnostic` is about.
+    public private(set) var diagnosticDeviceName: String?
     public var showingUSBOnboarding = false
     public var pendingUninstall: PendingUninstall?
-    public var activeInstallStages: [String: APKInstallStage] = [:]
 
     public var pendingTOFURequest: PendingTOFURequest? {
         didSet {
@@ -148,15 +149,16 @@ public final class InstallAlertsStore {
     public func presentError(
         _ error: any Error,
         packageName: String? = nil,
-        deviceSerial: String,
+        on session: DeviceSession,
         reinstallAction: (@MainActor () async -> Void)? = nil
     ) {
         let diagnostic = ErrorDiagnosticMapper.map(error, packageName: packageName)
         activeDiagnostic = diagnostic
+        diagnosticDeviceName = session.displayName
         errorMessage = diagnostic.message
         statusMessage = nil
         if case .uninstallAndReinstall = diagnostic.recoveryAction {
-            pendingReinstall = PendingReinstall(deviceSerial: deviceSerial, action: reinstallAction)
+            pendingReinstall = PendingReinstall(deviceSerial: session.serial, action: reinstallAction)
         } else {
             pendingReinstall = nil
         }
@@ -168,15 +170,17 @@ public final class InstallAlertsStore {
         return pending
     }
 
-    /// Withdraws prompts that would remove an app from a phone that is no longer selected.
-    public func cancelUninstallPrompts() {
-        if pendingUninstall != nil {
+    /// Withdraws prompts that would remove an app from a phone that can no longer be reached.
+    public func cancelUninstallPrompts(unlessReady isReady: (String) -> Bool) {
+        if let pending = pendingUninstall, !isReady(pending.deviceSerial) {
             pendingUninstall = nil
-            statusMessage = "Uninstall cancelled because the device changed."
+            statusMessage = "Uninstall cancelled because \(pending.deviceName) was disconnected."
         }
-        pendingReinstall = nil
-        if case .uninstallAndReinstall = activeDiagnostic?.recoveryAction {
-            activeDiagnostic = nil
+        if let pending = pendingReinstall, !isReady(pending.deviceSerial) {
+            pendingReinstall = nil
+            if case .uninstallAndReinstall = activeDiagnostic?.recoveryAction {
+                activeDiagnostic = nil
+            }
         }
     }
 

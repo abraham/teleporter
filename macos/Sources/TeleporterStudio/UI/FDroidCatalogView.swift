@@ -281,7 +281,7 @@ struct FDroidAppDetailView: View {
                 isDeviceReady: state.device.selectedDevice?.state.isReady == true,
                 canInstall: selectedVersion != nil,
                 canUninstall: installed != nil,
-                activeStage: state.alerts.activeInstallStages[app.id],
+                activeStage: state.device.activeInstallStages[app.id],
                 onInstall: {
                     if let version = selectedVersion {
                         Task { await state.installFDroidApp(app: app, version: version) }

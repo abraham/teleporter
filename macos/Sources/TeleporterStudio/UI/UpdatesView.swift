@@ -252,7 +252,7 @@ struct UpdatesListView: View {
                                     .foregroundStyle(.secondary)
                             }
                             Button("Clear") {
-                                state.updates.batchProgress = nil
+                                state.updates.clearBatchProgress()
                             }
                             .buttonStyle(.borderless)
                             .font(.caption)
