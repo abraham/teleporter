@@ -26,7 +26,7 @@ xattr -dr com.apple.quarantine "/Applications/Teleporter Studio.app"
 
 1. On your Android phone, enable USB debugging in Developer Options and unlock your screen.
 2. Connect your phone to your Mac with a data-capable USB cable and accept the "Allow USB debugging?" prompt.
-3. Click Install Companion in the Teleporter Studio sidebar (fetches the signed `teleporter-companion` APK from GitHub Releases and syncs your repositories).
+3. In Teleporter Studio, click your phone's name in the toolbar, then click Install Companion (fetches the signed `teleporter-companion` APK from GitHub Releases and syncs your repositories).
 
 ## Repository Layout
 

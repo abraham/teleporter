@@ -122,6 +122,26 @@ public final class AppState {
         await device.refreshAllDevices()
     }
 
+    // MARK: - Action Availability
+
+    public var isRefreshingAll: Bool {
+        fdroid.isSyncing || gitRepos.isRefreshing || device.isLoadingDevice
+    }
+
+    /// Why updates can't be installed on the selected phone right now, or nil when they can.
+    public var updateBlockedReason: String? {
+        if device.activeSession == nil {
+            return "Connect an unlocked Android phone via USB to install updates."
+        }
+        if updates.isBatchRunning {
+            return "Wait for the current updates to finish."
+        }
+        return nil
+    }
+
+    public var canUpdate: Bool { updateBlockedReason == nil }
+    public var canUpdateAll: Bool { canUpdate && !updates.report.eligibleUpdates.isEmpty }
+
     // MARK: - Installed App Attribution & Cross-Tab Navigation
 
     public func resolvedSource(for pkg: InstalledPackageInfo) -> InstalledAppSource {

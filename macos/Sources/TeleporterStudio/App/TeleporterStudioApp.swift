@@ -58,7 +58,7 @@ struct TeleporterStudioApp: App {
                     Task { await appState.refreshAllSourcesAndDevice() }
                 }
                 .keyboardShortcut("r", modifiers: .command)
-                .disabled(appState.fdroid.isSyncing || appState.gitRepos.isRefreshing || appState.device.isLoadingDevice)
+                .disabled(appState.isRefreshingAll)
 
                 Button("Sync with Teleporter Companion") {
                     Task { await appState.device.syncWithCompanion() }
@@ -104,7 +104,7 @@ private struct MenuBarExtraContentView: View {
     var body: some View {
         let readiness = state.device.usbReadiness
         let updateCount = state.updates.report.eligibleUpdates.count
-        let isUpdating = state.updates.batchProgress?.isRunning == true
+        let isUpdating = state.updates.isBatchRunning
 
         Text(state.device.statusHeadline)
             .font(.headline)
@@ -113,12 +113,13 @@ private struct MenuBarExtraContentView: View {
             Text("Android \(props.androidRelease)\(props.isAdvancedProtectionEnabled == true ? " • AAPM" : "")")
         }
 
-        if state.device.selectedDevice?.state.isReady == true {
-            if updateCount > 0 {
-                Text("\(updateCount) app update(s) available")
-            } else {
-                Text("All managed apps up to date")
-            }
+        switch state.updates.checkStatus {
+        case let .available(count): Text("\(count) app update(s) available")
+        case .upToDate: Text("All managed apps up to date")
+        case .checking: Text("Checking for updates…")
+        case .failed: Text("Could not check for updates")
+        case .notChecked: Text("Updates not checked yet")
+        case nil: EmptyView()
         }
 
         Divider()
@@ -128,12 +129,12 @@ private struct MenuBarExtraContentView: View {
             state.selectedSection = .updates
             Task { await state.updateAllEligible() }
         }
-        .disabled(state.device.selectedDevice?.state.isReady != true || updateCount == 0 || isUpdating)
+        .disabled(!state.canUpdateAll)
 
         Button("Refresh All Sources & Device") {
             Task { await state.refreshAllSourcesAndDevice() }
         }
-        .disabled(state.fdroid.isSyncing || state.gitRepos.isRefreshing || state.device.isLoadingDevice)
+        .disabled(state.isRefreshingAll)
 
         Divider()
 

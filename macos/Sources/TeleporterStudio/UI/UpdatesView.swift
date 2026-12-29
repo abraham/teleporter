@@ -20,15 +20,15 @@ struct UpdatesListView: View {
                     Button {
                         Task { await state.refreshAllSourcesAndDevice() }
                     } label: {
-                        if state.fdroid.isSyncing || state.gitRepos.isRefreshing || state.device.isLoadingDevice {
+                        if state.isRefreshingAll {
                             ProgressView().controlSize(.small)
                         } else {
                             Label("Refresh All", systemImage: "arrow.clockwise")
                         }
                     }
-                    .disabled(state.fdroid.isSyncing || state.gitRepos.isRefreshing || state.device.isLoadingDevice)
+                    .disabled(state.isRefreshingAll)
                     .accessibilityLabel(
-                        (state.fdroid.isSyncing || state.gitRepos.isRefreshing || state.device.isLoadingDevice)
+                        state.isRefreshingAll
                             ? "Refreshing All Sources and Device"
                             : "Refresh All"
                     )
@@ -109,7 +109,7 @@ struct UpdatesListView: View {
                         Button("Refresh All Sources") {
                             Task { await state.refreshAllSourcesAndDevice() }
                         }
-                        .disabled(state.fdroid.isSyncing || state.gitRepos.isRefreshing || state.device.isLoadingDevice)
+                        .disabled(state.isRefreshingAll)
                     }
                 } else {
                     List(selection: $updates.selectedUpdateId) {
@@ -130,7 +130,8 @@ struct UpdatesListView: View {
                                     AvailableUpdateRowView(
                                         update: update,
                                         iconURL: iconURL(for: update.source),
-                                        iconLoader: state.iconLoader
+                                        iconLoader: state.iconLoader,
+                                        updateBlockedReason: state.updateBlockedReason
                                     ) {
                                         Task { await state.runBatchUpdates([update]) }
                                     } onIgnore: {
@@ -155,7 +156,8 @@ struct UpdatesListView: View {
                                     AvailableUpdateRowView(
                                         update: update,
                                         iconURL: iconURL(for: update.source),
-                                        iconLoader: state.iconLoader
+                                        iconLoader: state.iconLoader,
+                                        updateBlockedReason: state.updateBlockedReason
                                     ) {
                                         Task { await state.runBatchUpdates([update]) }
                                     } onIgnore: {
@@ -220,12 +222,14 @@ struct UpdatesListView: View {
                         Task { await state.updateAllEligible() }
                     }
                     .buttonStyle(.borderedProminent)
-                    .disabled(state.device.selectedDevice?.state.isReady != true || eligibleCount == 0)
+                    .disabled(!state.canUpdateAll)
+                    .help(state.updateBlockedReason ?? "")
 
                     if let failed = progress?.failedUpdates, !failed.isEmpty {
                         Button("Retry Failed (\(failed.count))") {
                             Task { await state.retryFailedBatchUpdates() }
                         }
+                        .disabled(!state.canUpdate)
                     }
                 }
 
@@ -295,6 +299,7 @@ private struct AvailableUpdateRowView: View {
     let update: AvailableUpdate
     let iconURL: URL?
     let iconLoader: ImageLoader
+    let updateBlockedReason: String?
     let onUpdateSingle: () -> Void
     let onIgnore: () -> Void
 
@@ -319,10 +324,13 @@ private struct AvailableUpdateRowView: View {
             Spacer()
             Button("Update", action: onUpdateSingle)
                 .controlSize(.small)
+                .disabled(updateBlockedReason != nil)
+                .help(updateBlockedReason ?? "")
         }
         .padding(.vertical, 2)
         .contextMenu {
             Button("Update Now", action: onUpdateSingle)
+                .disabled(updateBlockedReason != nil)
             Divider()
             Button("Ignore Updates for This App", action: onIgnore)
         }
@@ -477,7 +485,8 @@ struct UpdateDetailView: View {
                         Task { await state.runBatchUpdates([update]) }
                     }
                     .buttonStyle(.borderedProminent)
-                    .disabled(state.updates.batchProgress?.isRunning == true || state.device.selectedDevice?.state.isReady != true)
+                    .disabled(!state.canUpdate)
+                    .help(state.updateBlockedReason ?? "")
                 }
             }
 
