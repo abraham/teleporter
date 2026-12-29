@@ -1,15 +1,18 @@
 import CryptoKit
 import Foundation
+import os
 import Testing
 @testable import TeleporterCore
 
 private final class BatchMockDownloader: APKStreamingDownloader, @unchecked Sendable {
     private let dataByURL: [URL: Data]
     private let delayNanos: UInt64
+    private let progressSteps: Int
 
-    init(dataByURL: [URL: Data], delayNanos: UInt64 = 0) {
+    init(dataByURL: [URL: Data], delayNanos: UInt64 = 0, progressSteps: Int = 0) {
         self.dataByURL = dataByURL
         self.delayNanos = delayNanos
+        self.progressSteps = progressSteps
     }
 
     func download(
@@ -25,6 +28,10 @@ private final class BatchMockDownloader: APKStreamingDownloader, @unchecked Send
         }
         try data.write(to: destinationURL, options: [.atomic])
         let total = Int64(data.count)
+        for step in 0..<progressSteps {
+            onProgress(APKDownloadProgress(bytesWritten: total * Int64(step) / Int64(progressSteps), totalBytes: total))
+            await Task.yield()
+        }
         onProgress(APKDownloadProgress(bytesWritten: total, totalBytes: total))
         return SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
     }
@@ -271,6 +278,83 @@ struct BatchUpdateQueueTests {
         #expect(summary.cancelledCount == 2)
         #expect(summary.failedCount == 0)
         #expect(await adbExec.tracker.installCount == 1)
+    }
+
+    @Test("BatchUpdateQueue limits byte-count updates across parallel downloads but publishes every stage change")
+    func progressIsThrottledAcrossDownloads() async throws {
+        let cacheDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("teleporter-batch-progress-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: cacheDir) }
+
+        let (data, info) = try loadAPK("sample-app-v2.apk")
+        let signer = try #require(info.primarySignerSha256)
+        let updates = (1...3).map { id in
+            AvailableUpdate(
+                packageName: "studio.teleporter.fixtureapp",
+                displayName: "App \(id)",
+                installedVersionName: "1.0.0",
+                installedVersionCode: 1,
+                availableVersionLabel: "v1.1.0",
+                availableVersionCode: nil,
+                releaseNotes: nil,
+                source: .gitRelease(
+                    app: GitReleaseAppConfig(
+                        id: "gh-\(id)", provider: .github, displayName: "App \(id)",
+                        repoUrl: "https://github.com/o/r\(id)", owner: "o", repo: "r\(id)",
+                        pinnedPackageName: "studio.teleporter.fixtureapp", pinnedSignerSha256: signer
+                    ),
+                    release: GitRelease(id: "2", tagName: "v1.1.0", name: "", body: "", isDraft: false, isPrerelease: false, publishedAt: nil, htmlURL: nil, assets: []),
+                    asset: GitReleaseAsset(
+                        id: "a", name: "app.apk", size: info.fileSize,
+                        downloadURL: URL(string: "https://github.com/o/r\(id)/releases/download/v1.1.0/app.apk")!
+                    )
+                )
+            )
+        }
+        let dataByURL = Dictionary(uniqueKeysWithValues: (1...3).map {
+            (URL(string: "https://github.com/o/r\($0)/releases/download/v1.1.0/app.apk")!, data)
+        })
+        let queue = BatchUpdateQueue(pipeline: APKInstallPipeline(
+            downloadManager: APKDownloadManager(
+                cacheDirectory: cacheDir,
+                downloader: BatchMockDownloader(dataByURL: dataByURL, progressSteps: 2_000)
+            ),
+            adbClient: ADBClient(executor: SerialTrackingADBExecutor(installDelayNanos: 0)),
+            catalogStore: CatalogStore(database: try AppDatabase.inMemory())
+        ))
+
+        let published = OSAllocatedUnfairLock<[BatchUpdateProgress]>(initialState: [])
+        let start = ContinuousClock.now
+        let summary = await queue.run(updates: updates, serial: "PIXEL123") { progress in
+            published.withLock { $0.append(progress) }
+        }
+        let elapsed = ContinuousClock.now - start
+        #expect(summary.succeededCount == 3)
+
+        let snapshots = published.withLock { $0 }
+        func stage(_ item: BatchUpdateItem) -> String {
+            switch item.state {
+            case .queued: "queued"
+            case .downloading: "downloading"
+            case .verifying: "verifying"
+            case .waitingToInstall: "waiting"
+            case .installing: "installing"
+            case .done: "done"
+            case .failed: "failed"
+            case .cancelled: "cancelled"
+            }
+        }
+        for index in updates.indices {
+            let stages = snapshots.map { stage($0.items[index]) }.reduce(into: [String]()) { result, next in
+                if result.last != next { result.append(next) }
+            }
+            #expect(stages == ["queued", "downloading", "verifying", "waiting", "installing", "done"])
+        }
+        let byteCountUpdates = zip(snapshots, snapshots.dropFirst())
+            .filter { previous, next in previous.isRunning == next.isRunning && previous.items.map(stage) == next.items.map(stage) }
+            .count
+        #expect(byteCountUpdates <= Int(elapsed / ProgressThrottle.interval) + 1)
+        #expect(snapshots.last?.isRunning == false)
     }
 
     @Test("BatchUpdateQueue rejects unpinned Git TOFU updates, handles empty input, and honors pre-cancellation")

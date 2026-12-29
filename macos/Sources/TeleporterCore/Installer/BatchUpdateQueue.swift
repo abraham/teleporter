@@ -319,6 +319,7 @@ public struct BatchUpdateQueue: Sendable {
 private actor BatchStateActor {
     private var items: [BatchUpdateItem]
     private let onProgress: @Sendable (BatchUpdateProgress) -> Void
+    private var progressThrottle = ProgressThrottle()
 
     init(updates: [AvailableUpdate], onProgress: @escaping @Sendable (BatchUpdateProgress) -> Void) {
         self.items = updates.map { BatchUpdateItem(update: $0, state: .queued) }
@@ -340,6 +341,11 @@ private actor BatchStateActor {
             return
         }
         items[index] = BatchUpdateItem(update: items[index].update, state: state)
+        // Every publish carries the whole batch, so byte counts from all downloads share one limit.
+        // A skipped count goes out with the next publish; stage changes are always published.
+        if case .downloading = current, case .downloading = state, !progressThrottle.shouldEmit() {
+            return
+        }
         onProgress(BatchUpdateProgress(items: items, isRunning: true, isCancelling: isCancelling))
     }
 

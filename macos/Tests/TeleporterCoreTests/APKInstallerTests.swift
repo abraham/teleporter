@@ -437,6 +437,8 @@ struct APKInstallerTests {
                     let end = min(offset + 40_960, stub.data.count)
                     client?.urlProtocol(self, didLoad: stub.data[offset..<end])
                     offset = end
+                    // Without a pause URLSession merges the chunks into a few large deliveries.
+                    Thread.sleep(forTimeInterval: 0.003)
                 }
                 client?.urlProtocolDidFinishLoading(self)
             }
@@ -444,7 +446,7 @@ struct APKInstallerTests {
             override func stopLoading() {}
         }
 
-        let payload = Data((0..<(200 * 1024)).map { UInt8($0 & 0xFF) })
+        let payload = Data((0..<(100 * 40_960)).map { UInt8($0 & 0xFF) })
         let expectedSha = SHA256.hash(data: payload).map { String(format: "%02x", $0) }.joined()
         let okURL = URL(string: "https://downloads.teleporter.studio/chunked.apk")!
         let missingURL = URL(string: "https://downloads.teleporter.studio/missing.apk")!
@@ -472,10 +474,14 @@ struct APKInstallerTests {
         }
         let recorder = ProgressRecorder()
 
+        let start = ContinuousClock.now
         let sha = try await downloader.download(from: okURL, to: dest) { progress in
             recorder.append(progress)
         }
+        let elapsed = ContinuousClock.now - start
         #expect(sha == expectedSha)
+        // 100 chunks arrive, but progress is limited by time: the first chunk, one per interval, and the final count.
+        #expect(recorder.values.count <= Int(elapsed / ProgressThrottle.interval) + 2)
         #expect(try Data(contentsOf: dest) == payload)
         #expect(recorder.values.count >= 2)
         #expect(recorder.values.last?.bytesWritten == Int64(payload.count))
