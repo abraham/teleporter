@@ -117,7 +117,7 @@ public enum ErrorDiagnosticMapper {
                 message: "Teleporter Studio needs Android Platform Tools (`adb`) installed via Homebrew.",
                 recoverySteps: [
                     "Run `brew install --cask android-platform-tools` in Terminal.",
-                    "Click Re-check ADB in the sidebar or USB Setup Guide.",
+                    "Click the device status in the toolbar, then click Re-check ADB.",
                 ],
                 recoveryAction: .copyCommand(
                     label: "Copy Homebrew Install Command",
