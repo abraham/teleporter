@@ -10,6 +10,10 @@ struct PreferencesSettingsView: View {
         @Bindable var device = state.device
 
         Form {
+            Section("Menu Bar") {
+                Toggle("Show Teleporter Studio in the menu bar", isOn: $state.showsMenuBarIcon)
+            }
+
             Section("GitHub Personal Access Token") {
                 GitHubTokenSettingsContent(
                     tokenState: state.gitHubTokenState,

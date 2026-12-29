@@ -191,18 +191,7 @@ struct FDroidAppDetailView: View {
         state.device.installedPackages[app.packageName]
     }
 
-    private var selectedVersion: FDroidPackageVersion? {
-        if let sha = state.fdroid.selectedVersionSha256,
-           let match = state.fdroid.selectedAppVersions.first(where: { $0.sha256 == sha }) {
-            return match
-        }
-        return state.fdroid.selectedAppVersions.first
-    }
-
-    private var installAction: InstallAction {
-        guard let selectedVersion else { return installed == nil ? .install : .reinstall }
-        return InstallAction(version: selectedVersion, installed: installed)
-    }
+    private var selectedVersion: FDroidPackageVersion? { state.fdroid.selectedVersion }
 
     var body: some View {
         let screenshotURLs = state.fdroid.screenshotURLs(for: app)
@@ -282,7 +271,7 @@ struct FDroidAppDetailView: View {
         } actions: { alignment in
             AppInstallActionBar(
                 alignment: alignment,
-                primaryTitle: installAction.title("via USB"),
+                primaryTitle: state.installAction(for: app).title("via USB"),
                 isDeviceReady: state.device.selectedDevice?.state.isReady == true,
                 canInstall: selectedVersion != nil,
                 canUninstall: installed != nil,

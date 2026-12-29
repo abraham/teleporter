@@ -576,13 +576,15 @@ struct APKAssetRowView: View {
 }
 
 extension InstallAction {
-    func title(_ suffix: String) -> String {
-        switch self {
-        case .install: "Install \(suffix)"
-        case .update: "Update \(suffix)"
-        case .reinstall: "Reinstall \(suffix)"
+    func title(_ suffix: String? = nil) -> String {
+        let verb = switch self {
+        case .install: "Install"
+        case .update: "Update"
+        case .reinstall: "Reinstall"
         case .installOlder: "Install Older Version"
         }
+        guard let suffix, self != .installOlder else { return verb }
+        return "\(verb) \(suffix)"
     }
 }
 

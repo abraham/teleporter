@@ -11,7 +11,19 @@ public final class AppState {
     public static let officialFDroidRepo: FDroidRepoConfig = FDroidSyncService.officialRepo
 
     // Navigation & Keychain indicator
-    public var selectedSection: SidebarSection = .fdroidCatalog
+    public var selectedSection: SidebarSection {
+        didSet {
+            guard oldValue != selectedSection else { return }
+            container.preferences.selectedSection = selectedSection
+        }
+    }
+    public var selectedSource: SourceSelection? = .fdroidRepo(AppState.officialFDroidRepo.id)
+    public var showsMenuBarIcon: Bool {
+        didSet {
+            guard oldValue != showsMenuBarIcon else { return }
+            container.preferences.showsMenuBarIcon = showsMenuBarIcon
+        }
+    }
     /// Whether a GitHub token is saved in the Keychain. Loading while it is being checked, saved, or removed.
     public private(set) var gitHubTokenState: AsyncLoadState<Bool> = .initial
     public var hasGitHubToken: Bool { gitHubTokenState.value == true }
@@ -41,6 +53,8 @@ public final class AppState {
         searchDebounceInterval: Duration = .milliseconds(180)
     ) {
         self.container = container
+        self.selectedSection = container.preferences.selectedSection
+        self.showsMenuBarIcon = container.preferences.showsMenuBarIcon
         self.alerts = InstallAlertsStore()
         self.device = DeviceStore(
             container: container,
@@ -168,17 +182,6 @@ public final class AppState {
     public func openInGitRepos(_ app: StoredGitReleaseApp) {
         selectedSection = .gitRepos
         gitRepos.selectedAppId = app.id
-    }
-
-    // MARK: - Removing Sources
-
-    /// Removes a repository once the user has confirmed it (`InstallAlertsStore.pendingSourceRemoval`).
-    @discardableResult
-    public func removeSource(_ source: PendingSourceRemoval) -> Task<Void, Never> {
-        switch source {
-        case let .fdroidRepo(id, _): fdroid.deleteRepo(id: id)
-        case let .gitRepo(id, _): gitRepos.deleteRepo(id: id)
-        }
     }
 
     // MARK: - Batch Updates

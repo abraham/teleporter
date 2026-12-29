@@ -54,6 +54,8 @@ public struct AppPreferences: Sendable {
     public enum Keys {
         public static let adbOverridePath = "adbOverridePath"
         public static let companionRepoSlug = "companionRepoSlug"
+        public static let selectedSection = "selectedSection"
+        public static let showsMenuBarIcon = "showsMenuBarIcon"
     }
 
     public static let defaultCompanionRepoSlug =
@@ -73,5 +75,15 @@ public struct AppPreferences: Sendable {
     public var companionRepoSlug: String {
         get { store.string(forKey: Keys.companionRepoSlug) ?? Self.defaultCompanionRepoSlug }
         nonmutating set { store.set(newValue, forKey: Keys.companionRepoSlug) }
+    }
+
+    public var selectedSection: SidebarSection {
+        get { store.string(forKey: Keys.selectedSection).flatMap(SidebarSection.init) ?? .fdroidCatalog }
+        nonmutating set { store.set(newValue.rawValue, forKey: Keys.selectedSection) }
+    }
+
+    public var showsMenuBarIcon: Bool {
+        get { store.string(forKey: Keys.showsMenuBarIcon).flatMap(Bool.init) ?? true }
+        nonmutating set { store.set(String(newValue), forKey: Keys.showsMenuBarIcon) }
     }
 }

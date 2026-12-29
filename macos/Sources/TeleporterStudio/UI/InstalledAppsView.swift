@@ -81,6 +81,7 @@ struct InstalledAppsView: View {
                             }
                         }
                         .listStyle(.inset)
+                        .onDeleteCommand(perform: state.canUninstallSelected ? { state.requestUninstallSelected() } : nil)
                     }
                 }
             }
