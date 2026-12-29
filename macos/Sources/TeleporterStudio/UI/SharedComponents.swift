@@ -60,15 +60,33 @@ struct DetailSection<Trailing: View, Content: View>: View {
                 .padding(12)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .background(Color.secondary.opacity(0.06), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .strokeBorder(Color.secondary.opacity(0.14), lineWidth: 1)
-                )
+                .cardBorder(cornerRadius: 10, opacity: 0.14)
             } else {
                 content()
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
+    }
+}
+
+/// Outlines content cards, which are deliberately not glass. The border turns solid when Increase Contrast is on.
+private struct CardBorder: ViewModifier {
+    let cornerRadius: CGFloat
+    let opacity: Double
+
+    @Environment(\.colorSchemeContrast) private var contrast
+
+    func body(content: Content) -> some View {
+        content.overlay(
+            RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                .strokeBorder(Color.secondary.opacity(contrast == .increased ? 1 : opacity), lineWidth: 1)
+        )
+    }
+}
+
+private extension View {
+    func cardBorder(cornerRadius: CGFloat, opacity: Double) -> some View {
+        modifier(CardBorder(cornerRadius: cornerRadius, opacity: opacity))
     }
 }
 
@@ -142,7 +160,7 @@ struct SourceGlyphIcon: View {
     }
 }
 
-/// Floating translucent toast pill overlaid at the bottom of the main window.
+/// Floating Liquid Glass toast overlaid at the bottom of the main window.
 /// Auto-dismisses transient status messages; keeps error messages interactive and expandable.
 struct FloatingToastBanner: View {
     let message: String
@@ -178,12 +196,10 @@ struct FloatingToastBanner: View {
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 10)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .strokeBorder(isError ? Color.orange.opacity(0.35) : Color.secondary.opacity(0.22), lineWidth: 1)
+        .glassEffect(
+            isError ? .regular.tint(.orange.opacity(0.15)) : .regular,
+            in: RoundedRectangle(cornerRadius: 12, style: .continuous)
         )
-        .shadow(color: Color.black.opacity(0.16), radius: 12, y: 4)
         .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
         .onTapGesture {
             if isError {
@@ -333,12 +349,12 @@ struct AsyncStateView<Value, InitialContent: View, Content: View>: View {
         case let .loading(previous: .some(value)):
             content(value)
         case let .error(message, previous: .some(value)):
-            VStack(spacing: 0) {
-                AsyncErrorBanner(message: message, onRetry: onRetry)
-                    .padding(.horizontal, 12)
-                    .padding(.top, 8)
-                content(value)
-            }
+            content(value)
+                .safeAreaBar(edge: .top, spacing: 0) {
+                    AsyncErrorBanner(message: message, onRetry: onRetry)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 8)
+                }
         case let .success(value):
             content(value)
         }
@@ -553,6 +569,7 @@ struct APKAssetRowView: View {
                 isSelected ? Color.accentColor.opacity(0.10) : Color.secondary.opacity(0.05),
                 in: RoundedRectangle(cornerRadius: compact ? 6 : 8)
             )
+            .cardBorder(cornerRadius: compact ? 6 : 8, opacity: 0)
         }
         .buttonStyle(.plain)
     }
@@ -752,10 +769,7 @@ struct RemoteScreenshotView: View {
                     .aspectRatio(contentMode: .fit)
                     .frame(height: height)
                     .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 10, style: .continuous)
-                            .stroke(Color.secondary.opacity(0.2), lineWidth: 1)
-                    )
+                    .cardBorder(cornerRadius: 10, opacity: 0.2)
             case .error:
                 ZStack {
                     RoundedRectangle(cornerRadius: 10, style: .continuous)

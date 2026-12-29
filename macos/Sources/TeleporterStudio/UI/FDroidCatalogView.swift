@@ -8,33 +8,30 @@ struct FDroidCatalogListView: View {
     var body: some View {
         @Bindable var fdroid = state.fdroid
 
-        VStack(spacing: 0) {
-            filterBar
-                .padding(.horizontal, 12)
-                .padding(.vertical, 8)
-
-            Divider()
-
-            catalogContent
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-        }
-        .searchable(text: $fdroid.searchQuery, prompt: "Search F-Droid apps…")
-        .toolbar {
-            ToolbarItem(placement: .primaryAction) {
-                Button {
-                    Task { await fdroid.syncRepos() }
-                } label: {
-                    if fdroid.isSyncing {
-                        ProgressView().controlSize(.small)
-                    } else {
-                        Label("Sync F-Droid", systemImage: "arrow.clockwise")
-                    }
-                }
-                .disabled(fdroid.isSyncing)
-                .accessibilityLabel(fdroid.isSyncing ? "Syncing F-Droid" : "Sync F-Droid")
-                .help("Sync enabled F-Droid repositories")
+        catalogContent
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .safeAreaBar(edge: .top, spacing: 0) {
+                filterBar
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 8)
             }
-        }
+            .searchable(text: $fdroid.searchQuery, prompt: "Search F-Droid apps…")
+            .toolbar {
+                ToolbarItem(placement: .primaryAction) {
+                    Button {
+                        Task { await fdroid.syncRepos() }
+                    } label: {
+                        if fdroid.isSyncing {
+                            ProgressView().controlSize(.small)
+                        } else {
+                            Label("Sync F-Droid", systemImage: "arrow.clockwise")
+                        }
+                    }
+                    .disabled(fdroid.isSyncing)
+                    .accessibilityLabel(fdroid.isSyncing ? "Syncing F-Droid" : "Sync F-Droid")
+                    .help("Sync enabled F-Droid repositories")
+                }
+            }
     }
 
     @ViewBuilder
