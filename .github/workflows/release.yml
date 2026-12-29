@@ -16,7 +16,7 @@ permissions:
 
 jobs:
   build-macos:
-    runs-on: macos-15
+    runs-on: macos-26
     outputs:
       version: ${{ steps.meta.outputs.version }}
       dmg_sha256: ${{ steps.package.outputs.dmg_sha256 }}
@@ -72,7 +72,6 @@ jobs:
         id: package
         env:
           MACOS_SIGNING_IDENTITY: ${{ steps.cert.outputs.identity }}
-          MACOS_UNIVERSAL: '1'
           VERSION: ${{ steps.meta.outputs.version }}
         run: |
           ./scripts/package-macos-dmg.sh "$VERSION" dist/macos

@@ -1,14 +1,13 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Builds Teleporter Studio (Release), assembles `Teleporter Studio.app`, signs it with
+# Builds Teleporter Studio (Release, Apple silicon), assembles `Teleporter Studio.app`, signs it with
 # Developer ID (when MACOS_SIGNING_IDENTITY is set) or ad-hoc (`-`), and packages a DMG + SHA-256.
 #
 # Usage: ./scripts/package-macos-dmg.sh <version> [output_dir]
 # Optional env:
 #   MACOS_SIGNING_IDENTITY   Developer ID Application identity (ad-hoc `-` if unset)
 #   BUILD_NUMBER             CFBundleVersion (defaults to version)
-#   MACOS_UNIVERSAL          Set to "1" to build arm64 + x86_64 universal binary
 
 VERSION="${1:-0.3.0}"
 VERSION="${VERSION#v}"
@@ -20,18 +19,32 @@ mkdir -p "$OUT_DIR"
 WORK_DIR="$(mktemp -d)"
 trap 'rm -rf "$WORK_DIR"' EXIT
 
-echo "Building TeleporterStudio v${VERSION} (Release)..."
-if [ "${MACOS_UNIVERSAL:-0}" = "1" ]; then
-  swift build -c release --package-path "$ROOT_DIR/macos" --arch arm64 --arch x86_64 --product TeleporterStudio
-  BIN_DIR="$(swift build -c release --package-path "$ROOT_DIR/macos" --arch arm64 --arch x86_64 --show-bin-path)"
-else
-  swift build -c release --package-path "$ROOT_DIR/macos" --product TeleporterStudio
-  BIN_DIR="$(swift build -c release --package-path "$ROOT_DIR/macos" --show-bin-path)"
+# macOS picks an app's window design from the SDK version recorded in its binary. Below 26 it uses a compatibility
+# mode that misaligns the toolbar with the sidebar. SwiftPM can record the deployment target instead of the SDK
+# (seen with Command Line Tools), so pass the real version to the linker.
+MIN_SDK_MAJOR=26
+SDK_VERSION="$(xcrun --sdk macosx --show-sdk-version)"
+DEPLOYMENT_TARGET="$(plutil -extract LSMinimumSystemVersion raw "$ROOT_DIR/macos/Packaging/Info.plist.template")"
+if [ "${SDK_VERSION%%.*}" -lt "$MIN_SDK_MAJOR" ]; then
+  echo "macOS $MIN_SDK_MAJOR SDK or later is required (found $SDK_VERSION)" >&2
+  exit 1
 fi
+BUILD_ARGS=(-c release --package-path "$ROOT_DIR/macos" --arch arm64)
+
+echo "Building TeleporterStudio v${VERSION} (Release, macOS $SDK_VERSION SDK)..."
+swift build "${BUILD_ARGS[@]}" --product TeleporterStudio \
+  -Xlinker -platform_version -Xlinker macos -Xlinker "$DEPLOYMENT_TARGET" -Xlinker "$SDK_VERSION"
+BIN_DIR="$(swift build "${BUILD_ARGS[@]}" --show-bin-path)"
 
 BINARY_PATH="$BIN_DIR/TeleporterStudio"
 if [ ! -x "$BINARY_PATH" ]; then
   echo "Expected binary not found at $BINARY_PATH" >&2
+  exit 1
+fi
+
+RECORDED_SDK="$(vtool -show-build "$BINARY_PATH" | awk '$1 == "sdk" { print $2 }')"
+if [ "$RECORDED_SDK" != "$SDK_VERSION" ]; then
+  echo "Binary does not record the macOS $SDK_VERSION SDK (found: ${RECORDED_SDK:-none})" >&2
   exit 1
 fi
 

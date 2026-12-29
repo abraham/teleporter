@@ -9,7 +9,7 @@ Google Advanced Protection blocks installing apps directly on your phone, but st
 
 ## Install (macOS)
 
-Homebrew is the only tool required — installing the cask automatically installs `android-platform-tools` (`adb`):
+Requires a Mac with Apple silicon and macOS 14 or later. Homebrew is the only tool required — installing the cask automatically installs `android-platform-tools` (`adb`):
 
 ```bash
 brew tap abraham/teleporter https://github.com/abraham/teleporter
@@ -48,7 +48,7 @@ swift test --package-path macos
 # Regenerate macos/Packaging/AppIcon.icns (keep in sync with the Android launcher vectors)
 swift scripts/generate-macos-icon.swift
 
-# Package macOS DMG locally
+# Package macOS DMG locally (requires the macOS 26 SDK or later)
 ./scripts/package-macos-dmg.sh 0.3.0 dist/macos
 
 # Android build & tests (JDK 17)

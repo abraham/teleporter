@@ -7,8 +7,9 @@ cask "teleporter-studio" do
   desc "Sideload and update Android apps on devices with Google Advanced Protection"
   homepage "https://teleporter.studio"
 
-  depends_on macos: :sonoma
+  depends_on arch: :arm64
   depends_on cask: "android-platform-tools"
+  depends_on macos: :sonoma
 
   app "Teleporter Studio.app"
 

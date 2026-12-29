@@ -73,7 +73,7 @@ jobs:
         run: python3 scripts/validate-fixtures.py
 
   macos:
-    runs-on: macos-15
+    runs-on: macos-26
     steps:
       - uses: actions/checkout@v7.0.1
         with:
