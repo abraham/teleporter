@@ -169,32 +169,28 @@ private struct FDroidRepoDetailView: View {
         let formattedFingerprint = CertificateFingerprint.formatColonSeparated(repo.config.fingerprintSha256)
 
         DetailPageContainer {
-            HStack(alignment: .top, spacing: 14) {
+            DetailHeader {
                 SourceGlyphIcon(systemImage: "books.vertical.fill", tint: .green, size: 56)
-
-                VStack(alignment: .leading, spacing: 4) {
-                    HStack(spacing: 8) {
-                        Text(repo.config.name)
-                            .font(.title.bold())
-                        if isOfficial {
-                            StatusBadge(text: "Official", tint: .green, size: .regular)
-                        }
-                        if !repo.config.enabled {
-                            StatusBadge.disabled("Disabled", size: .regular)
-                        }
+            } info: {
+                HStack(spacing: 8) {
+                    Text(repo.config.name)
+                        .font(.title.bold())
+                    if isOfficial {
+                        StatusBadge(text: "Official", tint: .green, size: .regular)
                     }
-                    if let synced = repo.lastSyncedAt {
-                        RelativeSyncDateText(isoTimestamp: synced)
-                    } else {
-                        Text("Never synced")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
+                    if !repo.config.enabled {
+                        StatusBadge.disabled("Disabled", size: .regular)
                     }
                 }
-
-                Spacer()
-
-                HStack(spacing: 8) {
+                if let synced = repo.lastSyncedAt {
+                    RelativeSyncDateText(isoTimestamp: synced)
+                } else {
+                    Text("Never synced")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            } actions: { alignment in
+                AdaptiveButtonRow(alignment: alignment) {
                     Button("Browse Catalog") {
                         state.fdroid.selectedRepoId = repo.id
                         state.selectedSection = .fdroidCatalog

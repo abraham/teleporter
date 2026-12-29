@@ -72,6 +72,57 @@ struct DetailSection<Trailing: View, Content: View>: View {
     }
 }
 
+/// Detail page header with an icon, a title block, and action buttons. Buttons keep their full labels: the title
+/// block wraps first, and the actions move below it when the page is too narrow for both.
+struct DetailHeader<Icon: View, Info: View, Actions: View>: View {
+    private static var minInfoWidth: CGFloat { 160 }
+
+    @ViewBuilder let icon: () -> Icon
+    @ViewBuilder let info: () -> Info
+    /// Receives the edge the actions should align to.
+    @ViewBuilder let actions: (HorizontalAlignment) -> Actions
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(alignment: .top, spacing: 14) {
+                icon()
+                infoBlock
+                    .frame(minWidth: Self.minInfoWidth, idealWidth: Self.minInfoWidth, maxWidth: .infinity, alignment: .leading)
+                actions(.trailing)
+                    .fixedSize()
+            }
+
+            VStack(alignment: .leading, spacing: 14) {
+                HStack(alignment: .top, spacing: 14) {
+                    icon()
+                    infoBlock
+                }
+                actions(.leading)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
+    private var infoBlock: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            info()
+        }
+    }
+}
+
+/// Lays buttons out in a row, or in a column when their labels would not fit.
+struct AdaptiveButtonRow<Content: View>: View {
+    var alignment: HorizontalAlignment = .leading
+    @ViewBuilder let content: () -> Content
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 8) { content() }
+            VStack(alignment: alignment, spacing: 8) { content() }
+        }
+    }
+}
+
 /// Continuous rounded-square SF Symbol icon for rows and detail headers without remote app icons.
 struct SourceGlyphIcon: View {
     let systemImage: String
@@ -509,6 +560,7 @@ struct APKAssetRowView: View {
 
 /// Shared detail-header install/uninstall action cluster + stage progress & USB setup prompt.
 struct AppInstallActionBar<LeadingActions: View>: View {
+    let alignment: HorizontalAlignment
     let primaryTitle: String
     let isDeviceReady: Bool
     let canInstall: Bool
@@ -520,6 +572,7 @@ struct AppInstallActionBar<LeadingActions: View>: View {
     @ViewBuilder let leadingActions: () -> LeadingActions
 
     init(
+        alignment: HorizontalAlignment,
         primaryTitle: String,
         isDeviceReady: Bool,
         canInstall: Bool,
@@ -530,6 +583,7 @@ struct AppInstallActionBar<LeadingActions: View>: View {
         onOpenUSBGuide: @escaping () -> Void,
         @ViewBuilder leadingActions: @escaping () -> LeadingActions = { EmptyView() }
     ) {
+        self.alignment = alignment
         self.primaryTitle = primaryTitle
         self.isDeviceReady = isDeviceReady
         self.canInstall = canInstall
@@ -542,8 +596,8 @@ struct AppInstallActionBar<LeadingActions: View>: View {
     }
 
     var body: some View {
-        VStack(alignment: .trailing, spacing: 6) {
-            HStack(spacing: 8) {
+        VStack(alignment: alignment, spacing: 6) {
+            AdaptiveButtonRow(alignment: alignment) {
                 leadingActions()
 
                 if canUninstall {

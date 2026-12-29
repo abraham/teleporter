@@ -16,6 +16,7 @@ struct FDroidCatalogListView: View {
             Divider()
 
             catalogContent
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .searchable(text: $fdroid.searchQuery, prompt: "Search F-Droid apps…")
         .toolbar {
@@ -251,37 +252,34 @@ struct FDroidAppDetailView: View {
     }
 
     private var headerSection: some View {
-        HStack(alignment: .top, spacing: 14) {
+        DetailHeader {
             RemoteIconView(url: state.fdroid.iconURL(for: app), loader: state.iconLoader, fallbackSymbol: "app.dashed", size: 64)
-
-            VStack(alignment: .leading, spacing: 4) {
-                Text(app.name)
-                    .font(.title.bold())
-                HStack(spacing: 6) {
-                    Text(app.packageName)
-                        .font(.caption.monospaced())
-                        .foregroundStyle(.secondary)
-                        .textSelection(.enabled)
-                    CopyButton(text: app.packageName, label: "package ID", iconOnly: true)
-                }
-
-                HStack(spacing: 8) {
-                    if let license = app.license, !license.isEmpty {
-                        Label(license, systemImage: "doc.text")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                    if let installed {
-                        Text("Installed: v\(installed.versionName) (\(installed.versionCode))")
-                            .font(.caption.weight(.medium))
-                            .foregroundStyle(.green)
-                    }
-                }
+        } info: {
+            Text(app.name)
+                .font(.title.bold())
+            HStack(spacing: 6) {
+                Text(app.packageName)
+                    .font(.caption.monospaced())
+                    .foregroundStyle(.secondary)
+                    .textSelection(.enabled)
+                CopyButton(text: app.packageName, label: "package ID", iconOnly: true)
             }
 
-            Spacer()
-
+            HStack(spacing: 8) {
+                if let license = app.license, !license.isEmpty {
+                    Label(license, systemImage: "doc.text")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                if let installed {
+                    Text("Installed: v\(installed.versionName) (\(installed.versionCode))")
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(.green)
+                }
+            }
+        } actions: { alignment in
             AppInstallActionBar(
+                alignment: alignment,
                 primaryTitle: installed == nil ? "Install via USB" : "Update via USB",
                 isDeviceReady: state.device.selectedDevice?.state.isReady == true,
                 canInstall: selectedVersion != nil,
