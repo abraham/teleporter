@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Builds Teleporter Studio (Release, Apple silicon), assembles `Teleporter Studio.app`, signs it with
-# Developer ID (when MACOS_SIGNING_IDENTITY is set) or ad-hoc (`-`), and packages a DMG + SHA-256.
+# Builds Teleporter Studio (Release, Apple silicon), assembles `Teleporter Studio.app`, signs it with the
+# release certificate (when MACOS_SIGNING_IDENTITY is set) or ad-hoc (`-`), and packages a DMG + SHA-256.
 #
 # Usage: ./scripts/package-macos-dmg.sh <version> [output_dir]
 # Optional env:
-#   MACOS_SIGNING_IDENTITY   Developer ID Application identity (ad-hoc `-` if unset)
+#   MACOS_SIGNING_IDENTITY   Name or SHA-1 of the signing certificate (ad-hoc `-` if unset)
 #   BUILD_NUMBER             CFBundleVersion (defaults to version)
 
 VERSION="${1:-0.3.0}"
@@ -71,7 +71,7 @@ xattr -cr "$APP_BUNDLE"
 
 # Sign nested executable first, then the outer .app bundle (inside-out; avoids deprecated --deep).
 if [ -n "${MACOS_SIGNING_IDENTITY:-}" ]; then
-  echo "Signing app bundle inside-out with Developer ID identity..."
+  echo "Signing app bundle inside-out with certificate $MACOS_SIGNING_IDENTITY..."
   codesign --force --options runtime --timestamp \
     --entitlements "$ENTITLEMENTS_PATH" \
     --sign "$MACOS_SIGNING_IDENTITY" \
