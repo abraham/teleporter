@@ -1,0 +1,230 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Teleporter: install Android apps from your Mac</title>
+    <meta
+      name="description"
+      content="Install and update Android apps from F-Droid and GitHub Releases over USB, on phones with Google Advanced Protection."
+    />
+    <meta name="color-scheme" content="light dark" />
+    <meta property="og:type" content="website" />
+    <meta property="og:url" content="https://teleporter.studio/" />
+    <meta property="og:title" content="Teleporter: install Android apps from your Mac" />
+    <meta
+      property="og:description"
+      content="Install and update Android apps from F-Droid and GitHub Releases over USB, on phones with Google Advanced Protection."
+    />
+    <meta property="og:image" content="https://teleporter.studio/preview.png" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta
+      property="og:image:alt"
+      content="Apps going from F-Droid and GitHub to a Mac, then over USB to an Android phone. The direct route to the phone is blocked."
+    />
+    <meta name="twitter:card" content="summary_large_image" />
+    <link rel="canonical" href="https://teleporter.studio/" />
+    <link rel="icon" href="icon.svg" type="image/svg+xml" />
+    <link rel="stylesheet" href="style.css" />
+    <script src="main.js" defer></script>
+  </head>
+  <body>
+    <svg width="0" height="0" aria-hidden="true" class="symbols">
+      <defs>
+        <linearGradient id="brand" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0" stop-color="#32c5e6" />
+          <stop offset=".52" stop-color="#2d74dc" />
+          <stop offset="1" stop-color="#15377c" />
+        </linearGradient>
+        <symbol id="logo" viewBox="0 0 108 108">
+          <rect width="108" height="108" rx="25" fill="url(#brand)" />
+          <g
+            transform="translate(-20 -21) scale(1.38)"
+            fill="none"
+            stroke="#fff"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+          >
+            <circle cx="52" cy="56" r="13" fill="#fff" fill-opacity=".22" stroke="none" />
+            <path d="M68 56A16 16 0 1 1 52 40" stroke-width="5.5" />
+            <path d="M46 62 69 39M61 39h8v8" stroke-width="6" />
+          </g>
+        </symbol>
+      </defs>
+    </svg>
+
+    <header class="top">
+      <a class="brand" href="/">
+        <svg aria-hidden="true"><use href="#logo" /></svg>
+        Teleporter
+      </a>
+      <a href="https://github.com/abraham/teleporter">GitHub</a>
+    </header>
+
+    <main>
+      <section class="hero">
+        <h1>Install Android apps from your Mac.</h1>
+        <p>
+          Google Advanced Protection blocks installing apps directly on your phone, but not over USB. Teleporter makes
+          that one click.
+        </p>
+        <div class="actions">
+          <a class="button primary" href="#install">Install</a>
+          <a class="button" href="https://github.com/abraham/teleporter">View on GitHub</a>
+        </div>
+      </section>
+
+      <section class="demo" aria-label="How it works">
+        <div class="stage" id="stage">
+          <div
+            class="scene"
+            role="img"
+            aria-label="Diagram of an app source above a Mac and an Android phone. An app sent straight from the source to the phone is blocked. Once a USB cable connects the Mac and the phone, the app gets there through the Mac. Later, three updates take the same route."
+          >
+            <p class="label">F-Droid and GitHub</p>
+            <svg viewBox="0 0 640 526">
+              <g class="node">
+                <rect x="245" y="8" width="150" height="150" rx="36" />
+              </g>
+              <g class="tiles">
+                <rect x="269" y="32" width="26" height="26" rx="8" />
+                <rect class="a" x="307" y="32" width="26" height="26" rx="8" />
+                <rect x="345" y="32" width="26" height="26" rx="8" />
+                <rect class="b" x="269" y="70" width="26" height="26" rx="8" />
+                <rect x="307" y="70" width="26" height="26" rx="8" />
+                <rect class="new" x="345" y="70" width="26" height="26" rx="8" />
+                <rect x="269" y="108" width="26" height="26" rx="8" />
+                <rect class="c" x="307" y="108" width="26" height="26" rx="8" />
+                <rect x="345" y="108" width="26" height="26" rx="8" />
+              </g>
+
+              <path class="direct" d="M410 176 474 290" />
+              <path class="download" d="M273 176 198 346" />
+              <path class="cable" pathLength="100" d="M258 426h164" />
+
+              <g class="node">
+                <rect x="62" y="360" width="196" height="132" rx="18" />
+                <path d="M40 512h240" />
+              </g>
+              <circle class="ripple click" cx="160" cy="426" r="60" />
+              <circle class="ripple click again" cx="160" cy="426" r="60" />
+              <g class="portal">
+                <circle cx="160" cy="426" r="24" />
+                <path d="M190 426A30 30 0 1 1 160 396" />
+              </g>
+
+              <g class="node">
+                <rect x="420" y="308" width="120" height="206" rx="28" />
+              </g>
+              <g class="tiles">
+                <rect class="token new blocked" x="-16" y="-16" width="32" height="32" rx="10" />
+                <rect class="token new install" x="-16" y="-16" width="32" height="32" rx="10" />
+                <rect class="token a update" x="-16" y="-16" width="32" height="32" rx="10" />
+                <rect class="token b update second" x="-16" y="-16" width="32" height="32" rx="10" />
+                <rect class="token c update third" x="-16" y="-16" width="32" height="32" rx="10" />
+              </g>
+
+              <g class="tiles">
+                <rect class="a pulse" x="441" y="374" width="32" height="32" rx="10" />
+                <rect class="b pulse second" x="487" y="374" width="32" height="32" rx="10" />
+                <rect class="c pulse third" x="441" y="420" width="32" height="32" rx="10" />
+                <rect class="new installed" x="487" y="420" width="32" height="32" rx="10" />
+              </g>
+
+              <path
+                class="shield"
+                d="M442 203 419 212v19c0 15 10 25 23 31 13-6 23-16 23-31V212zM434 224l16 16M450 224l-16 16"
+              />
+              <circle class="ripple notify" cx="537" cy="312" r="34" />
+              <circle class="badge" cx="537" cy="312" r="13" />
+              <g class="check">
+                <circle cx="340" cy="426" r="19" />
+                <path d="m331 426 7 7 12-13" />
+              </g>
+            </svg>
+            <div class="labels">
+              <p class="label">Your Mac</p>
+              <p class="label">Your phone</p>
+            </div>
+          </div>
+        </div>
+
+        <ol class="steps">
+          <li>Installs are blocked</li>
+          <li>Plug into your Mac</li>
+          <li>One click to install</li>
+          <li>Know when updates arrive</li>
+          <li>Update everything at once</li>
+        </ol>
+        <button class="pause" id="pause" type="button" hidden>Pause animation</button>
+      </section>
+
+      <section class="points">
+        <div>
+          <h2>Your sources</h2>
+          <p>Install from F-Droid, other F-Droid repositories, and GitHub Releases.</p>
+        </div>
+        <div>
+          <h2>All your updates</h2>
+          <p>A companion app on your phone checks daily and tells you when updates are ready.</p>
+        </div>
+        <div>
+          <h2>Private and open</h2>
+          <p>No account or cloud service. Signing certificates are checked, and the code is MIT licensed.</p>
+        </div>
+      </section>
+
+      <section class="install" id="install">
+        <h2>Install</h2>
+        <p>
+          For Macs with Apple silicon and macOS 26 or later. <a href="https://brew.sh">Homebrew</a> also installs
+          <code>adb</code>, which Teleporter uses to talk to your phone.
+        </p>
+        <ol>
+          <li>
+            <h3>Install Teleporter Studio</h3>
+            <div class="code">
+              <pre><code>brew tap abraham/teleporter https://github.com/abraham/teleporter
+brew install --cask teleporter-studio</code></pre>
+              <button type="button" data-copy hidden>Copy</button>
+            </div>
+          </li>
+          <li>
+            <h3>Allow it to open</h3>
+            <p>Teleporter isn’t notarized by Apple, so macOS blocks it until you run this once.</p>
+            <div class="code">
+              <pre><code>xattr -dr com.apple.quarantine "/Applications/Teleporter Studio.app"</code></pre>
+              <button type="button" data-copy hidden>Copy</button>
+            </div>
+          </li>
+          <li>
+            <h3>Connect your phone</h3>
+            <p>
+              Turn on USB debugging in your phone’s Developer options, plug it in, and tap Allow. Then click Install
+              Companion in Teleporter Studio.
+            </p>
+          </li>
+        </ol>
+        <p class="alternative">
+          Not using Homebrew? <a href="https://github.com/abraham/teleporter/releases/latest">Download the DMG</a> and
+          install <a href="https://developer.android.com/tools/releases/platform-tools">Android platform tools</a>
+          yourself.
+        </p>
+      </section>
+    </main>
+
+    <footer>
+      <nav aria-label="Project links">
+        <a href="https://github.com/abraham/teleporter">Source</a>
+        <a href="https://github.com/abraham/teleporter/releases">Releases</a>
+        <a href="https://github.com/abraham/teleporter/issues">Issues</a>
+        <a href="https://github.com/abraham/teleporter/blob/main/LICENSE">MIT License</a>
+      </nav>
+      <p>
+        Made by <a href="https://abrah.am">Abraham Williams</a>.
+        <span>Not affiliated with Google, GitHub, or F-Droid.</span>
+      </p>
+    </footer>
+  </body>
+</html>
