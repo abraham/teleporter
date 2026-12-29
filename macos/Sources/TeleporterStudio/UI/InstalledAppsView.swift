@@ -15,7 +15,7 @@ struct InstalledAppsView: View {
             if device.selectedDevice?.state.isReady != true {
                 ContentUnavailableView(
                     "No Authorized Device Connected",
-                    systemImage: "iphone.slash",
+                    systemImage: "cable.connector.slash",
                     description: Text("Connect an unlocked Android phone via USB to inspect installed apps and signing certificates.")
                 )
             } else {
@@ -27,7 +27,7 @@ struct InstalledAppsView: View {
                     onRetry: { Task { await device.refreshSelectedDeviceDetails() } },
                     initialContent: {
                         ContentUnavailableView {
-                            Label("Ready to Inspect Device", systemImage: "iphone")
+                            Label("Ready to Inspect Device", systemImage: "smartphone")
                         } description: {
                             Text("Inspect the connected Android phone to list installed third-party apps and signing certificates.")
                         } actions: {

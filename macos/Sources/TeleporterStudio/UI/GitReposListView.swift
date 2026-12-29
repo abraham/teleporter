@@ -49,8 +49,8 @@ struct GitReposListView: View {
                             Task { await gitRepos.refreshRepo(id: app.id) }
                         }
                         Divider()
-                        Button("Remove Repository", role: .destructive) {
-                            gitRepos.deleteRepo(id: app.id)
+                        Button("Remove Repository…", role: .destructive) {
+                            state.alerts.pendingSourceRemoval = .gitRepo(id: app.id, name: app.config.displayName)
                         }
                     }
                 }

@@ -16,7 +16,7 @@ struct ErrorDiagnosticSheet: View {
                 .foregroundStyle(.orange)
 
             if let deviceName {
-                Label(deviceName, systemImage: "iphone")
+                Label(deviceName, systemImage: "smartphone")
                     .font(.callout)
                     .foregroundStyle(.secondary)
             }

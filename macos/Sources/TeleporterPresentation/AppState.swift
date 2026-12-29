@@ -170,6 +170,17 @@ public final class AppState {
         gitRepos.selectedAppId = app.id
     }
 
+    // MARK: - Removing Sources
+
+    /// Removes a repository once the user has confirmed it (`InstallAlertsStore.pendingSourceRemoval`).
+    @discardableResult
+    public func removeSource(_ source: PendingSourceRemoval) -> Task<Void, Never> {
+        switch source {
+        case let .fdroidRepo(id, _): fdroid.deleteRepo(id: id)
+        case let .gitRepo(id, _): gitRepos.deleteRepo(id: id)
+        }
+    }
+
     // MARK: - Batch Updates
 
     public func updateAllEligible() async {

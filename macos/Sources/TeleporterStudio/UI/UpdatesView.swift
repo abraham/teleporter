@@ -45,7 +45,7 @@ struct UpdatesListView: View {
 
         if state.device.selectedDevice?.state.isReady != true {
             ContentUnavailableView {
-                Label("Connect Device to Check Updates", systemImage: "iphone.slash")
+                Label("Connect Device to Check Updates", systemImage: "cable.connector.slash")
             } description: {
                 Text("Connect an unlocked Android phone via USB to compare installed apps against F-Droid and tracked GitHub repositories.")
             } actions: {

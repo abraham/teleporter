@@ -575,6 +575,17 @@ struct APKAssetRowView: View {
     }
 }
 
+extension InstallAction {
+    func title(_ suffix: String) -> String {
+        switch self {
+        case .install: "Install \(suffix)"
+        case .update: "Update \(suffix)"
+        case .reinstall: "Reinstall \(suffix)"
+        case .installOlder: "Install Older Version"
+        }
+    }
+}
+
 /// Shared detail-header install/uninstall action cluster + stage progress & USB setup prompt.
 struct AppInstallActionBar<LeadingActions: View>: View {
     let alignment: HorizontalAlignment
