@@ -49,7 +49,7 @@ swift test --package-path macos
 swift scripts/generate-macos-icon.swift
 
 # Package macOS DMG locally (requires the macOS 26 SDK or later)
-./scripts/package-macos-dmg.sh 0.3.0 dist/macos
+./scripts/package-macos-dmg.sh 0.4.0 dist/macos
 
 # Android build & tests (JDK 17)
 ./android/gradlew -p android :core:test testDebugUnitTest assembleDebug

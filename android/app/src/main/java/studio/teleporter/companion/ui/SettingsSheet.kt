@@ -182,7 +182,7 @@ private fun SettingsSheetPreview() {
             ),
             syncedSources = SyncedSourcesSummary(fdroidRepoCount = 2, gitAppCount = 3),
             notificationsGranted = true,
-            companionVersionLabel = "v0.3.0 (300)",
+            companionVersionLabel = "v0.4.0 (400)",
             onNotificationsChange = {},
             onDailyChecksChange = {},
             onWifiOnlyChange = {},
