@@ -12,7 +12,9 @@ public final class AppState {
 
     // Navigation & Keychain indicator
     public var selectedSection: SidebarSection = .fdroidCatalog
-    public var hasGitHubToken = false
+    /// Whether a GitHub token is saved in the Keychain. Loading while it is being checked, saved, or removed.
+    public private(set) var gitHubTokenState: AsyncLoadState<Bool> = .initial
+    public var hasGitHubToken: Bool { gitHubTokenState.value == true }
 
     // Composition root & focused feature stores
     public let container: AppContainer
@@ -25,6 +27,8 @@ public final class AppState {
 
     private var initialLoadTask: Task<Void, Never>?
     private var seedTask: Task<Void, Never>?
+    private var tokenCheckTask: Task<Void, Never>?
+    private var tokenSaveTask: Task<Bool, Never>?
 
     public var iconLoader: ImageLoader { container.iconLoader }
     public var screenshotLoader: ImageLoader { container.screenshotLoader }
@@ -55,7 +59,7 @@ public final class AppState {
 
         wireStoreCallbacks()
         seedTask = seedDefaultsIfNeeded()
-        refreshTokenStatus()
+        tokenCheckTask = checkForGitHubToken()
 
         if let warning = container.databaseFallbackWarning {
             alerts.errorMessage = warning
@@ -78,12 +82,13 @@ public final class AppState {
     }
 
     public var hasPendingWrites: Bool {
-        !container.mutations.isIdle
+        !container.mutations.isIdle || tokenSaveTask != nil
     }
 
     /// Waits for every user edit made so far to reach disk. Call before quitting.
     public func finishPendingWrites() async {
         await container.mutations.waitUntilIdle()
+        _ = await tokenSaveTask?.value
     }
 
     public func reloadAllFromStore() async {
@@ -295,22 +300,43 @@ public final class AppState {
 
     // MARK: - Keychain Token Management
 
-    public func saveGitHubToken(_ token: String) {
+    /// Saves `token`, or removes the saved one when it is blank. Returns whether that succeeded.
+    /// Ignored while another save is running.
+    @discardableResult
+    public func saveGitHubToken(_ token: String) async -> Bool {
+        await tokenCheckTask?.value
+        guard tokenSaveTask == nil else { return false }
+        gitHubTokenState.beginLoading()
+
         let trimmed = token.trimmingCharacters(in: .whitespacesAndNewlines)
-        do {
-            if trimmed.isEmpty {
-                try container.tokenStore.deleteToken(for: GitHubReleaseProvider.tokenAccount)
-            } else {
-                try container.tokenStore.saveToken(trimmed, for: GitHubReleaseProvider.tokenAccount)
+        let store = container.tokenStore
+        let task = Task {
+            defer { tokenSaveTask = nil }
+            do {
+                if trimmed.isEmpty {
+                    try await store.deleteToken(for: GitHubReleaseProvider.tokenAccount)
+                } else {
+                    try await store.saveToken(trimmed, for: GitHubReleaseProvider.tokenAccount)
+                }
+                gitHubTokenState.succeed(!trimmed.isEmpty)
+                return true
+            } catch {
+                let message = "Keychain error: \(error)"
+                gitHubTokenState.fail(message)
+                alerts.errorMessage = message
+                return false
             }
-            refreshTokenStatus()
-        } catch {
-            alerts.errorMessage = "Keychain error: \(error)"
         }
+        tokenSaveTask = task
+        return await task.value
     }
 
-    public func refreshTokenStatus() {
-        hasGitHubToken = container.tokenStore.hasToken(for: GitHubReleaseProvider.tokenAccount)
+    private func checkForGitHubToken() -> Task<Void, Never> {
+        gitHubTokenState.beginLoading()
+        let store = container.tokenStore
+        return Task {
+            gitHubTokenState.succeed(await store.hasToken(for: GitHubReleaseProvider.tokenAccount))
+        }
     }
 
     // MARK: - Private Wiring

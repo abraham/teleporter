@@ -7,30 +7,59 @@ public enum TokenStoreError: Error, Equatable, Sendable {
 }
 
 /// Abstract secret storage for optional Git provider Personal Access Tokens (PATs).
+/// Async because Keychain calls block until the user answers when macOS shows an unlock or access prompt.
 public protocol TokenStore: Sendable {
-    func hasToken(for account: String) -> Bool
-    func readToken(for account: String) throws -> String?
-    func saveToken(_ token: String, for account: String) throws
-    func deleteToken(for account: String) throws
+    func hasToken(for account: String) async -> Bool
+    func readToken(for account: String) async throws -> String?
+    func saveToken(_ token: String, for account: String) async throws
+    func deleteToken(for account: String) async throws
 }
 
 public extension TokenStore {
-    func hasToken(for account: String) -> Bool {
-        ((try? readToken(for: account)) ?? nil)?.isEmpty == false
+    func hasToken(for account: String) async -> Bool {
+        ((try? await readToken(for: account)) ?? nil)?.isEmpty == false
     }
 }
 
 /// macOS Keychain-backed storage for optional GitHub/GitLab/Gitea Personal Access Tokens.
 public struct KeychainTokenStore: TokenStore {
+    /// Keychain calls run here, in order, so a pending prompt blocks neither the main thread nor Swift's
+    /// limited pool of concurrency threads.
+    private static let queue = DispatchQueue(label: "studio.teleporter.app.keychain", qos: .userInitiated)
+
     public let service: String
 
     public init(service: String = "studio.teleporter.app.tokens") {
         self.service = service
     }
 
+    public func hasToken(for account: String) async -> Bool {
+        await withCheckedContinuation { continuation in
+            Self.queue.async { continuation.resume(returning: tokenExists(for: account)) }
+        }
+    }
+
+    public func readToken(for account: String) async throws -> String? {
+        try await perform { try read(account: account) }
+    }
+
+    public func saveToken(_ token: String, for account: String) async throws {
+        try await perform { try save(token, account: account) }
+    }
+
+    public func deleteToken(for account: String) async throws {
+        try await perform { try delete(account: account) }
+    }
+
+    private func perform<T: Sendable>(_ operation: @escaping @Sendable () throws -> T) async throws -> T {
+        try await withCheckedThrowingContinuation { continuation in
+            Self.queue.async { continuation.resume(with: Result(catching: operation)) }
+        }
+    }
+
     /// Checks token existence via Keychain attributes only (without `kSecReturnData`)
     /// so app launch does not trigger a macOS Keychain unlock prompt.
-    public func hasToken(for account: String) -> Bool {
+    private func tokenExists(for account: String) -> Bool {
         let query: [CFString: Any] = [
             kSecClass: kSecClassGenericPassword,
             kSecAttrService: service,
@@ -43,7 +72,7 @@ public struct KeychainTokenStore: TokenStore {
         return status == errSecSuccess
     }
 
-    public func readToken(for account: String) throws -> String? {
+    private func read(account: String) throws -> String? {
         let query: [CFString: Any] = [
             kSecClass: kSecClassGenericPassword,
             kSecAttrService: service,
@@ -65,7 +94,7 @@ public struct KeychainTokenStore: TokenStore {
         return token
     }
 
-    public func saveToken(_ token: String, for account: String) throws {
+    private func save(_ token: String, account: String) throws {
         guard let data = token.data(using: .utf8) else {
             throw TokenStoreError.encodingFailed
         }
@@ -99,7 +128,7 @@ public struct KeychainTokenStore: TokenStore {
         }
     }
 
-    public func deleteToken(for account: String) throws {
+    private func delete(account: String) throws {
         let query: [CFString: Any] = [
             kSecClass: kSecClassGenericPassword,
             kSecAttrService: service,

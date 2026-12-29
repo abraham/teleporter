@@ -143,7 +143,7 @@ public struct GitHubReleaseProvider: GitReleaseProvider {
         if let etag, !etag.isEmpty {
             headers["If-None-Match"] = etag
         }
-        if let token = try? tokenStore?.readToken(for: Self.tokenAccount), !token.isEmpty {
+        if let token = try? await tokenStore?.readToken(for: Self.tokenAccount), !token.isEmpty {
             headers["Authorization"] = "Bearer \(token)"
         }
         return try await transport.get(url: url, headers: headers)
