@@ -2,11 +2,6 @@ import SwiftUI
 import TeleporterCore
 import TeleporterPresentation
 
-enum SourceSelection: Hashable {
-    case fdroidRepo(String)
-    case ignoredApps
-}
-
 struct SourcesListView: View {
     @Bindable var state: AppState
     @Binding var selection: SourceSelection?
@@ -61,6 +56,7 @@ struct SourcesListView: View {
                 }
             }
             .listStyle(.inset)
+            .onDeleteCommand(perform: state.selectedRemovableSource == nil ? nil : { state.requestRemoveSelectedSource() })
         }
         .sheet(isPresented: $showingAddFDroidRepo) {
             AddFDroidRepoSheet(fdroid: state.fdroid)

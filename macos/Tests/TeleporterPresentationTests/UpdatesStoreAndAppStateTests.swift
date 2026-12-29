@@ -382,6 +382,95 @@ struct UpdatesStoreAndAppStateTests {
         state.shutdown()
     }
 
+    @Test("The section and menu bar icon setting are remembered between launches")
+    func remembersWindowState() throws {
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("teleporter-remember-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+        let saved = InMemoryPreferencesStore()
+        func launch() throws -> AppState {
+            AppState(
+                container: try PresentationTestFixtures.makeContainer(tempDir: tempDir, preferences: AppPreferences(store: saved)),
+                autoLoad: false
+            )
+        }
+        let first = try launch()
+        #expect(first.selectedSection == .fdroidCatalog)
+        #expect(first.showsMenuBarIcon)
+        first.selectedSection = .installed
+        first.showsMenuBarIcon = false
+
+        let second = try launch()
+        #expect(second.selectedSection == .installed)
+        #expect(!second.showsMenuBarIcon)
+
+        saved.set("Renamed Section", forKey: AppPreferences.Keys.selectedSection)
+        #expect(try launch().selectedSection == .fdroidCatalog)
+    }
+
+    @Test("Menu actions follow the selection in the section being shown")
+    func selectionActions() async throws {
+        let state = try makeSwapState(executor: MockPresentationADBExecutor())
+        plugIn("PHONE_A", to: state)
+        let session = try #require(state.device.activeSession)
+        for name in ["org.example.current", "org.example.outdated"] {
+            session.installedPackages[name] = InstalledPackageInfo(packageName: name, versionCode: 1, versionName: "1.0")
+        }
+        let update = makeUpdate("org.example.outdated")
+        session.report = UpdateDiffReport(eligibleUpdates: [update])
+        state.device.selectedInstalledPackageName = "org.example.current"
+        state.updates.selectedUpdateId = update.id
+
+        state.selectedSection = .installed
+        #expect(state.selectedInstalledPackage?.packageName == "org.example.current")
+        #expect(state.selectedInstallAction == nil)
+        #expect(state.canUninstallSelected)
+
+        state.selectedSection = .updates
+        #expect(state.selectedInstalledPackage?.packageName == "org.example.outdated")
+        #expect(state.selectedInstallAction == .update)
+        state.requestUninstallSelected()
+        #expect(state.alerts.pendingUninstall?.packageName == "org.example.outdated")
+
+        // Nothing selected here, so the selections in the other sections must not be acted on.
+        state.selectedSection = .gitRepos
+        #expect(state.selectedInstallAction == nil)
+        #expect(!state.canUninstallSelected)
+
+        state.selectedSection = .updates
+        plugIn(nil, to: state)
+        #expect(state.selectedInstallAction == nil)
+        #expect(!state.canUninstallSelected)
+        state.shutdown()
+    }
+
+    @Test("Only added F-Droid repositories can be removed, and removing one selects the official one")
+    func removableSources() async throws {
+        let state = try makeSwapState(executor: MockPresentationADBExecutor())
+        let custom = FDroidRepoConfig(
+            id: "custom", name: "Custom", url: "https://example.com/repo", fingerprintSha256: String(repeating: "A", count: 64)
+        )
+        try await state.container.store.upsertFDroidRepo(AppState.officialFDroidRepo)
+        try await state.container.store.upsertFDroidRepo(custom)
+        await state.reloadAllFromStore()
+        state.selectedSection = .sourcesSettings
+
+        #expect(state.fdroid.repos.count == 2)
+        #expect(state.selectedRemovableSource == nil)
+        state.selectedSource = .ignoredApps
+        #expect(state.selectedRemovableSource == nil)
+
+        state.selectedSource = .fdroidRepo("custom")
+        state.requestRemoveSelectedSource()
+        let pending = try #require(state.alerts.pendingSourceRemoval)
+        #expect(pending == .fdroidRepo(id: "custom", name: "Custom"))
+        #expect(state.fdroid.repos.count == 2)
+
+        await state.removeSource(pending).value
+        #expect(state.selectedSource == .fdroidRepo(AppState.officialFDroidRepo.id))
+        #expect(state.fdroid.repos.map(\.id) == [AppState.officialFDroidRepo.id])
+        state.shutdown()
+    }
+
     @Test("Updates are blocked while the selected phone runs a batch, but not on another phone")
     func updateAvailabilityDuringBatch() async throws {
         let gate = Gate()

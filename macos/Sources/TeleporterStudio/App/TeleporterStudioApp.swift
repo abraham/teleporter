@@ -53,6 +53,8 @@ struct TeleporterStudioApp: App {
                 }
             }
 
+            AppCommands(state: appState)
+
             CommandMenu("Device") {
                 Button("Refresh All Sources & Device") {
                     Task { await appState.refreshAllSourcesAndDevice() }
@@ -84,7 +86,7 @@ struct TeleporterStudioApp: App {
             PreferencesSettingsView(state: appState)
         }
 
-        MenuBarExtra {
+        MenuBarExtra(isInserted: $appState.showsMenuBarIcon) {
             MenuBarExtraContentView(state: appState)
         } label: {
             let updateCount = appState.updates.report.eligibleUpdates.count

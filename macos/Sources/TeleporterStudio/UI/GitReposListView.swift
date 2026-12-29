@@ -55,6 +55,7 @@ struct GitReposListView: View {
                     }
                 }
                 .listStyle(.inset)
+                .onDeleteCommand(perform: state.selectedRemovableSource == nil ? nil : { state.requestRemoveSelectedSource() })
             }
         }
         .toolbar {

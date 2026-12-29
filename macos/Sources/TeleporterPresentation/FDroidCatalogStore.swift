@@ -84,6 +84,13 @@ public final class FDroidCatalogStore {
         self.searchDebounceInterval = searchDebounceInterval
     }
 
+    /// The version chosen for the selected app. Nil until its versions load: the list still holds the previous app's.
+    public var selectedVersion: FDroidPackageVersion? {
+        guard let app = selectedApp else { return nil }
+        let versions = selectedAppVersions.filter { $0.packageName == app.packageName }
+        return versions.first { $0.sha256 == selectedVersionSha256 } ?? versions.first
+    }
+
     public var selectedApp: StoredFDroidApp? {
         guard let id = selectedAppId else { return nil }
         return catalogApps.first(where: { $0.id == id })

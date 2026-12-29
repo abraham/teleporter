@@ -4,7 +4,6 @@ import TeleporterPresentation
 
 struct ContentView: View {
     @Bindable var state: AppState
-    @LocalState private var selectedSourceItem: SourceSelection? = .fdroidRepo(AppState.officialFDroidRepo.id)
 
     var body: some View {
         @Bindable var alerts = state.alerts
@@ -95,7 +94,7 @@ struct ContentView: View {
             titleVisibility: .visible,
             presenting: alerts.pendingSourceRemoval
         ) { source in
-            Button("Remove Repository", role: .destructive) { remove(source) }
+            Button("Remove Repository", role: .destructive) { state.removeSource(source) }
             Button("Cancel", role: .cancel) {}
         } message: { source in
             Text(Self.removalMessage(for: source))
@@ -104,13 +103,6 @@ struct ContentView: View {
         .onAppear {
             state.device.startMonitoringDevices()
         }
-    }
-
-    private func remove(_ source: PendingSourceRemoval) {
-        if case let .fdroidRepo(id, _) = source, selectedSourceItem == .fdroidRepo(id) {
-            selectedSourceItem = .fdroidRepo(AppState.officialFDroidRepo.id)
-        }
-        state.removeSource(source)
     }
 
     private static func removalMessage(for source: PendingSourceRemoval) -> String {
@@ -138,7 +130,7 @@ struct ContentView: View {
             InstalledAppsView(state: state)
                 .navigationTitle("Installed Apps")
         case .sourcesSettings:
-            SourcesListView(state: state, selection: $selectedSourceItem)
+            SourcesListView(state: state, selection: $state.selectedSource)
                 .navigationTitle("Sources")
         }
     }
@@ -187,7 +179,7 @@ struct ContentView: View {
                 )
             }
         case .sourcesSettings:
-            SourceDetailView(state: state, selection: $selectedSourceItem)
+            SourceDetailView(state: state, selection: $state.selectedSource)
         }
     }
 }
