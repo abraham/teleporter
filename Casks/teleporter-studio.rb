@@ -1,6 +1,6 @@
 cask "teleporter-studio" do
-  version "0.4.0"
-  sha256 "eda3a81ac36459114bc9fe5e69323e7b329fee13eeebabbe7728f7ef2bb96cfe"
+  version "0.5.0"
+  sha256 "4a22e3769fb92941ddc8aea94b194005df6197e9c48b25d504dfcb7a115ad7aa"
 
   url "https://github.com/abraham/teleporter/releases/download/v#{version}/TeleporterStudio-#{version}.dmg"
   name "Teleporter Studio"
